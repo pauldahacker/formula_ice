@@ -701,9 +701,10 @@ textarea {
   background: rgba(255, 255, 255, 0.4);
 }
 
-/* Phones: the HUD is sized in fixed pixels, so shrink and re-anchor each piece
-   to keep the timer, minimap, standings and speed gauge from crowding/overlapping. */
-@media (max-width: 640px) {
+/* Phone HUD layout. Triggered by touch (pointer: coarse) OR a small viewport in
+   either dimension - crucially `max-height` catches a phone held in LANDSCAPE,
+   whose width (~700-930px) is too wide for a width-only breakpoint to fire. */
+@media (max-width: 640px), (max-height: 480px), (pointer: coarse) {
   .timer {
     top: 10px;
     right: 10px;
