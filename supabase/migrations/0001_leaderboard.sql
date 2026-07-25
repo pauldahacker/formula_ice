@@ -72,5 +72,5 @@ grant all on tracks, scores, ghosts to service_role;
 -- Seed the current maps (slug = map filename without .json).
 insert into tracks (slug, name) values
   ('track2', 'Try Not To Drift'),
-  ('firstreal', 'First Map')
+  ('firstreal', 'Icy Corners')
 on conflict (slug) do nothing;

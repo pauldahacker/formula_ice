@@ -5,13 +5,13 @@
 // --- Speed ---------------------------------------------------------------
 
 // How hard the engine pushes. Higher = faster launch off the line.
-export const ACCELERATION = 30;
+export const ACCELERATION = 35;
 // Top speed. The engine's push fades out as you approach it, so the last
 // stretch is always gradual.
-export const MAX_SPEED = 70;
+export const MAX_SPEED = 80;
 // Slowdown per second while braking, and how quickly sideways sliding dies
 // out. Higher = stronger brakes and shorter slides.
-export const FRICTION = 1.0;
+export const FRICTION = 1.2;
 // Slowdown per second while coasting (throttle released). Much lower than
 // FRICTION on purpose: letting go of the gas should glide, not brake.
 export const COAST_DRAG = 0.25;
@@ -42,7 +42,7 @@ export const COAST_ROTATION_MULTIPLIER = 1.4;
 // Size of the grip budget. Higher = grippier everything. Must stay well
 // above ACCELERATION, or plain straight-line throttle eats the entire
 // budget and ACCELERATION stops mattering.
-export const TIRE_GRIP_MAX = 130;
+export const TIRE_GRIP_MAX = 140;
 // "Slip" is the angle between where the cube points and where it actually
 // moves. Up to this many degrees of slip, grip is at full strength.
 export const SLIP_PEAK_DEG = 10;
@@ -60,14 +60,16 @@ export const CENTRIPETAL_REFERENCE_SPEED = 100;
 // --- The drift button ----------------------------------------------------
 
 // Tapping drift kicks the tail out by this fraction of current speed -
-// a tap at high speed snaps hard, at a crawl does almost nothing.
-export const DRIFT_KICK_STRENGTH = 0.2;
+// a tap at high speed snaps hard, at a crawl does almost nothing. Lower =
+// a gentle tap makes a small, controllable drift instead of snapping loose.
+export const DRIFT_KICK_STRENGTH = 0.15;
 // Steering is this much stronger while drift is held.
-export const DRIFT_ROTATION_MULTIPLIER = 2.1;
+export const DRIFT_ROTATION_MULTIPLIER = 2.2;
 // While sliding, the full-grip slip range (SLIP_PEAK_DEG) shrinks to this
 // fraction, so the slide keeps sliding. Smaller = slides tip in sooner and
-// hold longer.
-export const DRIFT_SLIP_PEAK_SCALE = 0.3;
+// hold longer. Higher = a released (tapped) drift recovers grip sooner, so
+// small drifts stay controllable; held drifts still deepen via the hold-ramp.
+export const DRIFT_SLIP_PEAK_SCALE = 0.5;
 // Keep holding drift and the slide deepens: over DRIFT_HOLD_RAMP_TIME
 // seconds the slip range shrinks further, down to this fraction of its
 // already-lowered value. Releasing stops the deepening but not the slide -

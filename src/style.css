@@ -4,21 +4,21 @@
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/stalinist-one-latin.woff2') format('woff2');
+  src: url('./assets/fonts/stalinist-one-latin.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Rubik Dirt';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/rubik-dirt-latin.woff2') format('woff2');
+  src: url('./assets/fonts/rubik-dirt-latin.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Rubik Maps';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/rubik-maps-latin.woff2') format('woff2');
+  src: url('./assets/fonts/rubik-maps-latin.woff2') format('woff2');
 }
 
 :root {
@@ -32,6 +32,11 @@ body {
   height: 100%;
   overflow: hidden;
   font-family: 'Stalinist One', system-ui, sans-serif;
+  /* CrazyGames mobile requirement: never let a drag select page text/UI. */
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
 }
 
 /* Form controls don't inherit the document font by default. */
@@ -74,11 +79,19 @@ textarea {
   width: 240px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  padding: 8px;
+  /* Retro-dark HUD: sharp corners, crisp ice border, hard pixel offset shadow -
+     on-brand with the ice tiles but stays dark/light for at-a-glance reading. */
+  background: rgba(0, 0, 0, 0.72);
+  border: 2px solid rgba(111, 191, 216, 0.55);
+  border-radius: 0;
+  image-rendering: pixelated;
+  box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.55);
   font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.85);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 
@@ -90,21 +103,33 @@ textarea {
   display: grid;
   grid-template-columns: 26px 1fr auto;
   gap: 8px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(8, 17, 76, 0.35);
+  padding: 3px 6px;
+  border-radius: 0;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid rgba(111, 191, 216, 0.12);
 }
 
-/* The player's own row: solid white, so it stands out in the standings. */
+.lb-row:last-child {
+  border-bottom: none;
+}
+
+/* The player's own row: yellow text + a gold pixel bar to match their ghost. */
 .lb-row.me {
-  background: rgba(255, 255, 255, 0.92);
-  color: #0a1024;
-  text-shadow: none;
+  color: #ffe27a;
+  border-left-color: #ffe27a;
+  background: rgba(255, 226, 122, 0.12);
+}
+
+/* The rival one place above (their pink ghost): pink text + a pink pixel bar. */
+.lb-row.rival {
+  color: #ff9ecb;
+  border-left-color: #ff9ecb;
+  background: rgba(255, 158, 203, 0.1);
 }
 
 .lb-rank {
   text-align: right;
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
 .lb-name {
@@ -179,7 +204,7 @@ textarea {
 /* Top-left minimap: static track with live dots for the player + both ghosts. */
 .minimap {
   position: fixed;
-  top: 60px;
+  top: 72px;
   left: 16px;
   z-index: 20;
   width: 160px;
@@ -342,25 +367,41 @@ textarea {
   color: #fff;
 }
 
-.pause-restart-btn {
-  font-size: 14px;
-  padding: 6px 16px;
-  border-radius: 6px;
-  border: none;
+/* Pause overlay actions: Resume / Restart / Menu, stacked and identical size. */
+.pause-action {
+  width: 180px;
+  font-size: 16px;
+  padding: 10px 16px;
+  border: 3px solid #043d4e;
+  border-radius: 0;
+  background: #7ab7c6;
+  color: #0c2c3a;
+  text-align: center;
   cursor: pointer;
-  background: #7833aa;
-  color: #fff;
+  image-rendering: pixelated;
+  box-shadow: inset -6px -6px 0 rgba(28, 80, 107, 0.7);
 }
 
-/* Menu button inside the pause overlay, under Restart - a quieter secondary. */
+.pause-action:hover {
+  box-shadow: inset 6px 6px 0 rgba(255, 255, 255, 0.65), inset -6px -6px 0 rgba(31, 48, 98, 0.7);
+  color: rgb(0, 14, 66)
+}
+
+.pause-action.current {
+  border-color: #ffffff;
+}
+
+.pause-resume-btn {
+  background: #79ac8f;
+}
+
+.pause-restart-btn {
+  background: #6683c2;
+}
+
 .pause-menu-btn {
-  font-size: 14px;
-  padding: 6px 16px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
 .pause-menu-btn:hover {
@@ -379,17 +420,47 @@ textarea {
 
 .pause-btn {
   min-width: 42px;
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  background: rgba(10, 12, 24, 0.7);
-  color: #cdd3e0;
-  line-height: 1;
+  padding: 8px;
+  border: 3px solid #6fbfd8;
+  border-radius: 0;
+  background: #7ab7c6;
+  color: #0c2c3a;
+  text-align: center;
   cursor: pointer;
+  image-rendering: pixelated;
+  box-shadow: inset -6px -6px 0 rgba(28, 80, 107, 0.7);
 }
 
 .pause-btn:hover {
-  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: inset 6px 6px 0 rgba(255, 255, 255, 0.65), inset -6px -6px 0 rgba(31, 48, 98, 0.7);
+  color: rgb(0, 14, 66)
+}
+
+.pause-btn.current {
+  border-color: #ffffff;
+}
+
+/* Music/SFX mute toggles: same ice button, dimmed with a red slash when off. */
+.audio-btn {
+  position: relative;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.audio-btn.muted {
+  opacity: 0.65;
+}
+
+.audio-btn.muted::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 132%;
+  height: 3px;
+  background: #d24b4b;
+  transform: translate(-50%, -50%) rotate(-45deg);
+  pointer-events: none;
 }
 
 .home {
@@ -404,15 +475,28 @@ textarea {
   padding: 24px;
   /* Scroll rather than clip if the stack is taller than a short/landscape phone. */
   overflow-y: auto;
-  background: radial-gradient(120% 120% at 50% 0%, #241056 0%, #0a0716 70%);
+  /* Semi-transparent dark overlay over the 3D flythrough (.menu-bg) so the menu
+     text stays readable. Raise the alphas to dim the background further. */
+  background: radial-gradient(120% 120% at 50% 0%, rgba(20, 10, 48, 0.15) 0%, rgba(6, 5, 16, 0.4) 75%);
   color: #e6e9f0;
+}
+
+/* Full-page 3D track flythrough rendered behind the home menu (menubg.ts). */
+.menu-bg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
 }
 
 .home-title {
   margin: 0;
   font-family: 'Rubik Maps', system-ui, sans-serif;
   /* Scales with viewport width so it never overflows a phone, capped on desktop. */
-  font-size: clamp(52px, 17vw, 256px);
+  font-size: clamp(52px, 10vw, 256px);
+  max-width: 75vw;
   line-height: 1;
   letter-spacing: 2px;
   text-align: center;
@@ -462,17 +546,22 @@ textarea {
   max-width: 90vw;
 }
 
-/* Track hover overlay: top-10 leaderboard stacked over a 2D map preview, on the
-   right, taking most of the height. */
-.track-overlay {
-  position: fixed;
-  top: 5vh;
-  right: 24px;
-  width: 320px;
-  height: 90vh;
-  z-index: 50;
+/* Home body: track tiles on the left, the reserved preview panel on the right. */
+.home-content {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  width: 100%;
+  max-width: 1040px;
+}
+
+/* Track preview panel: map preview (left) beside the track's top-10 leaderboard
+   (right). Reserved slot in .home-content; both share the retro-dark HUD frame. */
+.track-overlay {
+  display: flex;
+  flex-direction: row;
   gap: 12px;
   pointer-events: none;
 }
@@ -483,19 +572,27 @@ textarea {
 
 .track-overlay-lb,
 .track-overlay-map {
-  flex: 1;
-  min-height: 0;
-  background: rgba(10, 12, 30, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
+  /* Fixed height fits the top 10 plus a gap + the player's own row below it. */
+  height: 340px;
+  box-sizing: border-box;
+  /* Retro-dark HUD frame, matching the in-race leaderboard. */
+  background: rgba(0, 0, 0, 0.72);
+  border: 2px solid rgba(111, 191, 216, 0.55);
+  border-radius: 0;
   padding: 12px;
+  image-rendering: pixelated;
+  box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.55);
 }
 
 .track-overlay-lb {
+  width: 240px;
   overflow: hidden;
 }
 
+/* Constant-width frame; the track drawing letterboxes inside it regardless of
+   whether the track shape is portrait or landscape. */
 .track-overlay-map {
+  width: 280px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -537,8 +634,29 @@ textarea {
   font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
-  padding: 3px 4px;
+  padding: 3px 6px;
   color: rgba(255, 255, 255, 0.85);
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid rgba(111, 191, 216, 0.12);
+}
+
+.tov-row:last-child {
+  border-bottom: none;
+}
+
+/* The hovering player's own row: gold text + pixel bar, matching the in-race board. */
+.tov-row.me {
+  color: #ffe27a;
+  border-left-color: #ffe27a;
+  background: rgba(255, 226, 122, 0.12);
+}
+
+/* Separator between the top 10 and the player's own row when they rank below it. */
+.tov-gap {
+  text-align: center;
+  letter-spacing: 4px;
+  padding: 3px 0;
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .tov-rank {
@@ -557,12 +675,11 @@ textarea {
   font-size: 13px;
 }
 
-/* Centered row of retro ice-cube tiles that wraps as more tracks are added. */
+/* Left column of retro ice-cube track tiles (the preview panel sits to their right). */
 .track-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 18px;
-  justify-content: center;
 }
 
 /* Retro ice cube: sharp corners, a hard pixel bevel (0-blur box-shadows) and
@@ -711,15 +828,27 @@ textarea {
     font-size: 28px;
   }
 
-  /* Timer + leaderboard are the only things on the right, stacked. */
+  /* On phones the minimap + standings crowd a small screen while driving, so
+     hide both during play and reveal them over the pause overlay instead. */
+  .minimap,
   .leaderboard {
-    top: 56px;
-    right: 10px;
+    display: none;
   }
 
-  /* Minimap is dropped on phones to keep the left side to just pause + speed. */
-  .minimap {
-    display: none;
+  body.is-paused .minimap {
+    display: block;
+    top: 72px;
+    left: 10px;
+    width: 108px;
+    height: 108px;
+    z-index: 60;
+  }
+
+  body.is-paused .leaderboard {
+    display: flex;
+    top: 48px;
+    right: 10px;
+    z-index: 60;
   }
 
   /* Speed gauge moves to the bottom-left (where the music widget was) so it no
@@ -766,13 +895,16 @@ textarea {
    name field and track tiles still fit above the fold without scrolling. */
 @media (max-height: 480px) {
   .home {
-    justify-content: flex-start;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     gap: 6px;
     padding: 14px;
   }
 
   .home-title {
-    font-size: clamp(36px, 12vh, 120px);
+    font-size: clamp(36px, 15vh, 120px);
   }
 
   .home-player {

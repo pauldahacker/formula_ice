@@ -22,8 +22,10 @@ import { submitRun, fetchRival, fetchLeaderboardAround, fetchMyBest } from './ne
 import { playerName } from './net/identity';
 import { createUI } from './ui';
 import { createMusicPlayer } from './music';
-import { createSfx } from './sfx';
-import { renderHome, createPauseButton, goHome } from './menu';
+import { createSfx, installEventSfx, playSound, setSfxMuted } from './sfx';
+import { createSpray } from './spray';
+import { renderHome, createTopBar, goHome } from './menu';
+import { musicMutedPref, sfxMutedPref } from './audioprefs';
 import { TRACKS, selectedTrack } from './tracks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -32,11 +34,16 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 async function init() {
+  // Button-click and event sounds work on both the home page and in-game.
+  installEventSfx();
+  setSfxMuted(sfxMutedPref.get()); // restore the SFX mute choice (home + game)
+
   // No track chosen yet: show the home/landing page (track select) and stop -
   // the 3D game is only built once a track is picked (?track=<url>).
   const track = selectedTrack();
   if (!track) {
     renderHome(TRACKS);
+    hideLoading();
     return;
   }
   const MAP_URL = track.url;
@@ -53,8 +60,30 @@ async function init() {
   createAurora(scene);
   const music = createMusicPlayer();
   const sfx = createSfx();
-  const topBar = createPauseButton(() => togglePause());
+  // Audio mute state, restored from the saved preferences and toggled from the HUD.
+  let musicMuted = musicMutedPref.get();
+  let sfxMuted = sfxMutedPref.get();
+  music.setMuted(musicMuted);
+  const topBar = createTopBar(
+    {
+      onPause: () => togglePause(),
+      onToggleMusic: () => {
+        musicMuted = !musicMuted;
+        music.setMuted(musicMuted);
+        musicMutedPref.set(musicMuted);
+        topBar.setMusicMuted(musicMuted);
+      },
+      onToggleSfx: () => {
+        sfxMuted = !sfxMuted;
+        setSfxMuted(sfxMuted);
+        sfxMutedPref.set(sfxMuted);
+        topBar.setSfxMuted(sfxMuted);
+      },
+    },
+    { musicMuted, sfxMuted }
+  );
   const effects = createCubeEffects(scene);
+  const spray = createSpray(scene);
   const minimap = createMinimap(mapSystem.builtTrack);
   const ghost = createGhost(scene); // yellow: the player's own best
   // Pink: the leaderboard rival ranked one place above the player's best.
@@ -128,6 +157,8 @@ async function init() {
   let elapsedMs = 0;
   let paused = false;
   let bestMs: number | null = null;
+  // Previous step's wall contact, so the hit sound fires once per collision.
+  let prevTouchingWall = false;
   // Fixed-timestep accumulator: render deltas pour in, physics drains in
   // whole PHYSICS_TIMESTEP steps, and the remainder becomes the render
   // interpolation factor - so the sim is identical at any refresh rate.
@@ -138,6 +169,7 @@ async function init() {
     mapSystem.reset();
     settleCube();
     effects.reset();
+    spray.reset();
     // Best recording survives reset (like bestMs); the ghost just hides
     // until the next lap actually starts.
     ghostRecorder.reset();
@@ -147,13 +179,15 @@ async function init() {
     raceState = 'idle';
     elapsedMs = 0;
     accumulator = 0;
+    prevTouchingWall = false;
     paused = false;
     topBar.setPaused(false);
     ui.setTime(0);
     ui.hideResult();
     ui.hidePause();
     ui.showControls();
-  }, goHome);
+    document.body.classList.remove('is-paused');
+  }, goHome, () => togglePause());
 
   // Reveal both ghosts for the next lap: yellow is the player's own best, pink
   // is the rival above (hidden when there's no rival to chase).
@@ -227,6 +261,8 @@ async function init() {
     music.setPaused(paused);
     sfx.setPaused(paused);
     topBar.setPaused(paused);
+    // Drives the phone-only reveal of the minimap + standings over the overlay.
+    document.body.classList.toggle('is-paused', paused);
     if (paused) {
       ui.showPause();
     } else {
@@ -265,7 +301,7 @@ async function init() {
     if (!paused) {
       if (raceState === 'idle' && (moveInput.forward !== 0 || moveInput.turn !== 0)) {
         raceState = 'running';
-        music.setPaused(false);
+        music.start();
         lapStep = 0;
         ghostRecorder.reset();
         ui.hideControls();
@@ -279,6 +315,11 @@ async function init() {
         while (accumulator >= PHYSICS_TIMESTEP) {
           accumulator -= PHYSICS_TIMESTEP;
           stepPlayer(playerState, mapSystem, moveInput, PHYSICS_TIMESTEP);
+
+          // Wall hit sound fires once, on the frame contact begins; rubbing
+          // along the wall keeps touchingWall true, so it won't repeat.
+          if (playerState.touchingWall && !prevTouchingWall) playSound('wall');
+          prevTouchingWall = playerState.touchingWall;
 
           // Timer advances with physics steps, not render frames, so a
           // recorded time means the same thing on every machine.
@@ -295,6 +336,8 @@ async function init() {
             // the banner shows the gap to the previous PB.
             world.flashStartLine(isNewBest);
             ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest);
+            // Cheer a new best (or first lap); buzzer otherwise.
+            playSound(isNewBest ? 'newBest' : 'lapFail');
             if (isNewBest) {
               bestMs = lapMs;
               bestRecording = ghostRecorder.takeRecording();
@@ -324,6 +367,7 @@ async function init() {
     // Pause freezes puddle aging/dropping (delta 0) but keeps the shadow glued.
     effects.update(player, playerState, mapSystem, paused ? 0 : delta);
     sfx.update(playerState);
+    spray.update(player, playerState, paused ? 0 : delta);
     ghost.sync(mapSystem, lapStep, alpha, delta);
     rivalGhost.sync(mapSystem, lapStep, alpha, delta);
     updateGhostTag('player', ghost, playerName());
@@ -362,7 +406,17 @@ async function init() {
   requestAnimationFrame(() => {
     updateSize();
     animate();
+    // The scene has painted its first frame - drop the loading overlay.
+    hideLoading();
   });
+}
+
+// Fades out and removes the boot loading overlay (index.html #loading).
+function hideLoading() {
+  const el = document.getElementById('loading');
+  if (!el) return;
+  el.classList.add('hidden');
+  setTimeout(() => el.remove(), 500);
 }
 
 init();

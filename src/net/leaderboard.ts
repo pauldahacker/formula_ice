@@ -158,7 +158,14 @@ export async function fetchRival(
 }
 
 // rank/timeMs are null for the user's own row before they've set a time.
-export type LeaderboardRow = { rank: number | null; name: string; timeMs: number | null; isUser: boolean };
+// isRival marks the player one place above the user (the pink-ghost target).
+export type LeaderboardRow = { rank: number | null; name: string; timeMs: number | null; isUser: boolean; isRival?: boolean };
+
+// The row directly above the user's is the rival (their pink ghost). Mark it.
+function markRival(rows: LeaderboardRow[]): void {
+  const i = rows.findIndex((r) => r.isUser);
+  if (i > 0) rows[i - 1].isRival = true;
+}
 
 // The board window shown in-game: the players ranked just above the user plus
 // the user's own row (always present, even with no time yet - shown unranked
@@ -180,12 +187,23 @@ export async function fetchLeaderboardAround(
   const select = 'time_ms,players(display_name)';
   try {
     if (myTimeMs === null) {
-      // No time yet: everyone is above, so the top 9, then our own blank row.
-      const res = await fetch(`${base}?select=${select}&${common}&order=time_ms.asc&limit=9`, { headers: auth });
+      // No time yet: the user is effectively last, so show the 9 SLOWEST players
+      // (the ones just above the blank row), last place directly above the user.
+      // That keeps the pink rival row in sync with the pink ghost, which
+      // fetchRival also picks as the slowest player when there's no PB yet.
+      const res = await fetch(
+        `${base}?select=${select}&${common}&order=time_ms.desc&limit=9`,
+        { headers: { ...auth, Prefer: 'count=exact' } }
+      );
       if (!res.ok) return [];
-      const above = (await res.json()) as any[];
-      const rows: LeaderboardRow[] = above.map((r, i) => ({ rank: i + 1, name: playerNameOf(r), timeMs: r.time_ms, isUser: false }));
+      const slowestFirst = (await res.json()) as any[];
+      const total = parseCount(res.headers.get('content-range')) ?? slowestFirst.length;
+      // slowestFirst[0] is last place (rank = total); reverse to display ascending.
+      const rows: LeaderboardRow[] = slowestFirst
+        .map((r, i) => ({ rank: total - i, name: playerNameOf(r), timeMs: r.time_ms, isUser: false }))
+        .reverse();
       rows.push({ rank: null, name: myName, timeMs: null, isUser: true });
+      markRival(rows);
       return rows;
     }
     // Up to 9 other players, preferring those ranked above (faster). The count
@@ -219,6 +237,7 @@ export async function fetchLeaderboardAround(
         });
       }
     }
+    markRival(rows);
     return rows;
   } catch {
     return [];

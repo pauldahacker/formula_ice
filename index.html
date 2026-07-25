@@ -4,9 +4,41 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ice Cube</title>
+    <title>Formula Ice</title>
+    <!-- Loading overlay styles are inline so the spinner shows before the app's
+         bundled CSS has loaded. main.ts removes #loading once the game is ready. -->
+    <style>
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(120% 120% at 50% 0%, #241056 0%, #0a0716 70%);
+        transition: opacity 0.4s ease;
+      }
+      #loading.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #loading .spinner {
+        width: 52px;
+        height: 52px;
+        border: 5px solid rgba(180, 215, 255, 0.18);
+        border-top-color: #7fd0ff;
+        border-radius: 50%;
+        animation: loading-spin 0.9s linear infinite;
+      }
+      @keyframes loading-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="loading"><div class="spinner"></div></div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

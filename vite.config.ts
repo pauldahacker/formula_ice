@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 // works under `vite dev` (the dev server serves every HTML file), it's just kept
 // out of the published build we ship to CrazyGames.
 export default defineConfig({
+  // Relative asset URLs: CrazyGames serves the game from a subpath, so absolute
+  // "/asset" paths would 404. Their docs require relative paths.
+  base: './',
   build: {
     rollupOptions: {
       input: {

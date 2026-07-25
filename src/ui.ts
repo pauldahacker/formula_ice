@@ -20,7 +20,7 @@ export type GameUI = {
   hideControls(): void;
 };
 
-export function createUI(onRestart: () => void, onMenu: () => void): GameUI {
+export function createUI(onRestart: () => void, onMenu: () => void, onResume: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
 
@@ -102,15 +102,22 @@ export function createUI(onRestart: () => void, onMenu: () => void): GameUI {
   pauseText.textContent = 'Paused';
   pauseEl.appendChild(pauseText);
 
+  // Resume / Restart / Menu, stacked and same-sized. Menu lives here (not in
+  // the corner) - reachable only via pause.
+  const pauseResumeBtn = document.createElement('button');
+  pauseResumeBtn.className = 'pause-action pause-resume-btn';
+  pauseResumeBtn.textContent = 'Resume';
+  pauseResumeBtn.addEventListener('click', onResume);
+  pauseEl.appendChild(pauseResumeBtn);
+
   const pauseRestartBtn = document.createElement('button');
-  pauseRestartBtn.className = 'pause-restart-btn';
+  pauseRestartBtn.className = 'pause-action pause-restart-btn';
   pauseRestartBtn.textContent = 'Restart';
   pauseRestartBtn.addEventListener('click', onRestart);
   pauseEl.appendChild(pauseRestartBtn);
 
-  // Menu lives here (not in the corner) - reachable only via pause.
   const pauseMenuBtn = document.createElement('button');
-  pauseMenuBtn.className = 'pause-menu-btn';
+  pauseMenuBtn.className = 'pause-action pause-menu-btn';
   pauseMenuBtn.textContent = 'Menu';
   pauseMenuBtn.addEventListener('click', onMenu);
   pauseEl.appendChild(pauseMenuBtn);
@@ -144,7 +151,7 @@ export function createUI(onRestart: () => void, onMenu: () => void): GameUI {
       leaderboardEl.innerHTML = rows
         .map(
           (r) =>
-            `<div class="lb-row${r.isUser ? ' me' : ''}">` +
+            `<div class="lb-row${r.isUser ? ' me' : ''}${r.isRival ? ' rival' : ''}">` +
             `<span class="lb-rank">${r.rank ?? '—'}</span>` +
             `<span class="lb-name">${escapeHtml(r.name)}</span>` +
             `<span class="lb-time">${r.timeMs === null ? '--:--.---' : formatTime(r.timeMs)}</span>` +

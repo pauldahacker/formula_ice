@@ -1,9 +1,12 @@
 import { loadRecord } from './records';
 import { loadMap } from './map';
 import { buildTrack } from './track';
-import { playerName, setPlayerName } from './net/identity';
+import { playerName, setPlayerName, currentUserId } from './net/identity';
 import { submitName, fetchLeaderboard, fetchMyStanding } from './net/leaderboard';
 import type { LeaderboardEntry } from './net/leaderboard';
+import { playSound } from './sfx';
+import { createMenuBackground } from './menubg';
+import { createMenuMusic } from './menumusic';
 import { projectTrack } from './trackmap';
 import type { TrackProjection } from './trackmap';
 import type { TrackDef } from './tracks';
@@ -42,16 +45,24 @@ function previewSvg(proj: TrackProjection, start: { x: number; z: number }): str
   );
 }
 
-function rowsHtml(rows: LeaderboardEntry[]): string {
+function rowHtml(rank: number, name: string, timeMs: number, isMe: boolean): string {
+  return (
+    `<div class="tov-row${isMe ? ' me' : ''}"><span class="tov-rank">${rank}</span>` +
+    `<span class="tov-name">${escapeHtml(name)}</span>` +
+    `<span class="tov-time">${formatMs(timeMs)}</span></div>`
+  );
+}
+
+// Top 10, and - when the player ranks below it - a gap then their own gold row.
+function rowsHtml(rows: LeaderboardEntry[], mine?: { rank: number; timeMs: number; name: string } | null): string {
   if (rows.length === 0) return '<div class="tov-empty">No times yet</div>';
-  return rows
-    .map(
-      (r, i) =>
-        `<div class="tov-row"><span class="tov-rank">${i + 1}</span>` +
-        `<span class="tov-name">${escapeHtml(r.name)}</span>` +
-        `<span class="tov-time">${formatMs(r.timeMs)}</span></div>`
-    )
-    .join('');
+  const me = currentUserId();
+  const inTop = rows.some((r) => r.userId === me);
+  let html = rows.map((r, i) => rowHtml(i + 1, r.name, r.timeMs, r.userId === me)).join('');
+  if (!inTop && mine) {
+    html += '<div class="tov-gap">···</div>' + rowHtml(mine.rank, mine.name, mine.timeMs, true);
+  }
+  return html;
 }
 
 function escapeHtml(s: string): string {
@@ -61,12 +72,17 @@ function escapeHtml(s: string): string {
 }
 
 export function renderHome(tracks: TrackDef[]): void {
+  // Full-page 3D flythrough of the hovered track, behind the menu.
+  const menuBg = createMenuBackground();
+  // Looping menu theme (starts on the first interaction).
+  createMenuMusic();
+
   const home = document.createElement('div');
   home.className = 'home';
 
   const title = document.createElement('h1');
   title.className = 'home-title';
-  title.textContent = 'ice cube';
+  title.textContent = 'formula ice';
   home.appendChild(title);
 
   // Username editor: persists on change (blur/Enter); the input reflects back
@@ -97,29 +113,41 @@ export function renderHome(tracks: TrackDef[]): void {
   subtitle.textContent = 'Select a track';
   home.appendChild(subtitle);
 
-  // Hover overlay on the right: top-10 leaderboard stacked over a 2D map preview.
+  // Reserved preview panel to the right of the tiles: map preview (left) beside
+  // the track's top-10 leaderboard (right). Always visible - it shows the first
+  // track by default and swaps to whichever tile is hovered.
   const overlay = document.createElement('div');
-  overlay.className = 'track-overlay hidden';
+  overlay.className = 'track-overlay';
   const lbEl = document.createElement('div');
   lbEl.className = 'track-overlay-lb';
   const mapEl = document.createElement('div');
   mapEl.className = 'track-overlay-map';
-  overlay.append(lbEl, mapEl);
-  home.appendChild(overlay);
+  // Map preview on the left, leaderboard on the right.
+  overlay.append(mapEl, lbEl);
 
   // A token guards against a slower fetch from a previous hover overwriting a
   // newer one.
   let hoverToken = 0;
   function showOverlay(track: TrackDef) {
     const token = ++hoverToken;
-    overlay.classList.remove('hidden');
+    menuBg.showTrack(track.url); // swap the 3D background to this track
+
     lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div><div class="tov-empty">Loading…</div>`;
     mapEl.innerHTML = '';
     void getPreview(track.url)
       .then((pv) => { if (token === hoverToken) mapEl.innerHTML = previewSvg(pv.proj, pv.start); })
       .catch(() => {});
-    void fetchLeaderboard(track.url, track.version ?? 1, 10)
-      .then((rows) => { if (token === hoverToken) lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div>` + rowsHtml(rows); })
+    // Top 10 plus, if the player has a time but ranks below it, their own row.
+    const record = loadRecord(track.url);
+    void Promise.all([
+      fetchLeaderboard(track.url, track.version ?? 1, 10),
+      record ? fetchMyStanding(track.url, track.version ?? 1, record.timeMs) : Promise.resolve(null),
+    ])
+      .then(([rows, standing]) => {
+        if (token !== hoverToken) return;
+        const mine = record && standing ? { rank: standing.rank, timeMs: record.timeMs, name: playerName() } : null;
+        lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div>` + rowsHtml(rows, mine);
+      })
       .catch(() => {});
   }
 
@@ -149,39 +177,76 @@ export function renderHome(tracks: TrackDef[]): void {
     item.addEventListener('click', () => {
       location.href = location.pathname + '?track=' + encodeURIComponent(track.url);
     });
+    item.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') playSound('hover');
+    });
     item.addEventListener('mouseenter', () => showOverlay(track));
     list.appendChild(item);
   }
-  list.addEventListener('mouseleave', () => {
-    hoverToken++;
-    overlay.classList.add('hidden');
-  });
-  home.appendChild(list);
+  // Tiles on the left, the reserved preview panel on the right.
+  const content = document.createElement('div');
+  content.className = 'home-content';
+  content.append(list, overlay);
+  home.appendChild(content);
+
+  // Default to the first track so the panel is never empty; hover swaps it and
+  // it keeps the last one shown after the pointer leaves.
+  if (tracks.length > 0) showOverlay(tracks[0]);
+
   document.body.appendChild(home);
 }
 
-// In-game top-left pause/resume button. (Menu now lives in the pause overlay.)
-// Returns a handle to sync the icon with the paused state (e.g. Space toggles).
-export function createPauseButton(onPause: () => void): { setPaused(paused: boolean): void } {
+// In-game top-left controls: pause/resume, plus music and SFX mute toggles (same
+// ice style as the pause button). Returns handles to keep each icon in sync with
+// its state (e.g. Space also toggles pause; mute state is restored on load).
+export type TopBarHandlers = { onPause: () => void; onToggleMusic: () => void; onToggleSfx: () => void };
+export type TopBar = {
+  setPaused(paused: boolean): void;
+  setMusicMuted(muted: boolean): void;
+  setSfxMuted(muted: boolean): void;
+};
+
+export function createTopBar(h: TopBarHandlers, initial: { musicMuted: boolean; sfxMuted: boolean }): TopBar {
   const bar = document.createElement('div');
   bar.className = 'top-bar';
 
-  const pauseBtn = document.createElement('button');
-  pauseBtn.className = 'pause-btn';
-  pauseBtn.textContent = '❙❙';
-  pauseBtn.setAttribute('aria-label', 'Pause');
-  pauseBtn.addEventListener('click', () => {
-    onPause();
-    pauseBtn.blur(); // so Space doesn't re-trigger it while driving
-  });
-  bar.appendChild(pauseBtn);
+  // `.blur()` after each click so Space (pause) doesn't re-trigger it while driving.
+  function makeButton(className: string, label: string, onClick: () => void): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.className = className;
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      onClick();
+      btn.blur();
+    });
+    return btn;
+  }
 
+  const pauseBtn = makeButton('pause-btn', '❙❙', h.onPause);
+  pauseBtn.setAttribute('aria-label', 'Pause');
+  const musicBtn = makeButton('pause-btn audio-btn', '♪', h.onToggleMusic);
+  const sfxBtn = makeButton('pause-btn audio-btn', '🔊', h.onToggleSfx);
+  bar.append(pauseBtn, musicBtn, sfxBtn);
   document.body.appendChild(bar);
+
+  function setMusicMuted(muted: boolean) {
+    musicBtn.classList.toggle('muted', muted);
+    musicBtn.setAttribute('aria-label', muted ? 'Unmute music' : 'Mute music');
+  }
+  function setSfxMuted(muted: boolean) {
+    sfxBtn.classList.toggle('muted', muted);
+    sfxBtn.setAttribute('aria-label', muted ? 'Unmute sound effects' : 'Mute sound effects');
+  }
+  setMusicMuted(initial.musicMuted);
+  setSfxMuted(initial.sfxMuted);
+
   return {
     setPaused(paused: boolean) {
       pauseBtn.textContent = paused ? '▶' : '❙❙';
       pauseBtn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
     },
+    setMusicMuted,
+    setSfxMuted,
   };
 }
 
