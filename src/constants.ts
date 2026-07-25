@@ -63,6 +63,10 @@ export const CENTRIPETAL_REFERENCE_SPEED = 100;
 // a tap at high speed snaps hard, at a crawl does almost nothing. Lower =
 // a gentle tap makes a small, controllable drift instead of snapping loose.
 export const DRIFT_KICK_STRENGTH = 0.15;
+// Pressing drift while going dead straight arms the kick for this many
+// seconds - it fires the moment steering (or any slip) gives it a direction,
+// so drift-then-steer works, not just steer-then-drift.
+export const DRIFT_KICK_ARM_TIME = 0.3;
 // Steering is this much stronger while drift is held.
 export const DRIFT_ROTATION_MULTIPLIER = 2.2;
 // While sliding, the full-grip slip range (SLIP_PEAK_DEG) shrinks to this

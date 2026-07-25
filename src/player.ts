@@ -65,10 +65,12 @@ export type PlayerState = {
   vz: number;
   // Drift bookkeeping: wasDrifting detects the key's press moment,
   // isSliding is the "a slide is in progress" state (it outlives the key),
-  // driftHoldTime is how long the key has been held.
+  // driftHoldTime is how long the key has been held, driftKickArmed is the
+  // time left for a straight-line drift press to catch its steering input.
   wasDrifting: boolean;
   isSliding: boolean;
   driftHoldTime: number;
+  driftKickArmed: number;
   // Wall contact from last step. The impact cost fires only on the first
   // frame of a contact, and grip is told not to push into a touched wall.
   touchingWall: boolean;
@@ -94,6 +96,7 @@ export function createPlayerState(start: Start): PlayerState {
     wasDrifting: false,
     isSliding: false,
     driftHoldTime: 0,
+    driftKickArmed: 0,
     touchingWall: false,
     wallNx: 0,
     wallNz: 0,
@@ -118,6 +121,7 @@ export function resetPlayerState(state: PlayerState, start: Start) {
   state.wasDrifting = false;
   state.isSliding = false;
   state.driftHoldTime = 0;
+  state.driftKickArmed = 0;
   state.touchingWall = false;
   state.wallNx = 0;
   state.wallNz = 0;
