@@ -12,11 +12,21 @@ export type MusicPlayer = {
 // Dev-only: drop audio files onto the page to audition them against gameplay.
 const ALLOW_AUDITION = false;
 
-export function createMusicPlayer(volume = 2): MusicPlayer {
+export function createMusicPlayer(volume = 2.5): MusicPlayer {
   const ctx = new AudioContext();
   const gain = ctx.createGain();
   gain.gain.value = volume;
   gain.connect(ctx.destination);
+
+  // The track peaks at -0.13 dBFS but averages -21 dBFS, so raw gain clipped the
+  // transients long before the body got loud. Compress first, then make up level.
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -24;
+  comp.knee.value = 20;
+  comp.ratio.value = 3;
+  comp.attack.value = 0.005;
+  comp.release.value = 0.25;
+  comp.connect(gain);
 
   type Track = { name: string; load: () => Promise<ArrayBuffer>; buffer?: AudioBuffer };
   const playlist: Track[] = [];
@@ -56,7 +66,7 @@ export function createMusicPlayer(volume = 2): MusicPlayer {
     source.buffer = buffer;
     // A lone track loops on itself (gapless); a real playlist advances instead.
     source.loop = playlist.length === 1;
-    source.connect(gain);
+    source.connect(comp);
     source.onended = () => playIndex(current + 1);
     if (ctx.state === 'suspended') await ctx.resume();
     source.start();
