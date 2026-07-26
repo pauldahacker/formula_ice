@@ -12,7 +12,7 @@ export type MusicPlayer = {
 // Dev-only: drop audio files onto the page to audition them against gameplay.
 const ALLOW_AUDITION = false;
 
-export function createMusicPlayer(volume = 1): MusicPlayer {
+export function createMusicPlayer(volume = 2): MusicPlayer {
   const ctx = new AudioContext();
   const gain = ctx.createGain();
   gain.gain.value = volume;

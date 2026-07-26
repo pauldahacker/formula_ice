@@ -2,14 +2,13 @@
 // CrazyGames Basic Launch requires an in-game privacy notice whenever the game
 // collects anything - we send a guest id, a display name and lap data to Supabase.
 
-// Shown as the deletion-request contact. Set this before publishing.
-const CONTACT = 'your-email@example.com';
+const CONTACT = 'paul2mascarel@gmail.com';
 
 const UPDATED = 'July 2026';
 
 const SECTIONS: { heading: string; body: string[] }[] = [
   {
-    heading: 'What we store on your device',
+    heading: 'What is stored on your device',
     body: [
       'A random guest ID, generated in your browser and never linked to your identity.',
       'The display name you choose on the home screen.',
@@ -20,12 +19,12 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'What leaves your device',
     body: [
-      'When you set a lap time, we send your guest ID, your display name, the track, and your lap time and ghost replay to our leaderboard server (hosted on Supabase).',
-      'That is all. We do not collect your email, your IP address for tracking, your location, or any account details.',
+      'When you set a lap time, your guest ID, display name, the track, and your lap time & ghost replay are sent to a leaderboard server hosted on Supabase.',
+      'None of your email, IP address, location, or any account details are collected.',
     ],
   },
   {
-    heading: 'What we never do',
+    heading: 'What is not implemented',
     body: [
       'No advertising, no third-party analytics, no tracking cookies, no data sold or shared with anyone.',
       'No login. There is no account to create and no password to give us.',
@@ -34,7 +33,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'Deleting your data',
     body: [
-      `Email ${CONTACT} with your display name and we will remove your leaderboard entries and ghost replays.`,
+      `Email ${CONTACT} with your display name and your leaderboard entries and ghost replays will be removed as soon as possible.`,
       'To clear everything stored on your device, clear your browser data for this site.',
     ],
   },

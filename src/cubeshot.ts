@@ -148,7 +148,7 @@ function buildDriftTrail(curve: THREE.CubicBezierCurve3, p: URLSearchParams): TH
 // Ice flecks kicked off the cube's base, thrown back along the trail and up.
 // Sizes scale with output height so the burst reads the same at any cover size.
 function buildSprayBurst(curve: THREE.CubicBezierCurve3, outputHeight: number): THREE.Points {
-  const COUNT = 260;
+  const COUNT = 960;
   const positions = new Float32Array(COUNT * 3);
   const sizes = new Float32Array(COUNT);
   const alphas = new Float32Array(COUNT);

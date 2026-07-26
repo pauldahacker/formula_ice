@@ -559,7 +559,11 @@ body.photo-mode #loading {
 
 /* Privacy link in the home footer: a plain text link, not an ice tile. */
 .home-legal {
-  margin-top: 20px;
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
   padding: 4px 8px;
   border: none;
   background: none;
@@ -1064,5 +1068,43 @@ body.photo-mode #loading {
     border: none;
     background: none;
     padding: 0;
+  }
+}
+
+@media (max-height: 700px) {
+  .home {
+    gap: 6px;
+    padding: 14px;
+  }
+
+  .home-title {
+    font-size: clamp(36px, 12vh, 96px);
+  }
+
+  .home-player {
+    margin-bottom: 10px;
+  }
+
+  .home-subtitle {
+    margin-bottom: 6px;
+    font-size: 18px;
+  }
+
+  .track-list {
+    gap: 10px;
+  }
+
+  .track-item {
+    height: 90px;
+  }
+
+  .home-legal {
+    bottom: 8px;
+  }
+}
+
+@media (max-height: 500px) {
+  .track-overlay {
+    display: none;
   }
 }
