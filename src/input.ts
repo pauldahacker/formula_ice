@@ -164,4 +164,9 @@ if ('ontouchstart' in globalThis) {
   globalThis.addEventListener('touchmove', handleTouchMove, { passive: false });
   globalThis.addEventListener('touchend', handleTouchEnd, { passive: false });
   globalThis.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+  // iOS Safari honours neither user-scalable=no nor touch-action here, so the
+  // pinch that steering + drifting looks like has to be refused outright.
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+    globalThis.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+  }
 }

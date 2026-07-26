@@ -37,6 +37,16 @@ body {
   -moz-user-select: none;
   -ms-user-select: none;
   user-select: none;
+  /* Steering and drifting are two simultaneous touches - which the browser reads
+     as a pinch unless the whole document opts out of its own touch gestures. */
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* The menu and the privacy modal are the only things that legitimately scroll. */
+.home,
+.legal {
+  touch-action: pan-y;
 }
 
 /* Form controls don't inherit the document font by default. */
@@ -481,7 +491,9 @@ body.photo-mode #loading {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* `safe` falls back to top-aligned once the stack is taller than the viewport -
+     plain `center` would push the first tiles above the scroll origin, out of reach. */
+  justify-content: safe center;
   gap: 10px;
   padding: 24px;
   /* Scroll rather than clip if the stack is taller than a short/landscape phone. */
@@ -559,11 +571,10 @@ body.photo-mode #loading {
 
 /* Privacy link in the home footer: a plain text link, not an ice tile. */
 .home-legal {
-  position: fixed;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  margin: 0;
+  /* In flow, not pinned to the viewport: fixed positioning floated it over the
+     track tiles as soon as the stack got tall enough to scroll. */
+  flex: 0 0 auto;
+  margin: 4px 0 0;
   padding: 4px 8px;
   border: none;
   background: none;
@@ -975,11 +986,12 @@ body.photo-mode #loading {
     border-left-width: 2px;
   }
 
-  /* Pause actions sit low so the centred stack never runs into the standings. */
+  /* Stay vertically centred and clear the standings sideways instead - dropping
+     the stack to the bottom read as a bug on small desktop embeds, which hit this
+     breakpoint too. 176px = the 168px panel plus its 8px right offset. */
   body.is-paused .pause {
-    justify-content: flex-end;
+    justify-content: safe center;
     gap: 10px;
-    padding-bottom: 16px;
   }
 
   .pause-action {
@@ -1027,6 +1039,34 @@ body.photo-mode #loading {
      the page, and touch can't trigger it anyway - so drop it here. */
   .track-overlay {
     display: none;
+  }
+}
+
+/* The standings measure 184px once padding and borders are counted, and sit 8px
+   off the right edge. A centred 150px button first touches them at ~534px wide,
+   so only these narrower viewports need the stack nudged left - a landscape phone
+   at 930px has 200px of clearance and must stay truly centred. */
+@media (max-width: 560px) {
+  body.is-paused .pause {
+    padding-right: 192px;
+  }
+}
+
+/* Under ~420px the 192px gutter leaves less than a button's width, so stop
+   sitting them side by side: standings span the bottom, buttons take the rest. */
+@media (max-width: 420px) {
+  body.is-paused .leaderboard {
+    top: auto;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    transform: none;
+  }
+
+  body.is-paused .pause {
+    padding-right: 0;
+    padding-bottom: 128px;
   }
 }
 
@@ -1096,10 +1136,6 @@ body.photo-mode #loading {
 
   .track-item {
     height: 90px;
-  }
-
-  .home-legal {
-    bottom: 8px;
   }
 }
 
