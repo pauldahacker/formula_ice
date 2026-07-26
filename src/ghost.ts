@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { PLAYER_SIZE, PHYSICS_TIMESTEP, BODY_TILT_SMOOTHING } from './constants';
+import {
+  PLAYER_SIZE,
+  PHYSICS_TIMESTEP,
+  BODY_TILT_SMOOTHING,
+  SLIP_PEAK_DEG,
+  DRIFT_SLIP_PEAK_SCALE,
+} from './constants';
 import { orientBodyToSurface } from './player';
 import type { PlayerState } from './player';
 import { surfaceNormal, findNearestSampleIndex } from './track';
@@ -85,6 +91,7 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
     shadow: false,
     trailColor: new THREE.Color(trailColorHex),
     trailOpacity: 0.05, // fainter than the player's trail
+    trailDriftOpacity: 0.4, // but bold through a drift, so their line reads
     trailLife: 0.6, // and shorter (points fade sooner)
   });
   const ghostNormal = new THREE.Vector3();
@@ -139,6 +146,14 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
       // end, where i === j, so the trail stops).
       mover.vx = (b.x - a.x) / PHYSICS_TIMESTEP;
       mover.vz = (b.z - a.z) / PHYSICS_TIMESTEP;
+      // Recordings store no drift flag, so recover it the way the sim defines a
+      // slide: the angle between where the ghost points and where it moves,
+      // past the same threshold that sustains the player's slide.
+      const h = wrapper.rotation.y;
+      const vForward = mover.vx * -Math.sin(h) + mover.vz * -Math.cos(h);
+      const vLateral = mover.vx * Math.cos(h) + mover.vz * -Math.sin(h);
+      const slipDeg = Math.atan2(Math.abs(vLateral), Math.abs(vForward)) * (180 / Math.PI);
+      mover.isSliding = slipDeg > SLIP_PEAK_DEG * DRIFT_SLIP_PEAK_SCALE;
       trail.update(wrapper, mover, mapSystem, delta);
     },
   };

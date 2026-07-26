@@ -34,11 +34,14 @@ import {
   SLIP_FALLOFF_FLOOR,
   CENTRIPETAL_REFERENCE_SPEED,
   DRIFT_KICK_STRENGTH,
+  DRIFT_KICK_ARM_TIME,
+  DRIFT_KICK_MIN_LATERAL,
   DRIFT_ROTATION_MULTIPLIER,
   DRIFT_SLIP_PEAK_SCALE,
   DRIFT_HOLD_MIN_SCALE,
   DRIFT_HOLD_RAMP_TIME,
-  DRIFT_STRAIGHT_BRAKE,
+  DRIFT_HELD_GRIP_SCALE,
+  DRIFT_MAX_SLIP_DEG,
   SLOPE_FORCE,
   WALL_IMPACT_FRICTION,
   WALL_GRIND_FRICTION,
@@ -185,11 +188,34 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   const vLateralBase = state.vx * rx + state.vz * rz;
 
   // Tapping the drift key kicks the tail out by a fraction of current
-  // speed, in the direction the cube is already sliding or steering.
+  // speed, in the direction the cube is already sliding or steering. Pressed
+  // dead straight there's no direction yet, so the kick is ARMED instead and
+  // fires as soon as steering (or any slip) picks a side within
+  // DRIFT_KICK_ARM_TIME - drift-then-turn works, not just turn-then-drift.
   const driftJustPressed = moveInput.drift && !state.wasDrifting;
   state.wasDrifting = moveInput.drift;
-  const kickDir = vLateralBase !== 0 ? Math.sign(vLateralBase) : Math.sign(moveInput.turn);
-  const vLateralPrev = driftJustPressed ? vLateralBase + kickDir * speed * DRIFT_KICK_STRENGTH : vLateralBase;
+  if (driftJustPressed) state.driftKickArmed = DRIFT_KICK_ARM_TIME;
+  // Steering says which way to throw the tail; an already-meaningful slide is
+  // the fallback. Tiny sideways noise (any curving track has it) must NOT count,
+  // or the kick fires the moment drift is pressed on a straight and is spent
+  // before the player ever turns in.
+  const kickDir =
+    moveInput.turn !== 0
+      ? Math.sign(moveInput.turn)
+      : Math.abs(vLateralBase) > DRIFT_KICK_MIN_LATERAL
+        ? Math.sign(vLateralBase)
+        : 0;
+  const kickFires = state.driftKickArmed > 0 && kickDir !== 0;
+  if (kickFires) {
+    state.driftKickArmed = 0; // spent - only re-arms on the next press
+  } else if (state.driftKickArmed > 0) {
+    // Still held: stay armed indefinitely, so you can hold drift down a
+    // straight and have it fire on turn-in. Released: decay over the grace.
+    state.driftKickArmed = moveInput.drift
+      ? DRIFT_KICK_ARM_TIME
+      : Math.max(0, state.driftKickArmed - dt);
+  }
+  const vLateralPrev = kickFires ? vLateralBase + kickDir * speed * DRIFT_KICK_STRENGTH : vLateralBase;
 
   const slipDeg = Math.atan2(Math.abs(vLateralPrev), Math.abs(vForwardPrev)) * (180 / Math.PI);
 
@@ -198,7 +224,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // below the lowered threshold on its own, even if the key was released
   // immediately. Holding the key deepens the slide over DRIFT_HOLD_RAMP_TIME.
   state.isSliding =
-    driftJustPressed || (state.isSliding && slipDeg > SLIP_PEAK_DEG * DRIFT_SLIP_PEAK_SCALE);
+    kickFires || (state.isSliding && slipDeg > SLIP_PEAK_DEG * DRIFT_SLIP_PEAK_SCALE);
   state.driftHoldTime = moveInput.drift ? state.driftHoldTime + dt : 0;
   const holdRamp = Math.min(state.driftHoldTime / DRIFT_HOLD_RAMP_TIME, 1);
   const slideScale = DRIFT_SLIP_PEAK_SCALE * (1 - holdRamp * (1 - DRIFT_HOLD_MIN_SCALE));
@@ -229,6 +255,10 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   let lateralRequest =
     -Math.sign(vLateralPrev) * Math.min(Math.abs(vLateralPrev) / Math.max(dt, 1e-6), TIRE_GRIP_MAX);
 
+  // Holding drift keeps the tires from clawing the slide back - without this
+  // the slide dies in a fraction of a second however long the key is held.
+  if (moveInput.drift) lateralRequest *= DRIFT_HELD_GRIP_SCALE;
+
   // Pressed against a wall, grip must not "straighten" the cube by pushing
   // velocity into the wall - the wall would just delete it, silently
   // bleeding speed. Suppress the into-wall part of the correction.
@@ -252,17 +282,21 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // Sideways speed always decays. Forward speed is untouched while
   // powering (the MAX_SPEED fade governs it), brakes hard at FRICTION,
   // and merely glides at COAST_DRAG when the throttle is just released.
-  const frictionFactor = Math.max(0, 1 - FRICTION * dt);
-  vLateral *= frictionFactor;
+  // Holding drift unloads the tires sideways, so the sideways scrub eases off
+  // too - otherwise it alone kills a held slide in well under a second.
+  const lateralFriction = moveInput.drift ? FRICTION * DRIFT_HELD_GRIP_SCALE : FRICTION;
+  vLateral *= Math.max(0, 1 - lateralFriction * dt);
+
+  // Spin guard: a held drift can't slip past DRIFT_MAX_SLIP_DEG, so holding the
+  // key through a corner settles into a deep-but-controlled slide instead of
+  // spinning out. Only while held - a released slide can still run past it.
+  if (moveInput.drift) {
+    const maxLateral = Math.abs(vForward) * Math.tan((DRIFT_MAX_SLIP_DEG * Math.PI) / 180);
+    if (Math.abs(vLateral) > maxLateral) vLateral = Math.sign(vLateral) * maxLateral;
+  }
   if (!poweringForward) {
     const forwardDragRate = moveInput.forward !== 0 ? FRICTION : COAST_DRAG;
     vForward *= Math.max(0, 1 - forwardDragRate * dt);
-  }
-
-  // Handbrake with no slide to feed: holding drift while driving straight
-  // scrubs speed instead of doing nothing.
-  if (moveInput.drift && slipDeg <= SLIP_PEAK_DEG) {
-    vForward *= Math.max(0, 1 - DRIFT_STRAIGHT_BRAKE * dt);
   }
 
   // Recombine into world velocity and cap at the hard ceiling.

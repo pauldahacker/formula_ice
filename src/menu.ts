@@ -7,6 +7,7 @@ import type { LeaderboardEntry } from './net/leaderboard';
 import { playSound } from './sfx';
 import { createMenuBackground } from './menubg';
 import { createMenuMusic } from './menumusic';
+import { createPrivacyLink } from './legal';
 import { projectTrack } from './trackmap';
 import type { TrackProjection } from './trackmap';
 import type { TrackDef } from './tracks';
@@ -192,6 +193,9 @@ export function renderHome(tracks: TrackDef[]): void {
   // Default to the first track so the panel is never empty; hover swaps it and
   // it keeps the last one shown after the pointer leaves.
   if (tracks.length > 0) showOverlay(tracks[0]);
+
+  // Required by CrazyGames: an in-game privacy notice, since we store a guest id.
+  home.appendChild(createPrivacyLink());
 
   document.body.appendChild(home);
 }

@@ -63,10 +63,16 @@ export const CENTRIPETAL_REFERENCE_SPEED = 100;
 // a tap at high speed snaps hard, at a crawl does almost nothing. Lower =
 // a gentle tap makes a small, controllable drift instead of snapping loose.
 export const DRIFT_KICK_STRENGTH = 0.15;
-// Pressing drift while going dead straight arms the kick for this many
-// seconds - it fires the moment steering (or any slip) gives it a direction,
-// so drift-then-steer works, not just steer-then-drift.
+// Pressing drift while going dead straight has no side to kick toward, so the
+// kick is held ARMED and fires the moment steering picks one - drift-then-turn
+// works, not just turn-then-drift. Stays armed for as long as drift is held,
+// plus this many seconds of grace after releasing it.
 export const DRIFT_KICK_ARM_TIME = 0.3;
+// Sideways speed (units/s) that counts as "already sliding" when picking which
+// way the kick throws the tail. Below it the cube is going straight as far as
+// the drift is concerned, so the kick waits for steering instead of firing into
+// the noise a curving track always carries.
+export const DRIFT_KICK_MIN_LATERAL = 2;
 // Steering is this much stronger while drift is held.
 export const DRIFT_ROTATION_MULTIPLIER = 2.2;
 // While sliding, the full-grip slip range (SLIP_PEAK_DEG) shrinks to this
@@ -80,9 +86,15 @@ export const DRIFT_SLIP_PEAK_SCALE = 0.5;
 // it runs on until the cube straightens out on its own.
 export const DRIFT_HOLD_MIN_SCALE = 0.7;
 export const DRIFT_HOLD_RAMP_TIME = 0.6;
-// Holding drift with no slide going (driving straight) drags speed down at
-// this rate instead - the handbrake locking the wheels.
-export const DRIFT_STRAIGHT_BRAKE = 0.8;
+// While drift is HELD, the tire pull that straightens a slide is cut to this
+// fraction. This is what makes a held drift keep sliding: without it the tires
+// cancel the slide in a fraction of a second no matter how long you hold the
+// key. Lower = the slide holds longer; 1 = holding the key does nothing.
+export const DRIFT_HELD_GRIP_SCALE = 0.12;
+// Deepest slip a held drift is allowed to reach, in degrees. Keyboard steering
+// is all-or-nothing, so without this cap holding drift through a corner spins
+// the cube to a stop. Higher = wilder angles allowed (and easier to spin).
+export const DRIFT_MAX_SLIP_DEG = 42;
 
 // --- Hills and walls -----------------------------------------------------
 

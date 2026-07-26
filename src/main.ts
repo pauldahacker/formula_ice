@@ -34,6 +34,23 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 async function init() {
+  const params = new URLSearchParams(location.search);
+
+  // ?cube=1 renders the hero cube alone as a downloadable PNG (store covers).
+  // Dev-only, so it's tree-shaken out of the published build.
+  if (import.meta.env.DEV && params.has('cube')) {
+    const { renderCubeShot } = await import('./cubeshot');
+    renderCubeShot(params);
+    hideLoading();
+    return;
+  }
+
+  // ?photo=1 strips every overlay for capturing store covers / preview video:
+  // in-game it leaves the bare 3D scene, on the home page the clean flythrough.
+  if (params.has('photo')) {
+    document.body.classList.add('photo-mode');
+  }
+
   // Button-click and event sounds work on both the home page and in-game.
   installEventSfx();
   setSfxMuted(sfxMutedPref.get()); // restore the SFX mute choice (home + game)

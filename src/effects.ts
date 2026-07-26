@@ -72,6 +72,9 @@ export type CubeEffectsOptions = {
   shadow?: boolean;
   trailColor?: THREE.Color;
   trailOpacity?: number;
+  // Opacity while the mover is sliding - lets a ghost's trail visibly thicken
+  // through its drifts. Defaults to trailOpacity (no change).
+  trailDriftOpacity?: number;
   trailLife?: number;
 };
 
@@ -108,6 +111,9 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
         life: options.trailLife ?? DRIFT_TRAIL.life,
       }
     : null;
+  // Same color/life, just bolder - used while the mover is sliding.
+  const overrideDriftStyle =
+    overrideStyle && { ...overrideStyle, opacity: options.trailDriftOpacity ?? overrideStyle.opacity };
 
   // Own nearest-sample hints, so cosmetic lookups never disturb the shared
   // hint the physics query relies on (the ghost can be far from the player).
@@ -258,7 +264,13 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
         rightVec.crossVectors(normal, travelDir).normalize();
 
         if (points.length >= TRAIL_MAX_POINTS) points.shift();
-        const style = overrideStyle ?? (state.isSliding ? DRIFT_TRAIL : HUMID_TRAIL);
+        const style = overrideStyle
+          ? state.isSliding
+            ? overrideDriftStyle!
+            : overrideStyle
+          : state.isSliding
+            ? DRIFT_TRAIL
+            : HUMID_TRAIL;
         points.push({
           x: px,
           // Below the shadow's lift so the shadow always draws over the trail.
