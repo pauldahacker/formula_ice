@@ -164,9 +164,28 @@ export function buildTrack(points: TrackPoint[], closedLoop: boolean): BuiltTrac
     };
   });
 
+  const built: BuiltTrack = { samples, totalLength, closedLoop };
+
+  // A fold-repaired edge point sits inside its own corner's road (the edge
+  // line overshot the tight inside), so it can never be a real boundary -
+  // open it on that side (no wall, no rail), slightly dilated so the rail
+  // retreats cleanly to where the edges actually cross.
+  for (const side of [-1, 1] as const) {
+    const { folded } = computeEdgeLine(built, side);
+    const n = samples.length;
+    for (let i = 0; i < n; i++) {
+      if (!folded[i]) continue;
+      for (let o = -2; o <= 2; o++) {
+        const j = closedLoop ? wrapIndex(i + o, n) : Math.min(Math.max(i + o, 0), n - 1);
+        if (side < 0) samples[j].leftWallOpen = true;
+        else samples[j].rightWallOpen = true;
+      }
+    }
+  }
+
   markEdgesOnRoad(samples);
 
-  return { samples, totalLength, closedLoop };
+  return built;
 }
 
 // Marks every edge point that lies ON the road surface - inside some other
@@ -176,9 +195,11 @@ export function buildTrack(points: TrackPoint[], closedLoop: boolean): BuiltTrac
 // One-time O(n²) scan at load, with a cheap distance prefilter.
 function markEdgesOnRoad(samples: TrackSample[]) {
   const n = samples.length;
-  // Grazing tolerance: a point exactly ON an edge (its own cross-section,
-  // or a parallel neighbor's) does not count as covered.
-  const MARGIN = 0.1;
+  // A wall only opens where the road genuinely continues well past the edge:
+  // the edge point must sit at least this deep inside the covering
+  // cross-section. Grazing folds (a neighboring pass overlapping by less
+  // than a cube-width) keep their wall.
+  const MARGIN = 2;
   let maxHalfWidth = 0;
   for (const s of samples) maxHalfWidth = Math.max(maxHalfWidth, s.width / 2);
   const reachSq = (maxHalfWidth + SAMPLE_SPACING) ** 2;
@@ -211,8 +232,8 @@ function markEdgesOnRoad(samples: TrackSample[]) {
         if (Math.abs(along) > SAMPLE_SPACING * 0.75) continue;
         covered = true;
       }
-      if (side < 0) s.leftWallOpen = covered;
-      else s.rightWallOpen = covered;
+      if (side < 0) s.leftWallOpen = s.leftWallOpen || covered;
+      else s.rightWallOpen = s.rightWallOpen || covered;
     }
   }
 }
@@ -245,6 +266,38 @@ export function findNearestSampleIndex(
       bestDistSq = distSq;
       best = i;
     }
+  }
+  return best;
+}
+
+// Full-track search for the pass whose cross-section contains (x, z) at
+// roughly this height - the landing spot when crossing an open edge onto a
+// fold of road that lies outside the hint window above. O(n), but only runs
+// on the frames where the cube steps past an open edge. Returns -1 if no
+// pass contains the point (the fold ended, or sits at another height).
+export function findContainingSampleIndex(
+  track: BuiltTrack,
+  x: number,
+  z: number,
+  y: number,
+  maxHeightDiff = 2.5
+): number {
+  const { samples } = track;
+  let best = -1;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (Math.abs(s.y - y) > maxHeightDiff) continue;
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq >= bestDistSq) continue;
+    const rightXZSq = s.right.x * s.right.x + s.right.z * s.right.z;
+    if (rightXZSq < 1e-6) continue;
+    const lat = (dx * s.right.x + dz * s.right.z) / rightXZSq;
+    if (Math.abs(lat) > s.width / 2) continue;
+    bestDistSq = distSq;
+    best = i;
   }
   return best;
 }
@@ -336,10 +389,14 @@ export function sampleGrip(track: BuiltTrack, index: number): number {
 // offsetting, folded points are relaxed to the midpoint of their neighbors
 // until the whole edge advances forward along the track again (the inside
 // edge of a hairpin naturally pinches instead of folding).
-function computeEdgeLine(track: BuiltTrack, side: -1 | 1): THREE.Vector3[] {
+function computeEdgeLine(
+  track: BuiltTrack,
+  side: -1 | 1
+): { points: THREE.Vector3[]; folded: boolean[] } {
   const { samples, closedLoop } = track;
   const n = samples.length;
   const edges: THREE.Vector3[] = new Array(n);
+  const folded: boolean[] = new Array(n).fill(false);
   for (let i = 0; i < n; i++) {
     const s = samples[i];
     edges[i] = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(s.right, side * (s.width / 2));
@@ -358,12 +415,13 @@ function computeEdgeLine(track: BuiltTrack, side: -1 | 1): THREE.Vector3[] {
       seg.subVectors(next, prev);
       if (seg.dot(samples[i].tangent) <= 1e-6) {
         edges[i].copy(prev).add(next).multiplyScalar(0.5);
+        folded[i] = true;
         foundFold = true;
       }
     }
     if (!foundFold) break;
   }
-  return edges;
+  return { points: edges, folded };
 }
 
 // Extrudes the road surface as a triangle-strip ribbon: two vertices per
@@ -376,8 +434,8 @@ export function buildRoadGeometry(track: BuiltTrack): THREE.BufferGeometry {
   const n = samples.length;
   const positions = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
-  const leftEdge = computeEdgeLine(track, -1);
-  const rightEdge = computeEdgeLine(track, 1);
+  const leftEdge = computeEdgeLine(track, -1).points;
+  const rightEdge = computeEdgeLine(track, 1).points;
 
   for (let i = 0; i < n; i++) {
     const s = samples[i];
@@ -418,7 +476,7 @@ export function buildBarrierGeometry(
   const n = samples.length;
   const RADIAL = 8; // cross-section steps over the half-circle
   const ring = RADIAL + 1;
-  const edge = computeEdgeLine(track, side);
+  const edge = computeEdgeLine(track, side).points;
 
   // Baked crystal gradient (like the player cube): deep frozen blue in the
   // hollows at the base, frosted near-white on the crest, speckled by noise for
@@ -438,13 +496,18 @@ export function buildBarrierGeometry(
     const s = samples[i];
     up.crossVectors(s.right, s.tangent).normalize();
     right.copy(s.right).normalize();
+    // Open edges have no physical wall (more road lies beyond), so pinch the
+    // rail to nothing there - a drawn rail must always be a real wall.
+    const open = side < 0 ? s.leftWallOpen : s.rightWallOpen;
+    const railHalf = open ? 0 : halfWidth;
+    const railHeight = open ? 0 : height;
     // Shift outward by halfWidth so the inner base lands on the road edge.
-    center.copy(edge[i]).addScaledVector(right, side * halfWidth);
+    center.copy(edge[i]).addScaledVector(right, side * railHalf);
     for (let k = 0; k <= RADIAL; k++) {
       const theta = (k / RADIAL) * Math.PI;
       p.copy(center)
-        .addScaledVector(right, Math.cos(theta) * halfWidth)
-        .addScaledVector(up, Math.sin(theta) * height);
+        .addScaledVector(right, Math.cos(theta) * railHalf)
+        .addScaledVector(up, Math.sin(theta) * railHeight);
       positions.set([p.x, p.y, p.z], (i * ring + k) * 3);
 
       const crest = Math.sin(theta); // 0 at the base, 1 at the top ridge

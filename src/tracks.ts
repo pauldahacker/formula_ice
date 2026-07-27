@@ -7,6 +7,7 @@ export type TrackDef = { name: string; url: string; version?: number };
 export const TRACKS: TrackDef[] = [
   { name: 'Try Not To Drift', url: 'maps/track2.json' },
   { name: 'Icy Corners', url: 'maps/firstreal.json' },
+  { name: 'Cold Knots', url: 'maps/track3.json' },
 ];
 
 // The chosen track from the ?track= URL param (set by the home page), or null

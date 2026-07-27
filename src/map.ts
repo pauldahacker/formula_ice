@@ -1,4 +1,4 @@
-import { buildTrack, findNearestSampleIndex, sampleGroundHeight, sampleGrip } from './track';
+import { buildTrack, findNearestSampleIndex, findContainingSampleIndex, sampleGroundHeight, sampleGrip } from './track';
 import type { TrackPoint, BuiltTrack } from './track';
 
 export type MapData = {
@@ -19,6 +19,7 @@ export type MapSystem = {
   data: MapData;
   builtTrack: BuiltTrack;
   query(x: number, z: number): TrackQuery;
+  reattach(x: number, z: number, y: number): TrackQuery | null;
   isFinish(q: TrackQuery): boolean;
   reset(): void;
 };
@@ -61,6 +62,20 @@ export function createMapSystem(map: MapData): MapSystem {
     };
   }
 
+  // Crossing an open edge can land on a fold of road far outside the hint
+  // window (e.g. the far side of a hairpin). Search the whole track for the
+  // pass that contains the point and move the hint there; null if none does.
+  function reattach(x: number, z: number, y: number): TrackQuery | null {
+    const index = findContainingSampleIndex(builtTrack, x, z, y);
+    if (index < 0) return null;
+    hintIndex = index;
+    return {
+      index,
+      groundHeight: sampleGroundHeight(builtTrack, index, x, z),
+      grip: sampleGrip(builtTrack, index),
+    };
+  }
+
   function isFinish(q: TrackQuery): boolean {
     if (!map.closedLoop) {
       return q.index >= lastIndex - NEAR_END_WINDOW;
@@ -87,5 +102,5 @@ export function createMapSystem(map: MapData): MapSystem {
     prevSector = 0;
   }
 
-  return { data: map, builtTrack, query, isFinish, reset };
+  return { data: map, builtTrack, query, reattach, isFinish, reset };
 }

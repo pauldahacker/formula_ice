@@ -326,7 +326,18 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // An edge marked "open" has no wall there (that part of the boundary sits
   // on more road, e.g. inside a hairpin) - the cube drives straight through.
   const edgeOpen = offset >= 0 ? sample.rightWallOpen : sample.leftWallOpen;
-  if (!edgeOpen && Math.abs(offset) > limit) {
+  let hitWall = Math.abs(offset) > limit;
+  if (hitWall && edgeOpen) {
+    // The covering fold can sit outside the query's hint window, so jump the
+    // query to whichever pass contains the cube; if none does anymore, the
+    // edge behaves as a wall after all - open edges never lead into the void.
+    const adopted = mapSystem.reattach(state.x, state.z, state.y - PLAYER_SIZE / 2);
+    if (adopted) {
+      groundQuery = adopted;
+      hitWall = false;
+    }
+  }
+  if (hitWall) {
     const side = Math.sign(offset);
     // Outward wall normal in the xz plane. On banked sections the right
     // vector leans out of the plane, so its xz part is renormalized, and

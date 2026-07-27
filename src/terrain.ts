@@ -10,7 +10,8 @@ import type { BuiltTrack } from './track';
 // hand-shaded canyon look instead of a plasticky live-lit one.
 export const TERRAIN_STYLE = {
   // --- Shape ---
-  worldSize: 600, // world units per side
+  worldSize: 600, // minimum world units per side; grows to fit the track
+  margin: 80, // landscape kept past the farthest road edge
   gridSize: 256, // vertices per side (also the base texture resolution)
   maxHeight: 18, // tallest hills, world units
   seed: 42, // same seed = same hills every run
@@ -36,8 +37,17 @@ export const TERRAIN_STYLE = {
 
 export function createTerrain(scene: THREE.Scene, track: BuiltTrack) {
   const S = TERRAIN_STYLE;
-  const geometry = new THREE.PlaneGeometry(S.worldSize, S.worldSize, S.gridSize - 1, S.gridSize - 1);
+  // Fit the plane to the track's footprint, so a large map never runs off the
+  // edge of the world: centered on the track, never smaller than worldSize.
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const s of track.samples) {
+    minX = Math.min(minX, s.x); maxX = Math.max(maxX, s.x);
+    minZ = Math.min(minZ, s.z); maxZ = Math.max(maxZ, s.z);
+  }
+  const size = Math.max(S.worldSize, maxX - minX + 2 * S.margin, maxZ - minZ + 2 * S.margin);
+  const geometry = new THREE.PlaneGeometry(size, size, S.gridSize - 1, S.gridSize - 1);
   geometry.rotateX(-Math.PI / 2);
+  geometry.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
 
   // Height field from layered noise.
   const perlin = new ImprovedNoise();
