@@ -1,16 +1,16 @@
 // Gapless looping menu theme. Web Audio (AudioBufferSourceNode loop=true) so the
 // single track restarts sample-accurately with no seam - unlike an <audio> tag,
-// which stutters at the loop point. Starts on the first user gesture (browsers
-// block audio until then); the home page reload on track-select tears it down.
+// which stutters at the loop point. Playback is attempted immediately (works
+// where autoplay is granted) and otherwise begins on the first user gesture;
+// the home page reload on track-select tears it down.
 
 import { musicMutedPref } from './audioprefs';
 
-export type MenuMusic = { dispose(): void };
+export type MenuMusic = { setMuted(on: boolean): void; dispose(): void };
 
-export function createMenuMusic(url = 'music/menu2.mp3', volume = 0.5): MenuMusic {
+export function createMenuMusic(url = 'music/menuLoop.mp3', volume = 0.5): MenuMusic {
   const ctx = new AudioContext();
   const gain = ctx.createGain();
-  // Respect the mute choice made in-game (there's no menu-side toggle).
   gain.gain.value = musicMutedPref.get() ? 0 : volume;
   gain.connect(ctx.destination);
 
@@ -33,15 +33,32 @@ export function createMenuMusic(url = 'music/menu2.mp3', volume = 0.5): MenuMusi
     source.start();
   }
 
+  // Start immediately: contexts that grant autoplay (embed iframes with
+  // allow=autoplay, returning visitors) get music with no gesture at all.
+  // Everywhere else the context stays suspended and the source just waits -
+  // the first gesture of any kind resumes it.
+  void bufferPromise
+    .then((b) => {
+      start(b);
+      void ctx.resume().catch(() => {});
+    })
+    .catch(() => {}); // a missing/undecodable file stays silent
+
   function onGesture() {
-    window.removeEventListener('pointerdown', onGesture);
-    window.removeEventListener('keydown', onGesture);
-    void bufferPromise.then(start).catch(() => {}); // a missing/undecodable file stays silent
+    if (ctx.state !== 'suspended') {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+      return;
+    }
+    void ctx.resume().catch(() => {});
   }
   window.addEventListener('pointerdown', onGesture);
   window.addEventListener('keydown', onGesture);
 
   return {
+    setMuted(on: boolean) {
+      gain.gain.value = on ? 0 : volume;
+    },
     dispose() {
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);

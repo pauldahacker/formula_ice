@@ -8,6 +8,9 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
     <title>Formula Ice</title>
+    <!-- CrazyGames SDK. Absent everywhere else (itch, local dev); src/net/crazygames.ts
+         no-ops when it hasn't loaded, so the game never depends on it. -->
+    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
     <!-- Loading overlay styles are inline so the spinner shows before the app's
          bundled CSS has loaded. main.ts removes #loading once the game is ready. -->
     <style>

@@ -6,8 +6,19 @@ const NAME_KEY = 'webcube.playerName';
 
 export function guestId(): string {
   let id = safeGet(GUEST_KEY);
-  if (!id) { id = crypto.randomUUID(); safeSet(GUEST_KEY, id); }
+  if (!id) { id = uuid(); safeSet(GUEST_KEY, id); }
   return id;
+}
+
+// crypto.randomUUID only exists in secure contexts (https/localhost); LAN-IP
+// dev pages are http, so fall back to building a v4 from getRandomValues.
+export function uuid(): string {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 // Auto-assigns and persists a Guest-##### handle the first time, so everyone
@@ -19,6 +30,11 @@ export function playerName(): string {
     safeSet(NAME_KEY, name);
   }
   return name;
+}
+
+// True for the auto-issued Guest-##### handles (vs a name the player chose).
+export function isAutoGuestName(name: string): boolean {
+  return /^Guest-\d{5}$/.test(name);
 }
 
 // Clearing the name drops the stored value so playerName() re-issues a Guest.

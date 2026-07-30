@@ -9,7 +9,8 @@ import {
   updateCamera,
   resetPlayer,
 } from './player';
-import { moveInput } from './input';
+import { moveInput, resetAutoDrive, setKeyAutoAccel } from './input';
+import { autoAccelPref } from './controlprefs';
 import { createWorld } from './world';
 import { createAurora } from './aurora';
 import { createCubeEffects } from './effects';
@@ -18,15 +19,21 @@ import type { GhostRecording } from './ghost';
 import { createMapSystem, loadMap } from './map';
 import { createMinimap } from './minimap';
 import { loadRecord, saveRecord } from './records';
-import { submitRun, fetchRival, fetchLeaderboardAround, fetchMyBest } from './net/leaderboard';
-import { playerName } from './net/identity';
+import { submitRun, fetchRival, fetchLeaderboardAround, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
+import { trackEvent } from './net/analytics';
+import { initCrazyGames, cgLoadingStart, cgLoadingStop, cgGameplayStart, cgGameplayStop } from './net/crazygames';
+import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
+import type { MedalTargets, MedalTier } from './medals';
+import { loadTrainer, exportTrainer } from './trainer';
+import { createQualityMonitor } from './quality';
+import { playerName, isAutoGuestName } from './net/identity';
 import { createUI } from './ui';
 import { createMusicPlayer } from './music';
 import { createSfx, installEventSfx, playSound, setSfxMuted } from './sfx';
 import { createSpray } from './spray';
 import { renderHome, createTopBar, goHome } from './menu';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { TRACKS, selectedTrack } from './tracks';
+import { TRACKS, selectedTrack, isFirstVisit, markVisited, openTrack, introTrack } from './tracks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -35,6 +42,7 @@ import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 async function init() {
   const params = new URLSearchParams(location.search);
+  void initCrazyGames(); // never awaited: a slow SDK must not delay the game
 
   // ?cube=1 renders the hero cube alone as a downloadable PNG (store covers).
   // Dev-only, so it's tree-shaken out of the published build.
@@ -54,18 +62,42 @@ async function init() {
   // Button-click and event sounds work on both the home page and in-game.
   installEventSfx();
   setSfxMuted(sfxMutedPref.get()); // restore the SFX mute choice (home + game)
+  setKeyAutoAccel(autoAccelPref.get()); // restore the PC auto-accelerate choice
 
   // No track chosen yet: show the home/landing page (track select) and stop -
   // the 3D game is only built once a track is picked (?track=<url>).
   const track = selectedTrack();
   if (!track) {
+    // A first-time visitor goes straight onto a track - meeting the game before
+    // the menu. Everyone after that gets the home page as usual.
+    if (isFirstVisit()) {
+      markVisited();
+      const intro = introTrack();
+      trackEvent('intro_redirect', trackSlug(intro.url));
+      openTrack(intro.url);
+      return;
+    }
+    markVisited();
+    trackEvent('view_home');
     renderHome(TRACKS);
     hideLoading();
     return;
   }
+  markVisited(); // arriving via a shared ?track= link also counts as a visit
   const MAP_URL = track.url;
   const TRACK_VERSION = track.version ?? 1;
-  const mapData = await loadMap(MAP_URL);
+  trackEvent('view_track', trackSlug(MAP_URL));
+
+  // Derived medal targets (board percentiles + author time); null until the
+  // fetch lands or when there's no data - medal UI simply stays silent then.
+  let medalTargets: MedalTargets | null = null;
+  void fetchTimeDistribution(MAP_URL, TRACK_VERSION).then((times) => {
+    medalTargets = computeTargets(times, track.authorTimeMs, track.medals);
+  });
+  // The trainer is a build asset, so it lands with the map - the first lap never
+  // waits on the network to have an opponent.
+  cgLoadingStart();
+  const [mapData, trainer] = await Promise.all([loadMap(MAP_URL), loadTrainer(MAP_URL)]);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x08114C);
@@ -114,6 +146,13 @@ async function init() {
   let rivalRecording: GhostRecording | null = null;
   // Rival's display name for the pink ghost's floating tag.
   let rivalName: string | null = null;
+  // True while the pink ghost is the trainer (no PB yet, or slower than it).
+  let racingTrainer = false;
+  // Name over the pink cube: what showGhosts actually put there, which differs
+  // from rivalName on lap 1 (FROST paces it regardless of who the rival is).
+  let shownRivalName: string | null = null;
+  // Laps completed in this run. 0 means the standing-start lap.
+  let lapIndex = 0;
   // Physics steps since the current lap started - the ghost's playback head.
   let lapStep = 0;
   const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
@@ -158,19 +197,39 @@ async function init() {
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
+  // Render scale drops with the quality tier; the canvas keeps its CSS size, so
+  // the browser upscales rather than the layout changing.
+  let renderScale = 1;
+
   function updateSize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(renderScale);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setPixelRatio(renderScale);
     composer.setSize(window.innerWidth, window.innerHeight);
   }
   window.addEventListener('resize', updateSize);
+
+  // Tier 1 renders the whole post chain smaller; tier 2 drops post-processing
+  // entirely, which is where the bloom passes stop costing anything at all.
+  let usePost = true;
+  const quality = createQualityMonitor((tier) => {
+    renderScale = tier === 0 ? 1 : 0.75;
+    usePost = tier < 2;
+    updateSize();
+    // Distinct event names keep time_ms free for what it means everywhere else.
+    trackEvent(`quality_tier_${tier}`, trackSlug(MAP_URL));
+  });
 
   const timer = new THREE.Timer();
   timer.connect(document);
 
   type RaceState = 'idle' | 'running';
   let raceState: RaceState = 'idle';
+  // Lap the goal callout was last shown for, so lap 1 and lap 2 each get one
+  // (warm-up, then the stakes) and later laps get none.
+  let hintedLap = -1;
   let elapsedMs = 0;
   let paused = false;
   let bestMs: number | null = null;
@@ -182,6 +241,7 @@ async function init() {
   let accumulator = 0;
 
   const ui = createUI(() => {
+    if (raceState === 'running') cgGameplayStop();
     resetPlayer(player, playerState, mapData.start, camera);
     mapSystem.reset();
     settleCube();
@@ -193,7 +253,9 @@ async function init() {
     ghost.hide();
     rivalGhost.hide();
     lapStep = 0;
+    lapIndex = 0; // restart means a standing start again
     raceState = 'idle';
+    resetAutoDrive(); // restart waits for fresh input, not last lap's throttle
     elapsedMs = 0;
     accumulator = 0;
     prevTouchingWall = false;
@@ -204,36 +266,95 @@ async function init() {
     ui.hidePause();
     ui.showControls();
     document.body.classList.remove('is-paused');
-  }, goHome, () => togglePause());
+  }, () => { cgGameplayStop(); goHome(); }, () => togglePause());
 
-  // Reveal both ghosts for the next lap: yellow is the player's own best, pink
-  // is the rival above (hidden when there's no rival to chase).
-  function showGhosts() {
-    if (bestRecording) ghost.show(bestRecording);
-    if (rivalRecording) rivalGhost.show(rivalRecording);
-    else rivalGhost.hide();
+  // FROST's standing lap is for someone who has never set a time here: on lap 1
+  // a stored (flying) ghost would just vanish up the road, and a newcomer has
+  // nothing else to chase. Anyone with a time already knows the track and would
+  // rather see their own ghost and their rival, even briefly.
+  function inNewcomerWarmup(): boolean {
+    return lapIndex === 0 && bestMs === null && trainer !== null;
   }
 
-  // Pull the rival ranked just above `timeMs` and race their ghost from the next
-  // lap. No-ops offline or when you're already on top - then the own-best ghost
-  // stands in.
+  // Reveal the ghosts for the next lap: yellow is the player's own best, pink is
+  // the rival above - except during the newcomer warm-up, which races FROST.
+  function showGhosts() {
+    if (inNewcomerWarmup() && trainer) {
+      ghost.hide();
+      rivalGhost.show(trainer.recording);
+      shownRivalName = trainer.name;
+      return;
+    }
+    if (bestRecording) ghost.show(bestRecording);
+    else ghost.hide();
+    if (rivalRecording) rivalGhost.show(rivalRecording);
+    else rivalGhost.hide();
+    shownRivalName = rivalName;
+  }
+
+  // The pink ghost is the trainer until the player beats its flying lap, then the
+  // leaderboard entry one place above. So the rival is never slower than the
+  // trainer, and a fresh board or a blocked network still gives lap 1 a target.
   function refreshRival(timeMs: number | null) {
+    if (trainer && (timeMs === null || timeMs >= trainer.timeMs)) {
+      racingTrainer = true;
+      setRival(trainer.recording, trainer.name);
+      return;
+    }
+    racingTrainer = false;
     void fetchRival(MAP_URL, TRACK_VERSION, timeMs).then((r) => {
-      rivalRecording = r?.ghost ?? null;
-      rivalName = r?.entry.name ?? null;
-      // Pop the rival in mid-lap the moment it arrives (a small delay is fine),
-      // rather than making the player wait for the next lap to see them.
-      if (raceState === 'running') {
-        if (rivalRecording) rivalGhost.show(rivalRecording);
-        else rivalGhost.hide();
-      }
+      setRival(r?.ghost ?? null, r?.entry.name ?? null);
     });
+  }
+
+  // Pop the new rival in mid-lap rather than making the player wait for the next.
+  // On lap 1 it only lands in state - showGhosts keeps FROST on screen there.
+  function setRival(rec: GhostRecording | null, name: string | null) {
+    rivalRecording = rec;
+    rivalName = name;
+    if (raceState !== 'running') return;
+    const pacedByTrainer = lapIndex === 0 && trainer;
+    if (!pacedByTrainer) {
+      if (rec) rivalGhost.show(rec);
+      else rivalGhost.hide();
+      shownRivalName = name;
+    }
+    // First start happened before the rival landed - say the goal now.
+    announceGoal();
+  }
+
+  // One callout per lap for the first two laps only. Silent afterwards - by then
+  // the player knows what the pink cube is.
+  function announceGoal() {
+    if (lapIndex > 1 || hintedLap === lapIndex) return;
+    // Lap 1 always has something to say; later laps only when there's a target.
+    if (lapIndex === 0) {
+      hintedLap = 0;
+      ui.flashChase(chaseText(), inNewcomerWarmup() ? 'rival' : 'own');
+    } else if (rivalName) {
+      hintedLap = lapIndex;
+      ui.flashChase(chaseText(), 'rival');
+    } else if (bestRecording) {
+      hintedLap = lapIndex;
+      ui.flashChase('beat your golden ghost', 'own');
+    }
+  }
+
+  // Lap 1 starts from a standstill, so it only ever asks you to keep up - the
+  // stakes are named on lap 2, the first lap that starts flying and so the first
+  // whose time can realistically beat FROST's.
+  function chaseText(): string {
+    if (lapIndex === 0) {
+      return racingTrainer && trainer ? `Warm-up: try to beat ${trainer.name}` : 'Warm-up';
+    }
+    if (racingTrainer && trainer) return `beat ${trainer.name} to enter the leaderboard`;
+    return `catch the pink ghost — ${rivalName}`;
   }
 
   // Redraw the standings window (9 above + you); before any lap, the global
   // top 10. Runs on load and after each new best.
   function refreshLeaderboard() {
-    void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName()).then((rows) => {
+    void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
       ui.setLeaderboard(rows);
     });
   }
@@ -275,6 +396,8 @@ async function init() {
 
   function togglePause() {
     paused = !paused;
+    // Only report a gameplay break while a run is actually in progress.
+    if (raceState === 'running') (paused ? cgGameplayStop : cgGameplayStart)();
     music.setPaused(paused);
     sfx.setPaused(paused);
     topBar.setPaused(paused);
@@ -307,6 +430,11 @@ async function init() {
         groundHeight: q ? Number(q.groundHeight.toFixed(3)) : null,
       });
     }
+    // Dev-only: G downloads the current best lap as this track's trainer asset.
+    if (import.meta.env.DEV && e.code === 'KeyG' && !e.repeat) {
+      if (bestMs !== null && bestRecording) exportTrainer(MAP_URL, bestMs, bestRecording);
+      else console.warn('[trainer] no best lap to export yet');
+    }
   });
 
   function animate(timestamp?: number) {
@@ -323,6 +451,11 @@ async function init() {
         ghostRecorder.reset();
         ui.hideControls();
         showGhosts();
+        trackEvent('race_start', trackSlug(MAP_URL));
+        cgGameplayStart();
+        // Name the goal out loud - new players otherwise never learn the pink
+        // cube is their target.
+        announceGoal();
       }
 
       // Physics only runs during a lap - while idle the cube stays exactly
@@ -349,10 +482,21 @@ async function init() {
             const lapMs = elapsedMs;
             const prevBest = bestMs;
             const isNewBest = prevBest === null || lapMs < prevBest;
+            // Advance before the PB handling below: a board redrawn here must
+            // already show the flying trainer time, not lap 1's standing one.
+            lapIndex++;
             // Gate + banner: green on a new PB (or first lap), red when slower;
-            // the banner shows the gap to the previous PB.
+            // the banner shows the gap to the previous PB and any new medal.
             world.flashStartLine(isNewBest);
-            ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest);
+            trackEvent('lap_finish', trackSlug(MAP_URL), lapMs);
+            let newMedal: MedalTier | null = null;
+            if (medalTargets) {
+              const before = prevBest === null ? null : medalFor(prevBest, medalTargets);
+              const after = medalFor(lapMs, medalTargets);
+              if (after && (before === null || MEDAL_ORDER.indexOf(after) > MEDAL_ORDER.indexOf(before)))
+                newMedal = after;
+            }
+            ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest, newMedal);
             // Cheer a new best (or first lap); buzzer otherwise.
             playSound(isNewBest ? 'newBest' : 'lapFail');
             if (isNewBest) {
@@ -364,14 +508,23 @@ async function init() {
               void submitRun(MAP_URL, TRACK_VERSION, bestMs, bestRecording);
               refreshRival(bestMs);
               refreshLeaderboard();
+              // Only once the run is actually on the visible board - refreshRival
+              // has just settled racingTrainer, and while it's true the board is
+              // still only FROST and you, so there'd be no time there to name.
+              if (!racingTrainer) ui.promptName();
             }
             elapsedMs = 0;
             // Next lap starts immediately: restart recording and replay the
-            // (possibly just-updated) best run from its first frame.
+            // (possibly just-updated) best run from its first frame. It also
+            // starts flying, so from here the flying ghosts are the right ones.
             lapStep = 0;
             ghostRecorder.reset();
             showGhosts();
             ui.hideResult();
+            // Leaving the warm-up: swap the board to FROST's flying time (unless
+            // a new PB above already redrew it) and name the stakes.
+            if (lapIndex === 1 && !isNewBest) refreshLeaderboard();
+            announceGoal();
           }
         }
         ui.setTime(elapsedMs);
@@ -387,8 +540,11 @@ async function init() {
     spray.update(player, playerState, paused ? 0 : delta);
     ghost.sync(mapSystem, lapStep, alpha, delta);
     rivalGhost.sync(mapSystem, lapStep, alpha, delta);
-    updateGhostTag('player', ghost, playerName());
-    updateGhostTag('rival', rivalGhost, rivalName);
+    // An auto-issued guest handle doesn't read as "that's me" among the other
+    // Guest-##### ghosts, so mark the own-best ghost explicitly.
+    const ownName = playerName();
+    updateGhostTag('player', ghost, isAutoGuestName(ownName) ? `${ownName} (you)` : ownName);
+    updateGhostTag('rival', rivalGhost, shownRivalName);
     const ownA = ghost.anchor();
     const rivalA = rivalGhost.anchor();
     minimap.update(
@@ -398,7 +554,9 @@ async function init() {
       rivalA ? { x: rivalA.x, z: rivalA.z } : null
     );
     updateCamera(camera, player, delta);
-    composer.render();
+    if (usePost) composer.render();
+    else renderer.render(scene, camera);
+    quality.sample(delta);
   }
 
   // Project a ghost's world anchor to screen space and place its name tag, or
@@ -425,6 +583,7 @@ async function init() {
     animate();
     // The scene has painted its first frame - drop the loading overlay.
     hideLoading();
+    cgLoadingStop();
   });
 }
 

@@ -1,15 +1,21 @@
 import { loadRecord } from './records';
 import { loadMap } from './map';
 import { buildTrack } from './track';
-import { playerName, setPlayerName, currentUserId } from './net/identity';
-import { submitName, fetchLeaderboard, fetchMyStanding } from './net/leaderboard';
+import { playerName, currentUserId } from './net/identity';
+import { fetchLeaderboard, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
+import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
 import type { LeaderboardEntry } from './net/leaderboard';
-import { playSound } from './sfx';
+import { playSound, setSfxMuted } from './sfx';
+import { musicMutedPref, sfxMutedPref } from './audioprefs';
+import { autoAccelPref, keyBindingsPref, DEFAULT_BINDINGS, keyLabel } from './controlprefs';
+import type { KeyBindings } from './controlprefs';
+import { applyKeyBindings, setKeyAutoAccel } from './input';
 import { createMenuBackground } from './menubg';
 import { createMenuMusic } from './menumusic';
 import { createPrivacyLink } from './legal';
 import { projectTrack } from './trackmap';
 import type { TrackProjection } from './trackmap';
+import { defaultTrack, openTrack } from './tracks';
 import type { TrackDef } from './tracks';
 
 // The home/landing page (track select) and the in-game back-to-menu button.
@@ -72,11 +78,156 @@ function escapeHtml(s: string): string {
   return div.innerHTML;
 }
 
+// The home settings panel: auto-accelerate toggle plus key rebinding. Touch
+// devices skip it entirely (always auto-accelerate, no keyboard).
+function createSettingsOverlay(): HTMLElement {
+  const overlay = document.createElement('div');
+  overlay.className = 'settings hidden';
+  const panel = document.createElement('div');
+  panel.className = 'settings-panel';
+  overlay.appendChild(panel);
+  // Clicking the dimmed backdrop (not the panel) closes it.
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) overlay.classList.add('hidden');
+  });
+
+  const title = document.createElement('h2');
+  title.className = 'settings-title';
+  title.textContent = 'Settings';
+  panel.appendChild(title);
+
+  const autoRow = document.createElement('div');
+  autoRow.className = 'settings-row';
+  const autoLabel = document.createElement('span');
+  autoLabel.textContent = 'Auto-accelerate';
+  const autoBtn = document.createElement('button');
+  autoBtn.className = 'pause-btn key-btn';
+  const paintAuto = () => (autoBtn.textContent = autoAccelPref.get() ? 'On' : 'Off');
+  autoBtn.addEventListener('click', () => {
+    autoAccelPref.set(!autoAccelPref.get());
+    setKeyAutoAccel(autoAccelPref.get());
+    paintAuto();
+  });
+  paintAuto();
+  autoRow.append(autoLabel, autoBtn);
+  panel.appendChild(autoRow);
+
+  // One row per action; clicking a key button captures the next keypress.
+  // Binding a key already used by another action swaps the two bindings.
+  const ACTIONS: [keyof KeyBindings, string][] = [
+    ['forward', 'Accelerate'],
+    ['back', 'Brake / Reverse'],
+    ['left', 'Steer left'],
+    ['right', 'Steer right'],
+    ['drift', 'Drift'],
+  ];
+  const keyButtons = new Map<keyof KeyBindings, HTMLButtonElement>();
+  const paintKeys = () => {
+    const b = keyBindingsPref.get();
+    for (const [action, btn] of keyButtons) btn.textContent = keyLabel(b[action]);
+  };
+  for (const [action, label] of ACTIONS) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const labelEl = document.createElement('span');
+    labelEl.textContent = label;
+    const btn = document.createElement('button');
+    btn.className = 'pause-btn key-btn';
+    keyButtons.set(action, btn);
+    btn.addEventListener('click', () => {
+      btn.textContent = 'press a key';
+      btn.classList.add('listening');
+      const capture = (e: KeyboardEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        window.removeEventListener('keydown', capture, true);
+        btn.classList.remove('listening');
+        // Stored as e.code (physical position) so bindings survive layouts.
+        if (e.code !== 'Escape') {
+          const b = keyBindingsPref.get();
+          for (const other of Object.keys(b) as (keyof KeyBindings)[]) {
+            if (other !== action && b[other] === e.code) b[other] = b[action];
+          }
+          b[action] = e.code;
+          keyBindingsPref.set(b);
+          applyKeyBindings(b);
+        }
+        paintKeys();
+      };
+      window.addEventListener('keydown', capture, true);
+    });
+    row.append(labelEl, btn);
+    panel.appendChild(row);
+  }
+  paintKeys();
+
+  const footer = document.createElement('div');
+  footer.className = 'settings-footer';
+  const resetBtn = document.createElement('button');
+  resetBtn.className = 'pause-action';
+  resetBtn.textContent = 'Reset keys';
+  resetBtn.addEventListener('click', () => {
+    keyBindingsPref.set({ ...DEFAULT_BINDINGS });
+    applyKeyBindings(keyBindingsPref.get());
+    paintKeys();
+  });
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'pause-action';
+  closeBtn.textContent = 'Close';
+  closeBtn.addEventListener('click', () => overlay.classList.add('hidden'));
+  footer.append(resetBtn, closeBtn);
+  panel.appendChild(footer);
+
+  document.body.appendChild(overlay);
+  return overlay;
+}
+
 export function renderHome(tracks: TrackDef[]): void {
   // Full-page 3D flythrough of the hovered track, behind the menu.
   const menuBg = createMenuBackground();
-  // Looping menu theme (starts on the first interaction).
-  createMenuMusic();
+  // Looping menu theme (autostarts where allowed, else on first interaction).
+  const menuMusic = createMenuMusic();
+
+  // Top-left: the same music/SFX mutes as in-game, plus settings on PC.
+  const bar = document.createElement('div');
+  bar.className = 'top-bar';
+  const musicBtn = document.createElement('button');
+  musicBtn.className = 'pause-btn audio-btn';
+  musicBtn.textContent = '♪';
+  const paintMusic = () => {
+    musicBtn.classList.toggle('muted', musicMutedPref.get());
+    musicBtn.setAttribute('aria-label', musicMutedPref.get() ? 'Unmute music' : 'Mute music');
+  };
+  musicBtn.addEventListener('click', () => {
+    musicMutedPref.set(!musicMutedPref.get());
+    menuMusic.setMuted(musicMutedPref.get());
+    paintMusic();
+  });
+  paintMusic();
+  const sfxBtn = document.createElement('button');
+  sfxBtn.className = 'pause-btn audio-btn';
+  sfxBtn.textContent = '🔊';
+  const paintSfx = () => {
+    sfxBtn.classList.toggle('muted', sfxMutedPref.get());
+    sfxBtn.setAttribute('aria-label', sfxMutedPref.get() ? 'Unmute sound effects' : 'Mute sound effects');
+  };
+  sfxBtn.addEventListener('click', () => {
+    sfxMutedPref.set(!sfxMutedPref.get());
+    setSfxMuted(sfxMutedPref.get());
+    paintSfx();
+  });
+  paintSfx();
+  bar.append(musicBtn, sfxBtn);
+  if (!window.matchMedia('(pointer: coarse)').matches) {
+    const settingsOverlay = createSettingsOverlay();
+    const settingsBtn = document.createElement('button');
+    settingsBtn.className = 'pause-btn audio-btn';
+    settingsBtn.textContent = '⚙';
+    settingsBtn.setAttribute('aria-label', 'Settings');
+    settingsBtn.addEventListener('click', () => settingsOverlay.classList.remove('hidden'));
+    bar.appendChild(settingsBtn);
+  }
+  document.body.appendChild(bar);
 
   const home = document.createElement('div');
   home.className = 'home';
@@ -86,32 +237,18 @@ export function renderHome(tracks: TrackDef[]): void {
   title.textContent = 'formula ice';
   home.appendChild(title);
 
-  // Username editor: persists on change (blur/Enter); the input reflects back
-  // the normalized value (trimmed/clamped, or a fresh Guest-##### if cleared).
-  const player = document.createElement('div');
-  player.className = 'home-player';
-  const playerLabel = document.createElement('label');
-  playerLabel.className = 'home-player-label';
-  playerLabel.textContent = 'Racing as';
-  const nameInput = document.createElement('input');
-  nameInput.className = 'home-player-input';
-  nameInput.type = 'text';
-  nameInput.maxLength = 24;
-  nameInput.spellcheck = false;
-  nameInput.value = playerName();
-  nameInput.addEventListener('change', () => {
-    setPlayerName(nameInput.value);
-    nameInput.value = playerName();
-    // Propagate to every board at once (no-ops offline / before deploy).
-    void submitName(playerName());
-  });
-  playerLabel.appendChild(nameInput);
-  player.appendChild(playerLabel);
-  home.appendChild(player);
+  // The one thing a first-time visitor should see: a way in. No name field here -
+  // a text input on the landing page reads as a signup gate (it lives in the
+  // pause menu instead, and is offered after the first personal best).
+  const playBtn = document.createElement('button');
+  playBtn.className = 'home-play';
+  playBtn.textContent = 'PLAY';
+  playBtn.addEventListener('click', () => openTrack(defaultTrack().url));
+  home.appendChild(playBtn);
 
   const subtitle = document.createElement('p');
   subtitle.className = 'home-subtitle';
-  subtitle.textContent = 'Select a track';
+  subtitle.textContent = 'or pick a track';
   home.appendChild(subtitle);
 
   // Reserved preview panel to the right of the tiles: map preview (left) beside
@@ -165,6 +302,24 @@ export function renderHome(tracks: TrackDef[]): void {
     best.className = 'track-best';
     best.textContent = record ? formatMs(record.timeMs) : '—';
     item.append(name, best);
+    // Derived medal strip: targets come from the live board (medals.ts), the
+    // earned state from the local PB. Hidden until data resolves / offline.
+    const medalsEl = document.createElement('div');
+    medalsEl.className = 'track-medals';
+    item.appendChild(medalsEl);
+    void fetchTimeDistribution(track.url, track.version ?? 1).then((times) => {
+      const targets = computeTargets(times, track.authorTimeMs, track.medals);
+      if (!targets) return;
+      const earned = record ? medalFor(record.timeMs, targets) : null;
+      const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
+      medalsEl.innerHTML = MEDAL_ORDER.filter((t) => targets[t])
+        .map(
+          (t) =>
+            `<span class="medal ${t}${MEDAL_ORDER.indexOf(t) <= earnedRank ? ' earned' : ''}"` +
+            ` title="${t}: ${formatMs(targets[t]!)}"></span>`
+        )
+        .join('');
+    });
     // For a track the player has a time on, show their rank out of the field
     // (fetched from the board; stays hidden offline or before it resolves).
     if (record) {
@@ -175,9 +330,7 @@ export function renderHome(tracks: TrackDef[]): void {
         if (s) rank.textContent = `#${s.rank} / ${s.total}`;
       });
     }
-    item.addEventListener('click', () => {
-      location.href = location.pathname + '?track=' + encodeURIComponent(track.url);
-    });
+    item.addEventListener('click', () => openTrack(track.url));
     item.addEventListener('pointerenter', (e) => {
       if (e.pointerType === 'mouse' || e.pointerType === 'pen') playSound('hover');
     });

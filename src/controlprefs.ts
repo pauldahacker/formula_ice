@@ -1,0 +1,79 @@
+// Persisted control preferences, same wrapper discipline as audioprefs:
+// storage can be unavailable (private mode) without crashing input handling.
+const AUTO_ACCEL_KEY = 'webcube.autoAccel';
+
+function read(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+function write(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? '1' : '0');
+  } catch {
+    // storage unavailable - the preference just won't persist
+  }
+}
+
+export const autoAccelPref = { get: () => read(AUTO_ACCEL_KEY), set: (on: boolean) => write(AUTO_ACCEL_KEY, on) };
+
+// Rebindable primary key per action, stored as KeyboardEvent.code (physical
+// position - layout-independent, so WASD is ZQSD on AZERTY automatically).
+// Arrows, right Shift and Enter stay fixed alternates in input.ts.
+export type KeyBindings = { forward: string; back: string; left: string; right: string; drift: string };
+export const DEFAULT_BINDINGS: KeyBindings = {
+  forward: 'KeyW',
+  back: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  drift: 'ShiftLeft',
+};
+const BINDINGS_KEY = 'webcube.keyBindings';
+
+export const keyBindingsPref = {
+  get(): KeyBindings {
+    try {
+      const raw = localStorage.getItem(BINDINGS_KEY);
+      if (!raw) return { ...DEFAULT_BINDINGS };
+      const b = { ...DEFAULT_BINDINGS, ...JSON.parse(raw) };
+      // Bindings saved before the e.code switch stored characters ('w') -
+      // silently fall back to defaults rather than half-working keys.
+      const legacy = Object.values(b).some((v) => typeof v !== 'string' || v.length === 1 || v === 'Shift');
+      return legacy ? { ...DEFAULT_BINDINGS } : b;
+    } catch {
+      return { ...DEFAULT_BINDINGS };
+    }
+  },
+  set(b: KeyBindings): void {
+    try {
+      localStorage.setItem(BINDINGS_KEY, JSON.stringify(b));
+    } catch {
+      // storage unavailable - the preference just won't persist
+    }
+  },
+};
+
+// Human label for a key code, for the settings rows and the controls hint.
+// Note: shows the PHYSICAL position's QWERTY letter; on AZERTY the cap under
+// the player's finger differs, which is exactly why bindings use codes.
+export function keyLabel(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  const named: Record<string, string> = {
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    ShiftLeft: 'Shift',
+    ShiftRight: 'Shift',
+    ControlLeft: 'Ctrl',
+    ControlRight: 'Ctrl',
+    AltLeft: 'Alt',
+    AltRight: 'Alt',
+    Space: 'Space',
+    Enter: 'Enter',
+  };
+  return named[code] ?? code;
+}

@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
   ACCELERATION,
+  BRAKE_SCALE,
   MAX_SPEED,
   FRICTION,
   COAST_DRAG,
@@ -251,7 +252,10 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // the budget; if together they exceed it, both are scaled down equally.
   // (Summed rather than combined as a true force circle so that a large
   // cornering demand visibly eats into throttle - see git history.)
-  const throttleRequest = moveInput.forward * ACCELERATION * throttleCurve;
+  // Braking gets only BRAKE_SCALE of the engine; powering (incl. reverse
+  // from a standstill) is full strength, so wall escapes stay strong.
+  const throttleRequest =
+    moveInput.forward * ACCELERATION * throttleCurve * (poweringForward ? 1 : BRAKE_SCALE);
   let lateralRequest =
     -Math.sign(vLateralPrev) * Math.min(Math.abs(vLateralPrev) / Math.max(dt, 1e-6), TIRE_GRIP_MAX);
 
@@ -295,7 +299,9 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
     if (Math.abs(vLateral) > maxLateral) vLateral = Math.sign(vLateral) * maxLateral;
   }
   if (!poweringForward) {
-    const forwardDragRate = moveInput.forward !== 0 ? FRICTION : COAST_DRAG;
+    // The brake drag is scaled like the engine push-back above - it dominates
+    // braking at speed, so leaving it full would make BRAKE_SCALE cosmetic.
+    const forwardDragRate = moveInput.forward !== 0 ? FRICTION * BRAKE_SCALE : COAST_DRAG;
     vForward *= Math.max(0, 1 - forwardDragRate * dt);
   }
 

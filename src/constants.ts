@@ -12,6 +12,11 @@ export const MAX_SPEED = 80;
 // Slowdown per second while braking, and how quickly sideways sliding dies
 // out. Higher = stronger brakes and shorter slides.
 export const FRICTION = 1.2;
+// Braking (pushing against current motion) gets this fraction of its forces -
+// both the engine push-back and the FRICTION drag - on every input source.
+// This soft brake is the tuned, leaderboard-canonical feel (paul's call);
+// reverse from a standstill is never scaled, so wall escapes keep full power.
+export const BRAKE_SCALE = 0.25;
 // Slowdown per second while coasting (throttle released). Much lower than
 // FRICTION on purpose: letting go of the gas should glide, not brake.
 export const COAST_DRAG = 0.25;

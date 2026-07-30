@@ -27,9 +27,9 @@ export async function submitRun(
   ghost: GhostRecording
 ): Promise<{ improved: boolean; bestMs: number } | null> {
   if (!leaderboardEnabled()) return null;
-  const { b64, frameCount } = encodeGhost(ghost);
-  const auth = await authFields();
   try {
+    const { b64, frameCount } = encodeGhost(ghost);
+    const auth = await authFields();
     const res = await fetch(`${BASE}/functions/v1/submit-score`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: KEY!, ...auth.headers },
@@ -44,6 +44,20 @@ export async function submitRun(
   } catch {
     return null; // never let a failed upload interrupt play
   }
+}
+
+// The full ascending time distribution for a track - feeds the derived medal
+// targets (medals.ts). One cheap query; boards are hundreds of rows at most.
+export async function fetchTimeDistribution(mapUrl: string, trackVersion: number): Promise<number[]> {
+  const q = new URLSearchParams({
+    select: 'time_ms',
+    track_slug: `eq.${trackSlug(mapUrl)}`,
+    track_version: `eq.${trackVersion}`,
+    order: 'time_ms.asc',
+    limit: '1000',
+  });
+  const rows = await restGet(`scores?${q}`);
+  return rows.map((r) => r.time_ms as number);
 }
 
 export async function fetchLeaderboard(mapUrl: string, trackVersion: number, limit = 20): Promise<LeaderboardEntry[]> {
@@ -116,8 +130,8 @@ export async function fetchMyStanding(
 // Push a display-name change to every board at once (via the set-name function).
 export async function submitName(name: string): Promise<boolean> {
   if (!leaderboardEnabled()) return false;
-  const auth = await authFields();
   try {
+    const auth = await authFields();
     const res = await fetch(`${BASE}/functions/v1/set-name`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: KEY!, ...auth.headers },
@@ -136,6 +150,9 @@ export async function fetchRival(
   trackVersion: number,
   myTimeMs: number | null
 ): Promise<{ entry: LeaderboardEntry; ghost: GhostRecording } | null> {
+  // No PB yet is the trainer's case (trainer.ts) - picking the board's slowest
+  // player as a newcomer's first opponent is worse than showing none.
+  if (myTimeMs === null) return null;
   const q = new URLSearchParams({
     select: 'user_id,time_ms,verified,ghosts(blob),players(display_name)',
     track_slug: `eq.${trackSlug(mapUrl)}`,
@@ -159,7 +176,19 @@ export async function fetchRival(
 
 // rank/timeMs are null for the user's own row before they've set a time.
 // isRival marks the player one place above the user (the pink-ghost target).
-export type LeaderboardRow = { rank: number | null; name: string; timeMs: number | null; isUser: boolean; isRival?: boolean };
+// isTrainer marks the synthetic FROST row, which has no rank - it isn't a player.
+export type LeaderboardRow = {
+  rank: number | null;
+  name: string;
+  timeMs: number | null;
+  isUser: boolean;
+  isRival?: boolean;
+  isTrainer?: boolean;
+};
+
+// What the board needs to know about the trainer: who, and the time that unlocks
+// the real leaderboard.
+export type TrainerRow = { name: string; timeMs: number };
 
 // The row directly above the user's is the rival (their pink ghost). Mark it.
 function markRival(rows: LeaderboardRow[]): void {
@@ -174,18 +203,33 @@ export async function fetchLeaderboardAround(
   mapUrl: string,
   trackVersion: number,
   myTimeMs: number | null,
-  myName: string
+  myName: string,
+  trainer?: TrainerRow | null
 ): Promise<LeaderboardRow[]> {
+  // Until you beat FROST the board is just FROST and you: one target, no ranking
+  // to read. Showing the field's slow tail taught a newcomer nothing except that
+  // a pile of junk times exists, and it left the pink row naming someone other
+  // than the pink cube (the rival floor already pins the ghost to FROST here).
+  // "Beat FROST to enter the leaderboard" is then literally true - the board
+  // appears the moment you do. Needs no network, so this works offline too.
+  if (trainer && (myTimeMs === null || myTimeMs >= trainer.timeMs)) {
+    const rows: LeaderboardRow[] = [
+      { rank: null, name: trainer.name, timeMs: trainer.timeMs, isUser: false, isTrainer: true },
+      { rank: null, name: myName, timeMs: myTimeMs === null ? null : Math.round(myTimeMs), isUser: true },
+    ];
+    markRival(rows);
+    return rows;
+  }
   if (!leaderboardEnabled()) return [];
   const base = `${BASE}/rest/v1/scores`;
-  // Exclude our own server row: we inject the canonical own-row below, so a
-  // stale copy (e.g. the just-beaten PB before its upsert lands) can't double up.
-  const userId = currentUserId();
-  const mine = userId ? `&user_id=neq.${userId}` : '';
-  const common = `track_slug=eq.${trackSlug(mapUrl)}&track_version=eq.${trackVersion}${mine}`;
   const auth = { apikey: KEY!, authorization: `Bearer ${KEY}` };
   const select = 'time_ms,players(display_name)';
   try {
+    // Exclude our own server row: we inject the canonical own-row below, so a
+    // stale copy (e.g. the just-beaten PB before its upsert lands) can't double up.
+    const userId = currentUserId();
+    const mine = userId ? `&user_id=neq.${userId}` : '';
+    const common = `track_slug=eq.${trackSlug(mapUrl)}&track_version=eq.${trackVersion}${mine}`;
     if (myTimeMs === null) {
       // No time yet: the user is effectively last, so show the 9 SLOWEST players
       // (the ones just above the blank row), last place directly above the user.
@@ -206,8 +250,8 @@ export async function fetchLeaderboardAround(
       markRival(rows);
       return rows;
     }
-    // Up to 9 other players, preferring those ranked above (faster). The count
-    // of everyone faster (= our rank - 1) comes from the Content-Range header.
+    // Up to 9 other players, preferring those ranked above (strictly faster).
+    // The count of everyone faster (= our rank - 1) comes from Content-Range.
     const t = Math.round(myTimeMs);
     const WANT = 9;
     const aboveRes = await fetch(
@@ -217,14 +261,28 @@ export async function fetchLeaderboardAround(
     if (!aboveRes.ok) return [];
     const aboveRaw = (await aboveRes.json()) as any[];
     const totalAbove = parseCount(aboveRes.headers.get('content-range')) ?? aboveRaw.length;
+    const myRank = totalAbove + 1;
 
     const rows: LeaderboardRow[] = aboveRaw
       .map((r, i) => ({ rank: totalAbove - i, name: playerNameOf(r), timeMs: r.time_ms, isUser: false }))
       .reverse();
-    rows.push({ rank: totalAbove + 1, name: myName, timeMs: t, isUser: true });
+    rows.push({ rank: myRank, name: myName, timeMs: t, isUser: true });
+
+    // Other players tied at exactly our time (self is already excluded by
+    // `common`'s user_id filter). They sit between lt.t and gt.t, so without
+    // this query they vanish from our OWN board while appearing on everyone
+    // else's. Competition ranking gives a tie our rank; list them right after
+    // us so the row directly above stays the strictly-faster rival (pink ghost).
+    const tieRes = await fetch(
+      `${base}?select=${select}&${common}&time_ms=eq.${t}&limit=${WANT}`,
+      { headers: auth }
+    );
+    const tieRaw = tieRes.ok ? ((await tieRes.json()) as any[]) : [];
+    tieRaw.forEach((r) => rows.push({ rank: myRank, name: playerNameOf(r), timeMs: t, isUser: false }));
 
     // Too few above to fill the window? Backfill with the players just below.
-    const belowWant = WANT - aboveRaw.length;
+    // Their rank counts everyone faster-or-tied above them (us + any siblings).
+    const belowWant = WANT - aboveRaw.length - tieRaw.length;
     if (belowWant > 0) {
       const belowRes = await fetch(
         `${base}?select=${select}&${common}&time_ms=gt.${t}&order=time_ms.asc&limit=${belowWant}`,
@@ -232,8 +290,9 @@ export async function fetchLeaderboardAround(
       );
       if (belowRes.ok) {
         const belowRaw = (await belowRes.json()) as any[];
+        const belowBase = myRank + tieRaw.length + 1; // rank of the first row below
         belowRaw.forEach((r, j) => {
-          rows.push({ rank: totalAbove + 2 + j, name: playerNameOf(r), timeMs: r.time_ms, isUser: false });
+          rows.push({ rank: belowBase + j, name: playerNameOf(r), timeMs: r.time_ms, isUser: false });
         });
       }
     }

@@ -3,3 +3,6 @@ dist
 .claude
 .env.local
 .DS_Store
+# Packaged itch upload, rebuilt from dist on every release.
+webcube-itch.zip
+*.zip
