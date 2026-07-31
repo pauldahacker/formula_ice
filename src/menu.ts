@@ -5,11 +5,9 @@ import { playerName, currentUserId } from './net/identity';
 import { fetchLeaderboard, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
 import type { LeaderboardEntry } from './net/leaderboard';
-import { playSound, setSfxMuted } from './sfx';
-import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { autoAccelPref, keyBindingsPref, DEFAULT_BINDINGS, keyLabel } from './controlprefs';
-import type { KeyBindings } from './controlprefs';
-import { applyKeyBindings, setKeyAutoAccel } from './input';
+import { playSound } from './sfx';
+import { createSettings } from './settings';
+import { iconPause, iconPlay, iconRestart, iconHome, iconSettings } from './icons';
 import { createMenuBackground } from './menubg';
 import { createMenuMusic } from './menumusic';
 import { createPrivacyLink } from './legal';
@@ -36,7 +34,12 @@ async function getPreview(url: string): Promise<{ proj: TrackProjection; start: 
   const cached = previewCache.get(url);
   if (cached) return cached;
   const map = await loadMap(url);
-  const entry = { proj: projectTrack(buildTrack(map.track, map.closedLoop), 300, 300, 12), start: { x: map.start.x, z: map.start.z } };
+  // fitBox: every tile draws into the same square viewBox, so the maps come out
+  // the same size instead of each one letterboxing by its own aspect ratio.
+  const entry = {
+    proj: projectTrack(buildTrack(map.track, map.closedLoop), 300, 300, 16, true),
+    start: { x: map.start.x, z: map.start.z },
+  };
   previewCache.set(url, entry);
   return entry;
 }
@@ -78,155 +81,23 @@ function escapeHtml(s: string): string {
   return div.innerHTML;
 }
 
-// The home settings panel: auto-accelerate toggle plus key rebinding. Touch
-// devices skip it entirely (always auto-accelerate, no keyboard).
-function createSettingsOverlay(): HTMLElement {
-  const overlay = document.createElement('div');
-  overlay.className = 'settings hidden';
-  const panel = document.createElement('div');
-  panel.className = 'settings-panel';
-  overlay.appendChild(panel);
-  // Clicking the dimmed backdrop (not the panel) closes it.
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) overlay.classList.add('hidden');
-  });
-
-  const title = document.createElement('h2');
-  title.className = 'settings-title';
-  title.textContent = 'Settings';
-  panel.appendChild(title);
-
-  const autoRow = document.createElement('div');
-  autoRow.className = 'settings-row';
-  const autoLabel = document.createElement('span');
-  autoLabel.textContent = 'Auto-accelerate';
-  const autoBtn = document.createElement('button');
-  autoBtn.className = 'pause-btn key-btn';
-  const paintAuto = () => (autoBtn.textContent = autoAccelPref.get() ? 'On' : 'Off');
-  autoBtn.addEventListener('click', () => {
-    autoAccelPref.set(!autoAccelPref.get());
-    setKeyAutoAccel(autoAccelPref.get());
-    paintAuto();
-  });
-  paintAuto();
-  autoRow.append(autoLabel, autoBtn);
-  panel.appendChild(autoRow);
-
-  // One row per action; clicking a key button captures the next keypress.
-  // Binding a key already used by another action swaps the two bindings.
-  const ACTIONS: [keyof KeyBindings, string][] = [
-    ['forward', 'Accelerate'],
-    ['back', 'Brake / Reverse'],
-    ['left', 'Steer left'],
-    ['right', 'Steer right'],
-    ['drift', 'Drift'],
-  ];
-  const keyButtons = new Map<keyof KeyBindings, HTMLButtonElement>();
-  const paintKeys = () => {
-    const b = keyBindingsPref.get();
-    for (const [action, btn] of keyButtons) btn.textContent = keyLabel(b[action]);
-  };
-  for (const [action, label] of ACTIONS) {
-    const row = document.createElement('div');
-    row.className = 'settings-row';
-    const labelEl = document.createElement('span');
-    labelEl.textContent = label;
-    const btn = document.createElement('button');
-    btn.className = 'pause-btn key-btn';
-    keyButtons.set(action, btn);
-    btn.addEventListener('click', () => {
-      btn.textContent = 'press a key';
-      btn.classList.add('listening');
-      const capture = (e: KeyboardEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        window.removeEventListener('keydown', capture, true);
-        btn.classList.remove('listening');
-        // Stored as e.code (physical position) so bindings survive layouts.
-        if (e.code !== 'Escape') {
-          const b = keyBindingsPref.get();
-          for (const other of Object.keys(b) as (keyof KeyBindings)[]) {
-            if (other !== action && b[other] === e.code) b[other] = b[action];
-          }
-          b[action] = e.code;
-          keyBindingsPref.set(b);
-          applyKeyBindings(b);
-        }
-        paintKeys();
-      };
-      window.addEventListener('keydown', capture, true);
-    });
-    row.append(labelEl, btn);
-    panel.appendChild(row);
-  }
-  paintKeys();
-
-  const footer = document.createElement('div');
-  footer.className = 'settings-footer';
-  const resetBtn = document.createElement('button');
-  resetBtn.className = 'pause-action';
-  resetBtn.textContent = 'Reset keys';
-  resetBtn.addEventListener('click', () => {
-    keyBindingsPref.set({ ...DEFAULT_BINDINGS });
-    applyKeyBindings(keyBindingsPref.get());
-    paintKeys();
-  });
-  const closeBtn = document.createElement('button');
-  closeBtn.className = 'pause-action';
-  closeBtn.textContent = 'Close';
-  closeBtn.addEventListener('click', () => overlay.classList.add('hidden'));
-  footer.append(resetBtn, closeBtn);
-  panel.appendChild(footer);
-
-  document.body.appendChild(overlay);
-  return overlay;
-}
-
 export function renderHome(tracks: TrackDef[]): void {
   // Full-page 3D flythrough of the hovered track, behind the menu.
   const menuBg = createMenuBackground();
   // Looping menu theme (autostarts where allowed, else on first interaction).
   const menuMusic = createMenuMusic();
 
-  // Top-left: the same music/SFX mutes as in-game, plus settings on PC.
+  // Top-left: settings alone. The music/SFX mutes moved inside it - three icons
+  // over the title read as a toolbar, and only one of them was ever a decision.
   const bar = document.createElement('div');
   bar.className = 'top-bar';
-  const musicBtn = document.createElement('button');
-  musicBtn.className = 'pause-btn audio-btn';
-  musicBtn.textContent = '♪';
-  const paintMusic = () => {
-    musicBtn.classList.toggle('muted', musicMutedPref.get());
-    musicBtn.setAttribute('aria-label', musicMutedPref.get() ? 'Unmute music' : 'Mute music');
-  };
-  musicBtn.addEventListener('click', () => {
-    musicMutedPref.set(!musicMutedPref.get());
-    menuMusic.setMuted(musicMutedPref.get());
-    paintMusic();
-  });
-  paintMusic();
-  const sfxBtn = document.createElement('button');
-  sfxBtn.className = 'pause-btn audio-btn';
-  sfxBtn.textContent = '🔊';
-  const paintSfx = () => {
-    sfxBtn.classList.toggle('muted', sfxMutedPref.get());
-    sfxBtn.setAttribute('aria-label', sfxMutedPref.get() ? 'Unmute sound effects' : 'Mute sound effects');
-  };
-  sfxBtn.addEventListener('click', () => {
-    sfxMutedPref.set(!sfxMutedPref.get());
-    setSfxMuted(sfxMutedPref.get());
-    paintSfx();
-  });
-  paintSfx();
-  bar.append(musicBtn, sfxBtn);
-  if (!window.matchMedia('(pointer: coarse)').matches) {
-    const settingsOverlay = createSettingsOverlay();
-    const settingsBtn = document.createElement('button');
-    settingsBtn.className = 'pause-btn audio-btn';
-    settingsBtn.textContent = '⚙';
-    settingsBtn.setAttribute('aria-label', 'Settings');
-    settingsBtn.addEventListener('click', () => settingsOverlay.classList.remove('hidden'));
-    bar.appendChild(settingsBtn);
-  }
+  const settings = createSettings({ onMusicMuted: (muted) => menuMusic.setMuted(muted) });
+  const settingsBtn = document.createElement('button');
+  settingsBtn.className = 'ice-btn pause-btn';
+  settingsBtn.innerHTML = iconSettings;
+  settingsBtn.setAttribute('aria-label', 'Settings');
+  settingsBtn.addEventListener('click', () => settings.open());
+  bar.appendChild(settingsBtn);
   document.body.appendChild(bar);
 
   const home = document.createElement('div');
@@ -237,19 +108,17 @@ export function renderHome(tracks: TrackDef[]): void {
   title.textContent = 'formula ice';
   home.appendChild(title);
 
-  // The one thing a first-time visitor should see: a way in. No name field here -
-  // a text input on the landing page reads as a signup gate (it lives in the
-  // pause menu instead, and is offered after the first personal best).
-  const playBtn = document.createElement('button');
-  playBtn.className = 'home-play';
-  playBtn.textContent = 'PLAY';
-  playBtn.addEventListener('click', () => openTrack(defaultTrack().url));
-  home.appendChild(playBtn);
-
+  // No PLAY button and no name field. First-time visitors are sent straight to a
+  // track and never see this page, so everyone here is a returning player: the
+  // tiles already carry their PB, rank and medals, which beats a button that
+  // opens the same track with less information. The name lives in the pause menu.
   const subtitle = document.createElement('p');
   subtitle.className = 'home-subtitle';
-  subtitle.textContent = 'or pick a track';
+  subtitle.textContent = 'Pick a track';
   home.appendChild(subtitle);
+
+  // Where they left off, so the eye lands on it without a redundant shortcut.
+  const lastPlayed = defaultTrack();
 
   // Reserved preview panel to the right of the tiles: map preview (left) beside
   // the track's top-10 leaderboard (right). Always visible - it shows the first
@@ -258,10 +127,10 @@ export function renderHome(tracks: TrackDef[]): void {
   overlay.className = 'track-overlay';
   const lbEl = document.createElement('div');
   lbEl.className = 'track-overlay-lb';
-  const mapEl = document.createElement('div');
-  mapEl.className = 'track-overlay-map';
-  // Map preview on the left, leaderboard on the right.
-  overlay.append(mapEl, lbEl);
+  // Just the board now - each tile carries its own map, so a second copy of the
+  // same drawing beside them was showing the player what they were already
+  // looking at.
+  overlay.append(lbEl);
 
   // A token guards against a slower fetch from a previous hover overwriting a
   // newer one.
@@ -271,20 +140,20 @@ export function renderHome(tracks: TrackDef[]): void {
     menuBg.showTrack(track.url); // swap the 3D background to this track
 
     lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div><div class="tov-empty">Loading…</div>`;
-    mapEl.innerHTML = '';
-    void getPreview(track.url)
-      .then((pv) => { if (token === hoverToken) mapEl.innerHTML = previewSvg(pv.proj, pv.start); })
-      .catch(() => {});
-    // Top 10 plus, if the player has a time but ranks below it, their own row.
+    // Enough rows to fill the panel at any window height (20 still left a gap at
+    // 1080p, where the tile grid is taller); .tov-rows scrolls the rest. Plus,
+    // if the player has a time but ranks below the page, their own row.
     const record = loadRecord(track.url);
     void Promise.all([
-      fetchLeaderboard(track.url, track.version ?? 1, 10),
+      fetchLeaderboard(track.url, track.version ?? 1, 50),
       record ? fetchMyStanding(track.url, track.version ?? 1, record.timeMs) : Promise.resolve(null),
     ])
       .then(([rows, standing]) => {
         if (token !== hoverToken) return;
         const mine = record && standing ? { rank: standing.rank, timeMs: record.timeMs, name: playerName() } : null;
-        lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div>` + rowsHtml(rows, mine);
+        lbEl.innerHTML =
+          `<div class="tov-title">${escapeHtml(track.name)}</div>` +
+          `<div class="tov-rows">${rowsHtml(rows, mine)}</div>`;
       })
       .catch(() => {});
   }
@@ -294,7 +163,15 @@ export function renderHome(tracks: TrackDef[]): void {
   for (const track of tracks) {
     const record = loadRecord(track.url);
     const item = document.createElement('button');
-    item.className = 'track-item';
+    item.className = track.url === lastPlayed.url ? 'ice-btn track-item current' : 'ice-btn track-item';
+    // The circuit itself is the tile's icon: the four maps read as clearly
+    // different shapes at this size, which a text label never manages.
+    const mapEl = document.createElement('div');
+    mapEl.className = 'track-thumb';
+    item.appendChild(mapEl);
+    void getPreview(track.url)
+      .then((pv) => (mapEl.innerHTML = previewSvg(pv.proj, pv.start)))
+      .catch(() => {});
     const name = document.createElement('span');
     name.className = 'track-name';
     name.textContent = track.name;
@@ -320,12 +197,13 @@ export function renderHome(tracks: TrackDef[]): void {
         )
         .join('');
     });
-    // For a track the player has a time on, show their rank out of the field
-    // (fetched from the board; stays hidden offline or before it resolves).
+    // Rank out of the field, for a track the player has a time on. The row is
+    // always present, even empty: tiles must be the same height whether or not
+    // they carry a rank, or the ones that do push their medals off the tile.
+    const rank = document.createElement('span');
+    rank.className = 'track-rank';
+    best.append(rank);
     if (record) {
-      const rank = document.createElement('span');
-      rank.className = 'track-rank';
-      best.append(rank);
       void fetchMyStanding(track.url, track.version ?? 1, record.timeMs).then((s) => {
         if (s) rank.textContent = `#${s.rank} / ${s.total}`;
       });
@@ -353,25 +231,31 @@ export function renderHome(tracks: TrackDef[]): void {
   document.body.appendChild(home);
 }
 
-// In-game top-left controls: pause/resume, plus music and SFX mute toggles (same
-// ice style as the pause button). Returns handles to keep each icon in sync with
-// its state (e.g. Space also toggles pause; mute state is restored on load).
-export type TopBarHandlers = { onPause: () => void; onToggleMusic: () => void; onToggleSfx: () => void };
+// In-game top-left controls. While driving only the pause button is up; pausing
+// slides out the rest (restart, settings, home) so a lap is never framed by a
+// row of icons. The mutes live in the settings panel now - paused, the choice is
+// between three actions, not five toggles. Returns a handle so Space (which also
+// toggles pause) can keep the icon in sync.
+export type TopBarHandlers = {
+  onPause: () => void;
+  onRestart: () => void;
+  onSettings: () => void;
+  onHome: () => void;
+};
 export type TopBar = {
   setPaused(paused: boolean): void;
-  setMusicMuted(muted: boolean): void;
-  setSfxMuted(muted: boolean): void;
 };
 
-export function createTopBar(h: TopBarHandlers, initial: { musicMuted: boolean; sfxMuted: boolean }): TopBar {
+export function createTopBar(h: TopBarHandlers): TopBar {
   const bar = document.createElement('div');
   bar.className = 'top-bar';
 
   // `.blur()` after each click so Space (pause) doesn't re-trigger it while driving.
-  function makeButton(className: string, label: string, onClick: () => void): HTMLButtonElement {
+  // `icon` is trusted inline SVG from icons.ts, never user input.
+  function makeButton(className: string, icon: string, onClick: () => void): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.className = className;
-    btn.textContent = label;
+    btn.innerHTML = icon;
     btn.addEventListener('click', () => {
       onClick();
       btn.blur();
@@ -379,31 +263,32 @@ export function createTopBar(h: TopBarHandlers, initial: { musicMuted: boolean; 
     return btn;
   }
 
-  const pauseBtn = makeButton('pause-btn', '❙❙', h.onPause);
+  const pauseBtn = makeButton('ice-btn pause-btn', iconPause, h.onPause);
   pauseBtn.setAttribute('aria-label', 'Pause');
-  const musicBtn = makeButton('pause-btn audio-btn', '♪', h.onToggleMusic);
-  const sfxBtn = makeButton('pause-btn audio-btn', '🔊', h.onToggleSfx);
-  bar.append(pauseBtn, musicBtn, sfxBtn);
+  // Collapsed to zero width while driving; .open reveals it. Grouped in one
+  // wrapper so the whole set slides as a single object rather than four.
+  const extra = document.createElement('div');
+  extra.className = 'top-bar-extra';
+  const restartBtn = makeButton('ice-btn pause-btn', iconRestart, h.onRestart);
+  restartBtn.setAttribute('aria-label', 'Restart');
+  const settingsBtn = makeButton('ice-btn pause-btn', iconSettings, h.onSettings);
+  settingsBtn.setAttribute('aria-label', 'Settings');
+  const homeBtn = makeButton('ice-btn pause-btn', iconHome, h.onHome);
+  homeBtn.setAttribute('aria-label', 'Back to track select');
+  extra.append(restartBtn, settingsBtn, homeBtn);
+  extra.inert = true; // starts collapsed, so keep it out of the tab order
+  bar.append(pauseBtn, extra);
   document.body.appendChild(bar);
-
-  function setMusicMuted(muted: boolean) {
-    musicBtn.classList.toggle('muted', muted);
-    musicBtn.setAttribute('aria-label', muted ? 'Unmute music' : 'Mute music');
-  }
-  function setSfxMuted(muted: boolean) {
-    sfxBtn.classList.toggle('muted', muted);
-    sfxBtn.setAttribute('aria-label', muted ? 'Unmute sound effects' : 'Mute sound effects');
-  }
-  setMusicMuted(initial.musicMuted);
-  setSfxMuted(initial.sfxMuted);
 
   return {
     setPaused(paused: boolean) {
-      pauseBtn.textContent = paused ? '▶' : '❙❙';
+      pauseBtn.innerHTML = paused ? iconPlay : iconPause;
       pauseBtn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+      extra.classList.toggle('open', paused);
+      // Hidden from the tab order too while collapsed - the icons are visually
+      // gone, so focus must not still land on them mid-lap.
+      extra.inert = !paused;
     },
-    setMusicMuted,
-    setSfxMuted,
   };
 }
 

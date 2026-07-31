@@ -19,19 +19,20 @@ import type { GhostRecording } from './ghost';
 import { createMapSystem, loadMap } from './map';
 import { createMinimap } from './minimap';
 import { loadRecord, saveRecord } from './records';
-import { submitRun, fetchRival, fetchLeaderboardAround, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
+import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
 import { trackEvent } from './net/analytics';
 import { initCrazyGames, cgLoadingStart, cgLoadingStop, cgGameplayStart, cgGameplayStop } from './net/crazygames';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
 import type { MedalTargets, MedalTier } from './medals';
 import { loadTrainer, exportTrainer } from './trainer';
-import { createQualityMonitor } from './quality';
+import { createQualityMonitor, MAX_TIER } from './quality';
 import { playerName, isAutoGuestName } from './net/identity';
 import { createUI } from './ui';
 import { createMusicPlayer } from './music';
 import { createSfx, installEventSfx, playSound, setSfxMuted } from './sfx';
 import { createSpray } from './spray';
 import { renderHome, createTopBar, goHome } from './menu';
+import { createSettings } from './settings';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
 import { TRACKS, selectedTrack, isFirstVisit, markVisited, openTrack, introTrack } from './tracks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -109,32 +110,23 @@ async function init() {
   createAurora(scene);
   const music = createMusicPlayer();
   const sfx = createSfx();
-  // Audio mute state, restored from the saved preferences and toggled from the HUD.
-  let musicMuted = musicMutedPref.get();
-  let sfxMuted = sfxMutedPref.get();
-  music.setMuted(musicMuted);
-  const topBar = createTopBar(
-    {
-      onPause: () => togglePause(),
-      onToggleMusic: () => {
-        musicMuted = !musicMuted;
-        music.setMuted(musicMuted);
-        musicMutedPref.set(musicMuted);
-        topBar.setMusicMuted(musicMuted);
-      },
-      onToggleSfx: () => {
-        sfxMuted = !sfxMuted;
-        setSfxMuted(sfxMuted);
-        sfxMutedPref.set(sfxMuted);
-        topBar.setSfxMuted(sfxMuted);
-      },
+  // Mute state is restored from the saved preferences; the toggles themselves
+  // live in the settings panel, which owns the prefs and hands us the music one.
+  music.setMuted(musicMutedPref.get());
+  const settings = createSettings({ onMusicMuted: (muted) => music.setMuted(muted) });
+  const topBar = createTopBar({
+    onPause: () => togglePause(),
+    onRestart: () => restartRace(),
+    onSettings: () => settings.open(),
+    onHome: () => {
+      cgGameplayStop();
+      goHome();
     },
-    { musicMuted, sfxMuted }
-  );
+  });
   const effects = createCubeEffects(scene);
   const spray = createSpray(scene);
   const minimap = createMinimap(mapSystem.builtTrack);
-  const ghost = createGhost(scene); // yellow: the player's own best
+  const ghost = createGhost(scene); // blue: the player's own best
   // Pink: the leaderboard rival ranked one place above the player's best.
   const rivalGhost = createGhost(scene, { bodyColor: 0xff5fb0, trailColor: 0xff9ecb });
   const ghostRecorder = createGhostRecorder();
@@ -149,7 +141,7 @@ async function init() {
   // True while the pink ghost is the trainer (no PB yet, or slower than it).
   let racingTrainer = false;
   // Name over the pink cube: what showGhosts actually put there, which differs
-  // from rivalName on lap 1 (FROST paces it regardless of who the rival is).
+  // from rivalName on lap 1 (Professor Ice paces it regardless of who the rival is).
   let shownRivalName: string | null = null;
   // Laps completed in this run. 0 means the standing-start lap.
   let lapIndex = 0;
@@ -211,12 +203,15 @@ async function init() {
   }
   window.addEventListener('resize', updateSize);
 
-  // Tier 1 renders the whole post chain smaller; tier 2 drops post-processing
-  // entirely, which is where the bloom passes stop costing anything at all.
+  // Resolution first: bloom cost scales with it, so shrinking the render buys
+  // most of the frame back while the scene still looks like itself. Dropping
+  // post entirely is the last resort - it takes the glow off the aurora and ice
+  // and reads as a different art direction, not a lower setting.
+  const TIER_SCALE = [1, 0.8, 0.65, 0.65];
   let usePost = true;
   const quality = createQualityMonitor((tier) => {
-    renderScale = tier === 0 ? 1 : 0.75;
-    usePost = tier < 2;
+    renderScale = TIER_SCALE[tier];
+    usePost = tier < MAX_TIER;
     updateSize();
     // Distinct event names keep time_ms free for what it means everywhere else.
     trackEvent(`quality_tier_${tier}`, trackSlug(MAP_URL));
@@ -240,7 +235,9 @@ async function init() {
   // interpolation factor - so the sim is identical at any refresh rate.
   let accumulator = 0;
 
-  const ui = createUI(() => {
+  // Shared by the pause bar's restart icon and the result screen's button.
+  // A function declaration so the top bar (built earlier) can reference it.
+  function restartRace() {
     if (raceState === 'running') cgGameplayStop();
     resetPlayer(player, playerState, mapData.start, camera);
     mapSystem.reset();
@@ -266,9 +263,11 @@ async function init() {
     ui.hidePause();
     ui.showControls();
     document.body.classList.remove('is-paused');
-  }, () => { cgGameplayStop(); goHome(); }, () => togglePause());
+  }
 
-  // FROST's standing lap is for someone who has never set a time here: on lap 1
+  const ui = createUI(restartRace, () => togglePause());
+
+  // Professor Ice's standing lap is for someone who has never set a time here: on lap 1
   // a stored (flying) ghost would just vanish up the road, and a newcomer has
   // nothing else to chase. Anyone with a time already knows the track and would
   // rather see their own ghost and their rival, even briefly.
@@ -277,7 +276,7 @@ async function init() {
   }
 
   // Reveal the ghosts for the next lap: yellow is the player's own best, pink is
-  // the rival above - except during the newcomer warm-up, which races FROST.
+  // the rival above - except during the newcomer warm-up, which races Professor Ice.
   function showGhosts() {
     if (inNewcomerWarmup() && trainer) {
       ghost.hide();
@@ -308,7 +307,7 @@ async function init() {
   }
 
   // Pop the new rival in mid-lap rather than making the player wait for the next.
-  // On lap 1 it only lands in state - showGhosts keeps FROST on screen there.
+  // On lap 1 it only lands in state - showGhosts keeps Professor Ice on screen there.
   function setRival(rec: GhostRecording | null, name: string | null) {
     rivalRecording = rec;
     rivalName = name;
@@ -323,39 +322,55 @@ async function init() {
     announceGoal();
   }
 
+  // True once the player's own best beats Professor Ice - they've graduated off
+  // the trainer and know the track.
+  function hasBeatenTrainer(): boolean {
+    return trainer !== null && bestMs !== null && bestMs < trainer.timeMs;
+  }
+
   // One callout per lap for the first two laps only. Silent afterwards - by then
-  // the player knows what the pink cube is.
+  // the player knows what the pink cube is - and silent throughout for anyone
+  // who has already beaten the trainer, for whom every line is just noise.
   function announceGoal() {
+    if (hasBeatenTrainer()) return;
     if (lapIndex > 1 || hintedLap === lapIndex) return;
     // Lap 1 always has something to say; later laps only when there's a target.
-    if (lapIndex === 0) {
-      hintedLap = 0;
-      ui.flashChase(chaseText(), inNewcomerWarmup() ? 'rival' : 'own');
-    } else if (rivalName) {
+    if (lapIndex === 0 || rivalName) {
+      const hint = chaseHint();
       hintedLap = lapIndex;
-      ui.flashChase(chaseText(), 'rival');
+      ui.flashChase(hint.text, hint.kind);
     } else if (bestRecording) {
       hintedLap = lapIndex;
-      ui.flashChase('beat your golden ghost', 'own');
+      ui.flashChase('beat your blue ghost', 'own');
     }
   }
 
   // Lap 1 starts from a standstill, so it only ever asks you to keep up - the
   // stakes are named on lap 2, the first lap that starts flying and so the first
-  // whose time can realistically beat FROST's.
-  function chaseText(): string {
+  // whose time can realistically beat Professor Ice's. The colour has to follow the text:
+  // any line naming the pink cube must be pink, or it reads as being about the
+  // blue one.
+  function chaseHint(): { text: string; kind: 'rival' | 'own' } {
     if (lapIndex === 0) {
-      return racingTrainer && trainer ? `Warm-up: try to beat ${trainer.name}` : 'Warm-up';
+      return racingTrainer && trainer
+        ? { text: `Warm-up: try to beat ${trainer.name}`, kind: 'rival' }
+        : { text: 'Warm-up', kind: 'own' };
     }
-    if (racingTrainer && trainer) return `beat ${trainer.name} to enter the leaderboard`;
-    return `catch the pink ghost — ${rivalName}`;
+    if (racingTrainer && trainer) {
+      return { text: `beat ${trainer.name} to enter the leaderboard`, kind: 'rival' };
+    }
+    return { text: `catch the pink ghost — ${rivalName}`, kind: 'rival' };
   }
 
-  // Redraw the standings window (9 above + you); before any lap, the global
-  // top 10. Runs on load and after each new best.
+  // In-race the HUD carries only two rows: you, and the one player ahead of you
+  // (the pink ghost). The full field is a pause-screen thing - mid-lap there is
+  // no time to read a table, and the rival is the only target that matters.
+  // markRival already tags the row directly above the user, so the filter keeps
+  // them in order; it also covers the pre-trainer board, where that row is
+  // Professor Ice. Runs on load and after each new best.
   function refreshLeaderboard() {
     void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
-      ui.setLeaderboard(rows);
+      ui.setLeaderboard(rows.filter((r) => r.isUser || r.isRival));
     });
   }
 
@@ -405,6 +420,11 @@ async function init() {
     document.body.classList.toggle('is-paused', paused);
     if (paused) {
       ui.showPause();
+      ui.setPauseMedals(medalTargets, bestMs);
+      // Fetched per pause so it reflects any run finished since the last one.
+      void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) =>
+        ui.setPauseLeaderboard(rows)
+      );
     } else {
       ui.hidePause();
     }
@@ -478,8 +498,25 @@ async function init() {
           // playback indexed by lapStep stays locked to the lap clock.
           ghostRecorder.capture(playerState);
           lapStep++;
-          if (playerState.lastTrackQuery && mapSystem.isFinish(playerState.lastTrackQuery)) {
-            const lapMs = elapsedMs;
+          const crossed =
+            playerState.lastTrackQuery === null
+              ? null
+              : mapSystem.lapFinish(
+                  playerState.lastTrackQuery,
+                  playerState.prevX,
+                  playerState.prevY,
+                  playerState.prevZ,
+                  playerState.x,
+                  playerState.y,
+                  playerState.z
+                );
+          if (crossed !== null) {
+            // The cube passed the gate partway through this step, so the rest
+            // of the step belongs to the next lap, not this one. Rounded to the
+            // millisecond the board stores; without it a lap could only ever be
+            // a whole number of physics steps, and near-identical runs tied.
+            const carryMs = (1 - crossed) * PHYSICS_TIMESTEP * 1000;
+            const lapMs = Math.round(elapsedMs - carryMs);
             const prevBest = bestMs;
             const isNewBest = prevBest === null || lapMs < prevBest;
             // Advance before the PB handling below: a board redrawn here must
@@ -510,10 +547,10 @@ async function init() {
               refreshLeaderboard();
               // Only once the run is actually on the visible board - refreshRival
               // has just settled racingTrainer, and while it's true the board is
-              // still only FROST and you, so there'd be no time there to name.
+              // still only Professor Ice and you, so there'd be no time there to name.
               if (!racingTrainer) ui.promptName();
             }
-            elapsedMs = 0;
+            elapsedMs = carryMs;
             // Next lap starts immediately: restart recording and replay the
             // (possibly just-updated) best run from its first frame. It also
             // starts flying, so from here the flying ghosts are the right ones.
@@ -521,7 +558,7 @@ async function init() {
             ghostRecorder.reset();
             showGhosts();
             ui.hideResult();
-            // Leaving the warm-up: swap the board to FROST's flying time (unless
+            // Leaving the warm-up: swap the board to Professor Ice's flying time (unless
             // a new PB above already redrew it) and name the stakes.
             if (lapIndex === 1 && !isNewBest) refreshLeaderboard();
             announceGoal();

@@ -11,19 +11,36 @@ export type TrackProjection = {
   to(x: number, z: number): { x: number; y: number };
 };
 
-export function projectTrack(track: BuiltTrack, maxW: number, maxH: number, pad = 8): TrackProjection {
+// `fitBox` returns the full maxW x maxH box with the track centred inside it,
+// instead of bounds hugging the shape. Callers drawing several tracks at the same
+// size need it: tight bounds give each one a different aspect ratio, so they
+// letterbox by different amounts and end up visibly different sizes.
+export function projectTrack(
+  track: BuiltTrack,
+  maxW: number,
+  maxH: number,
+  pad = 8,
+  fitBox = false
+): TrackProjection {
   const s = track.samples;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const p of s) {
-    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    // Half the road width, or the ribbon is drawn outside the bounds computed
+    // from the centreline and its outer edge gets clipped off.
+    const hw = p.width / 2;
+    minX = Math.min(minX, p.x - hw); maxX = Math.max(maxX, p.x + hw);
+    minZ = Math.min(minZ, p.z - hw); maxZ = Math.max(maxZ, p.z + hw);
   }
   const spanX = Math.max(maxX - minX, 1e-3);
   const spanZ = Math.max(maxZ - minZ, 1e-3);
   const scale = Math.min((maxW - 2 * pad) / spanX, (maxH - 2 * pad) / spanZ);
-  const w = spanX * scale + 2 * pad;
-  const h = spanZ * scale + 2 * pad;
-  const to = (x: number, z: number) => ({ x: pad + (x - minX) * scale, y: pad + (z - minZ) * scale });
+  const drawW = spanX * scale;
+  const drawH = spanZ * scale;
+  const w = fitBox ? maxW : drawW + 2 * pad;
+  const h = fitBox ? maxH : drawH + 2 * pad;
+  const offX = fitBox ? (maxW - drawW) / 2 : pad;
+  const offY = fitBox ? (maxH - drawH) / 2 : pad;
+  const to = (x: number, z: number) => ({ x: offX + (x - minX) * scale, y: offY + (z - minZ) * scale });
 
   let pathD = '';
   for (let i = 0; i < s.length; i++) {

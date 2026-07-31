@@ -6,28 +6,42 @@
 // and the fallback seed for bronze/silver/gold on boards too small to derive
 // percentiles from. Update it whenever you beat yourself.
 // `medals` overrides the derived targets entirely (see medals.ts). Author it once
-// the track has a trainer, so the ladder can be placed relative to FROST instead
+// the track has a trainer, so the ladder can be placed relative to Professor Ice instead
 // of to whoever happens to be on the board; leave it off to keep deriving.
 export type TrackDef = {
   name: string;
   url: string;
   version?: number;
   authorTimeMs?: number;
-  medals?: { bronze: number; silver: number; gold: number; ice: number };
+  // `ice` is optional: a track without an author time simply shows three medals.
+  medals?: { bronze: number; silver: number; gold: number; ice?: number };
 };
 
+// Every ladder is authored so bronze sits a beat harder than that track's Professor Ice
+// (15.158 / 15.383 / 34.217) - earning any medal always means you already beat
+// the trainer. Ice needs an author time, so only track2 has one for now.
 export const TRACKS: TrackDef[] = [
   {
     name: 'Try Not To Drift',
     url: 'maps/track2.json',
     authorTimeMs: 12000,
-    // Every tier is harder than FROST (15.158), so the first medal always means
-    // you have already beaten the trainer.
-    medals: { bronze: 13000, silver: 12500, gold: 12000, ice: 11500 },
+    medals: { bronze: 14000, silver: 13250, gold: 12500, ice: 11750 },
   },
-  // TODO(paul): set authorTimeMs for these two from your PBs.
-  { name: 'Icy Corners', url: 'maps/firstreal.json' },
-  { name: 'Cold Knots', url: 'maps/track3.json' },
+  {
+    name: 'Icy Corners',
+    url: 'maps/firstreal.json',
+    medals: { bronze: 14500, silver: 13750, gold: 13000, ice: 12250 },
+  },
+  {
+    name: 'Cold Knots',
+    url: 'maps/track3.json',
+    medals: { bronze: 30000, silver: 28500, gold: 27000, ice: 25500 },
+  },
+  {
+    name: 'Bumpy Ride',
+    url: 'maps/bumpyride.json',
+    medals: { bronze: 17000, silver: 16250, gold: 15500, ice: 14750 },
+  },
 ];
 
 // The chosen track from the ?track= URL param (set by the home page), or null

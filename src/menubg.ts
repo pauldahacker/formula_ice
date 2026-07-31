@@ -15,7 +15,7 @@ import type { MapData } from './map';
 const SAMPLES_PER_SEC = 18; // how fast the camera rides along the track (samples/s; 0.5u each)
 const LOOK_AHEAD = 30; // samples ahead the camera aims at
 const CAM_BACK = 11; // world units the camera trails behind its road point
-const CAM_HEIGHT = 20; // world units the camera floats above the road
+const CAM_HEIGHT = 25; // world units the camera floats above the road
 
 export type MenuBackground = { showTrack(url: string): void; dispose(): void };
 

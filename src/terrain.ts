@@ -94,6 +94,21 @@ function mulberry32(seed: number): () => number {
 // slope, light it against the sun direction, tint by altitude, then upscale
 // with a soft blur and per-pixel grain - the three.js terrain example's
 // recipe, with the numbers exposed in TERRAIN_STYLE.
+// Everything up to KNEE passes through untouched; above it the value eases onto
+// CEIL instead of clipping. CEIL sits just under the bloom pass's threshold once
+// sRGB is decoded to linear, so terrain stays crisp and the glow keeps belonging
+// to the ice rails and frost.
+const TERRAIN_KNEE = 150;
+const TERRAIN_CEIL = 210;
+
+// Returns the factor to multiply a colour by, given its brightest channel.
+function softCeiling(peak: number): number {
+  if (peak <= TERRAIN_KNEE) return 1;
+  const span = TERRAIN_CEIL - TERRAIN_KNEE;
+  const eased = TERRAIN_KNEE + span * (1 - Math.exp(-(peak - TERRAIN_KNEE) / span));
+  return eased / peak;
+}
+
 function bakeTerrainTexture(heights: Float32Array): THREE.CanvasTexture {
   const S = TERRAIN_STYLE;
   const size = S.gridSize;
@@ -129,9 +144,17 @@ function bakeTerrainTexture(heights: Float32Array): THREE.CanvasTexture {
     const brightness = S.brightnessFloor + altitude * S.heightContrast;
 
     const i = j * 4;
-    data[i] = (S.baseColor[0] + light * S.sunColor[0]) * brightness;
-    data[i + 1] = (S.baseColor[1] + light * S.sunColor[1]) * brightness;
-    data[i + 2] = (S.baseColor[2] + light * S.sunColor[2]) * brightness;
+    const r = (S.baseColor[0] + light * S.sunColor[0]) * brightness;
+    const g = (S.baseColor[1] + light * S.sunColor[1]) * brightness;
+    const b = (S.baseColor[2] + light * S.sunColor[2]) * brightness;
+    // A lit peak reaches ~435 here. Letting the array clip that per channel
+    // turned crests into pure white - which is linear 1.0, well over the bloom
+    // threshold, so the snow glared. Compress the top end instead, scaling all
+    // three channels together so the colour keeps its hue on the way up.
+    const scale = softCeiling(Math.max(r, g, b));
+    data[i] = r * scale;
+    data[i + 1] = g * scale;
+    data[i + 2] = b * scale;
     data[i + 3] = 255;
   }
   ctx.putImageData(image, 0, 0);

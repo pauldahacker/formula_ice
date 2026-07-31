@@ -20,7 +20,19 @@ export type MapSystem = {
   builtTrack: BuiltTrack;
   query(x: number, z: number): TrackQuery;
   reattach(x: number, z: number, y: number): TrackQuery | null;
-  isFinish(q: TrackQuery): boolean;
+  // How far through this physics step the cube passed the finish gate (0..1),
+  // or null if it didn't. Taking the step's end instead would round every lap
+  // time up to a multiple of the timestep, which is coarse enough that players
+  // seconds apart in skill land on the same millisecond.
+  lapFinish(
+    q: TrackQuery,
+    px: number,
+    py: number,
+    pz: number,
+    x: number,
+    y: number,
+    z: number
+  ): number | null;
   reset(): void;
 };
 
@@ -51,6 +63,25 @@ export function createMapSystem(map: MapData): MapSystem {
   // forward). Both reset per lap.
   let nextCheckpoint = 1;
   let prevSector = 0;
+  // Set once a valid lap has reached the seam; the lap then ends on the next
+  // forward pass through the gate plane below, a few centimetres further on.
+  let armed = !map.closedLoop;
+
+  // The gate itself, as a plane: the glowing net stands at sample 0 on a loop
+  // (world.ts), and NEAR_END_WINDOW samples short of the end on a point-to-
+  // point track. Lap times are measured against this plane, so both ends of a
+  // flying lap are the same line and moving it can't lengthen or shorten a lap.
+  const finishSample = builtTrack.samples[map.closedLoop ? 0 : Math.max(0, lastIndex - NEAR_END_WINDOW)];
+  const gateNormal = finishSample.tangent;
+
+  // Distance in front of (positive) or behind (negative) the gate.
+  function gateDistance(x: number, y: number, z: number): number {
+    return (
+      (x - finishSample.x) * gateNormal.x +
+      (y - finishSample.y) * gateNormal.y +
+      (z - finishSample.z) * gateNormal.z
+    );
+  }
 
   function query(x: number, z: number): TrackQuery {
     const index = findNearestSampleIndex(builtTrack, x, z, hintIndex);
@@ -76,31 +107,45 @@ export function createMapSystem(map: MapData): MapSystem {
     };
   }
 
-  function isFinish(q: TrackQuery): boolean {
-    if (!map.closedLoop) {
-      return q.index >= lastIndex - NEAR_END_WINDOW;
-    }
+  function lapFinish(
+    q: TrackQuery,
+    px: number,
+    py: number,
+    pz: number,
+    x: number,
+    y: number,
+    z: number
+  ): number | null {
     // Closed loop: split into ordered sectors. Advance a checkpoint only when
-    // the player enters exactly the next sector (forward order), and complete
-    // the lap only when every sector was passed AND the start/finish seam is
+    // the player enters exactly the next sector (forward order), and arm the
+    // gate only when every sector was passed AND the start/finish seam is
     // crossed forward (from the last sector into sector 0). A reverse lap hits
-    // the sectors out of order and crosses the seam backward, so it never counts.
-    const sector = Math.floor((q.index / builtTrack.samples.length) * LAP_SECTORS);
-    if (sector === nextCheckpoint) nextCheckpoint++;
-    const finished = nextCheckpoint >= LAP_SECTORS && prevSector === LAP_SECTORS - 1 && sector === 0;
-    prevSector = sector;
-    if (finished) {
-      nextCheckpoint = 1; // re-arm for the next lap
-      return true;
+    // the sectors out of order and crosses the seam backward, so it never arms.
+    if (map.closedLoop) {
+      const sector = Math.floor((q.index / builtTrack.samples.length) * LAP_SECTORS);
+      if (sector === nextCheckpoint) nextCheckpoint++;
+      if (nextCheckpoint >= LAP_SECTORS && prevSector === LAP_SECTORS - 1 && sector === 0) {
+        armed = true;
+        nextCheckpoint = 1; // start the sector chain over for the next lap
+      }
+      prevSector = sector;
+      if (!armed) return null;
     }
-    return false;
+    // Where the step's straight line from prev to current crosses the plane.
+    // Backwards through the gate, or not there yet, is not a finish.
+    const before = gateDistance(px, py, pz);
+    const after = gateDistance(x, y, z);
+    if (before >= 0 || after < 0) return null;
+    armed = !map.closedLoop;
+    return -before / (after - before);
   }
 
   function reset() {
     hintIndex = 0;
     nextCheckpoint = 1;
     prevSector = 0;
+    armed = !map.closedLoop;
   }
 
-  return { data: map, builtTrack, query, reattach, isFinish, reset };
+  return { data: map, builtTrack, query, reattach, lapFinish, reset };
 }

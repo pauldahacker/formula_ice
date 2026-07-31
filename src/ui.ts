@@ -1,6 +1,7 @@
 import { MAX_SPEED } from './constants';
 import { autoAccelPref, keyBindingsPref, keyLabel } from './controlprefs';
-import type { MedalTier } from './medals';
+import { MEDAL_ORDER, medalFor } from './medals';
+import type { MedalTargets, MedalTier } from './medals';
 import { submitName } from './net/leaderboard';
 import type { LeaderboardRow } from './net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from './net/identity';
@@ -16,6 +17,10 @@ export type GameUI = {
   showPause(): void;
   hidePause(): void;
   setLeaderboard(rows: LeaderboardRow[]): void;
+  // The full, scrollable board shown while paused (empty array hides it).
+  setPauseLeaderboard(rows: LeaderboardRow[]): void;
+  // Medal ladder above the pause board; null targets hide the strip entirely.
+  setPauseMedals(targets: MedalTargets | null, bestMs: number | null): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
   hideGhostTag(which: GhostTagId): void;
   flashLapDelta(deltaMs: number | null, medal?: MedalTier | null): void;
@@ -27,7 +32,9 @@ export type GameUI = {
   hideControls(): void;
 };
 
-export function createUI(onRestart: () => void, onMenu: () => void, onResume: () => void): GameUI {
+// `onTogglePause` is only for the name prompt, which has to pause before it can
+// hand the keyboard to a text field. Resume/restart/home are the top bar's now.
+export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
 
@@ -54,13 +61,10 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
   // Kept so a rename can redraw without refetching; the own row always takes its
   // name from playerName() at render time rather than from the stored row.
   let lastRows: LeaderboardRow[] = [];
+  let pauseRows: LeaderboardRow[] = [];
 
-  function renderLeaderboard() {
-    if (lastRows.length === 0) {
-      leaderboardEl.classList.add('hidden');
-      return;
-    }
-    leaderboardEl.innerHTML = lastRows
+  function rowsHtml(rows: LeaderboardRow[]): string {
+    return rows
       .map(
         (r) =>
           `<div class="lb-row${r.isUser ? ' me' : ''}${r.isRival ? ' rival' : ''}${r.isTrainer ? ' trainer' : ''}">` +
@@ -70,6 +74,14 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
           `</div>`
       )
       .join('');
+  }
+
+  function renderLeaderboard() {
+    if (lastRows.length === 0) {
+      leaderboardEl.classList.add('hidden');
+      return;
+    }
+    leaderboardEl.innerHTML = rowsHtml(lastRows);
     leaderboardEl.classList.remove('hidden');
   }
 
@@ -101,16 +113,27 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
   // Keyboard keys come from the (rebindable) settings; codes render as labels.
   const kb = keyBindingsPref.get();
   const keyHtml = (k: string) => `<span class="key">${keyLabel(k)}</span>`;
+  // Move and drift sit side by side rather than stacked - stacked, the column ran
+  // most of the screen's height and read as a wall. The pause line goes here too:
+  // it's the only place Space is ever advertised, and nobody found it otherwise.
   controlsEl.innerHTML = isTouch
     ? `<span class="controls-label">you accelerate automatically</span>` +
       `<span class="controls-label">drag left side to steer · pull down to brake</span>` +
       `<span class="controls-label">hold right side to drift</span>`
-    : `<span class="controls-label">to move</span>` +
+    : `<div class="controls-groups">` +
+      `<div class="controls-group">` +
+      `<span class="controls-label">to move</span>` +
       `<div class="controls-row">${keyHtml(kb.forward)}</div>` +
       `<div class="controls-row">${keyHtml(kb.left)}${keyHtml(kb.back)}${keyHtml(kb.right)}</div>` +
+      `</div>` +
+      `<div class="controls-group">` +
       `<span class="controls-label">to drift</span>` +
       `<div class="controls-row">` +
-      `${keyHtml(kb.drift)}<span class="controls-label">/</span>${keyHtml('Enter')}</div>`;
+      `${keyHtml(kb.drift)}<span class="controls-label">/</span>${keyHtml('Enter')}</div>` +
+      `</div>` +
+      `</div>` +
+      `<div class="controls-row controls-pause">` +
+      `${keyHtml('Space')}<span class="controls-label">to pause</span></div>`;
   // PC only: with auto-accelerate enabled (home settings), the forward key
   // above is optional and the hint should say why.
   const autoNoteEl = document.createElement('span');
@@ -150,6 +173,7 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
   resultEl.appendChild(resultTime);
 
   const restartBtn = document.createElement('button');
+  restartBtn.className = 'ice-btn';
   restartBtn.textContent = 'Restart';
   restartBtn.addEventListener('click', onRestart);
   resultEl.appendChild(restartBtn);
@@ -180,32 +204,67 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
     setPlayerName(nameInput.value);
     paintName();
     void submitName(playerName()); // no-ops offline
-    // The standings hold the name they were fetched with, so redraw them here -
+    // Both boards hold the name they were fetched with, so redraw them here -
     // otherwise a rename only appeared after a trip back to the menu.
     renderLeaderboard();
+    if (pauseRows.length > 0) pauseBoardRows.innerHTML = rowsHtml(pauseRows);
   });
   paintName();
   pauseEl.appendChild(nameInput);
 
-  // Resume / Restart / Menu, stacked and same-sized. Menu lives here (not in
-  // the corner) - reachable only via pause.
-  const pauseResumeBtn = document.createElement('button');
-  pauseResumeBtn.className = 'pause-action pause-resume-btn';
-  pauseResumeBtn.textContent = 'Resume';
-  pauseResumeBtn.addEventListener('click', onResume);
-  pauseEl.appendChild(pauseResumeBtn);
+  // Medal ladder above the board: every tier's target time, and which of them
+  // this player's best already clears. Resume/restart/home all live in the
+  // top-left bar now, so the overlay itself carries only information.
+  const pauseMedals = document.createElement('div');
+  pauseMedals.className = 'pause-medals hidden';
+  pauseEl.appendChild(pauseMedals);
 
-  const pauseRestartBtn = document.createElement('button');
-  pauseRestartBtn.className = 'pause-action pause-restart-btn';
-  pauseRestartBtn.textContent = 'Restart';
-  pauseRestartBtn.addEventListener('click', onRestart);
-  pauseEl.appendChild(pauseRestartBtn);
+  // Full board, browsable only while paused - the in-race HUD is two rows.
+  // Opens scrolled to the player's own row.
+  const pauseBoard = document.createElement('div');
+  pauseBoard.className = 'pause-board hidden';
+  const pauseBoardRows = document.createElement('div');
+  pauseBoardRows.className = 'pause-board-rows';
+  const pauseNav = document.createElement('div');
+  pauseNav.className = 'pause-board-nav';
+  const jumpTopBtn = document.createElement('button');
+  jumpTopBtn.className = 'ice-btn pause-board-jump';
+  jumpTopBtn.textContent = '⤒ Top';
+  const jumpMeBtn = document.createElement('button');
+  jumpMeBtn.className = 'ice-btn pause-board-jump';
+  jumpMeBtn.textContent = '⤓ Your time';
+  pauseNav.append(jumpTopBtn, jumpMeBtn);
+  // No heading: it would push the rows down and make pausing look like the
+  // standings jumped. The rows must land exactly where the HUD's were.
+  pauseBoard.append(pauseBoardRows, pauseNav);
+  pauseEl.appendChild(pauseBoard);
 
-  const pauseMenuBtn = document.createElement('button');
-  pauseMenuBtn.className = 'pause-action pause-menu-btn';
-  pauseMenuBtn.textContent = 'Menu';
-  pauseMenuBtn.addEventListener('click', onMenu);
-  pauseEl.appendChild(pauseMenuBtn);
+  // A ten-position window over the whole field, which scrolls behind it.
+  const VISIBLE_ROWS = 10;
+  const ownRow = () => pauseBoardRows.querySelector('.lb-row.me') as HTMLElement | null;
+
+  // Sized from a real row rather than a hard-coded pixel height, so the window
+  // stays exactly ten rows at any font size or browser zoom.
+  function sizeToVisibleRows() {
+    const first = pauseBoardRows.querySelector('.lb-row') as HTMLElement | null;
+    const h = first?.getBoundingClientRect().height ?? 0;
+    if (h > 0) pauseBoardRows.style.maxHeight = `${h * VISIBLE_ROWS}px`;
+  }
+
+  // Measured from bounding rects, not offsetTop: the rows are not the offset
+  // parent, so offsets would be relative to the panel and centre the wrong row.
+  // Instant, not smooth: it's a jump, and it must land the same way for players
+  // who have reduced motion enabled.
+  function scrollToOwnRow() {
+    const el = ownRow();
+    if (!el) return;
+    const box = pauseBoardRows.getBoundingClientRect();
+    const row = el.getBoundingClientRect();
+    pauseBoardRows.scrollTop += row.top - box.top - box.height / 2 + row.height / 2;
+  }
+
+  jumpTopBtn.addEventListener('click', () => (pauseBoardRows.scrollTop = 0));
+  jumpMeBtn.addEventListener('click', () => scrollToOwnRow());
 
   root.appendChild(pauseEl);
 
@@ -216,11 +275,11 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
   const namePromptText = document.createElement('span');
   namePromptText.textContent = 'your time is on the board — name it?';
   const namePromptBtn = document.createElement('button');
-  namePromptBtn.className = 'pause-action';
+  namePromptBtn.className = 'ice-btn pause-action';
   namePromptBtn.textContent = 'Set name';
   namePromptBtn.addEventListener('click', () => {
     namePromptEl.classList.remove('show');
-    onResume(); // really a pause toggle: we're running, so this pauses
+    onTogglePause(); // we're running, so this pauses
     nameInput.focus();
   });
   namePromptEl.append(namePromptText, namePromptBtn);
@@ -250,6 +309,39 @@ export function createUI(onRestart: () => void, onMenu: () => void, onResume: ()
     setLeaderboard(rows: LeaderboardRow[]) {
       lastRows = rows;
       renderLeaderboard();
+    },
+    setPauseLeaderboard(rows: LeaderboardRow[]) {
+      pauseRows = rows;
+      pauseBoard.classList.toggle('hidden', rows.length === 0);
+      if (rows.length === 0) return;
+      pauseBoardRows.innerHTML = rowsHtml(rows);
+      const settle = () => {
+        sizeToVisibleRows();
+        scrollToOwnRow();
+      };
+      // Two frames to lay the rows out and resolve the window height, then again
+      // once the webfonts land - they grow every row, which would otherwise size
+      // and centre the window against a much shorter list.
+      requestAnimationFrame(() => requestAnimationFrame(settle));
+      void document.fonts?.ready.then(settle);
+    },
+    setPauseMedals(targets: MedalTargets | null, bestMs: number | null) {
+      pauseMedals.classList.toggle('hidden', targets === null);
+      if (!targets) return;
+      // Everything up to the earned tier counts as won, matching the home tiles.
+      const earned = bestMs === null ? null : medalFor(bestMs, targets);
+      const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
+      pauseMedals.innerHTML = MEDAL_ORDER.filter((t) => targets[t])
+        .map((t) => {
+          const won = MEDAL_ORDER.indexOf(t) <= earnedRank;
+          return (
+            `<div class="pause-medal${won ? ' earned' : ''}">` +
+            `<span class="medal ${t}${won ? ' earned' : ''}"></span>` +
+            `<span class="pause-medal-time">${formatTarget(targets[t]!)}</span>` +
+            `</div>`
+          );
+        })
+        .join('');
     },
     setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string) {
       const el = ghostTag[which];
@@ -306,6 +398,14 @@ function escapeHtml(s: string): string {
   const div = document.createElement('div');
   div.textContent = s;
   return div.innerHTML;
+}
+
+// Medal targets drop an empty minutes field: four chips have to fit the board's
+// width, and "13.500" is unambiguous for a lap time. Falls back to the full
+// clock on a track long enough to pass a minute.
+function formatTarget(ms: number): string {
+  const full = formatTime(ms);
+  return full.startsWith('00:') ? full.slice(3) : full;
 }
 
 function formatTime(ms: number): string {

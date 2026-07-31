@@ -38,8 +38,12 @@ const FRAGMENT_SHADER = `
     vec3 dir = normalize(vDir);
     float h = dir.y;
 
-    // Dark base sky: deepest at the zenith, lifting toward the horizon.
-    vec3 sky = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.6));
+    // Dark base sky: deepest at the zenith, lifting toward the horizon. The
+    // exponent keeps the horizon colour through the low and mid sky and only
+    // falls to the deep zenith near straight up - at 0.6 the sky was already
+    // two thirds black 30 degrees up, so every crest that pitched the camera
+    // filled the screen with void.
+    vec3 sky = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 1.5));
 
     // Aurora above the horizon. A (cos,sin) azimuth loop keeps the curtains
     // seamless all the way around; height drives the vertical streaking.
@@ -61,7 +65,9 @@ const FRAGMENT_SHADER = `
 
 // Horizon color matches the scene fog so the terrain's far edge dissolves
 // into the sky with no seam.
-export function createAurora(scene: THREE.Scene, horizon = 0x2a0b4d, zenith = 0x05060f) {
+// Zenith is deep but no longer near-black: straight up used to read as a hole
+// in the scene rather than a night sky.
+export function createAurora(scene: THREE.Scene, horizon = 0x2a0b4d, zenith = 0x0b0d22) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },

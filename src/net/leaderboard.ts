@@ -174,9 +174,51 @@ export async function fetchRival(
   };
 }
 
+// The whole board, for browsing on the pause screen. With a trainer, the board
+// IS the set of times that beat it - so "beat Professor Ice to enter the
+// leaderboard" is literally what the board shows, rather than something the
+// messaging claims while the board quietly ranks you anyway.
+//
+// Professor Ice sits last and unranked: it's the gate, not a competitor, and it
+// stays visible after you clear it so the line the board is drawn at is always
+// explained. A player who hasn't cleared it is appended below, also unranked -
+// their time is visible without implying a standing they haven't earned, and
+// "jump to your time" always has somewhere to go.
+export async function fetchFullLeaderboard(
+  mapUrl: string,
+  trackVersion: number,
+  myName: string,
+  myTimeMs: number | null,
+  trainer?: TrainerRow | null,
+  limit = 100
+): Promise<LeaderboardRow[]> {
+  const entries = await fetchLeaderboard(mapUrl, trackVersion, limit);
+  // Strictly faster, matching how everything else decides you've beaten it.
+  const qualified = trainer ? entries.filter((e) => e.timeMs < trainer.timeMs) : entries;
+  // Nothing to show at all: no field and no gate to aim at.
+  if (qualified.length === 0 && !trainer) return [];
+  const me = currentUserId();
+  const rows: LeaderboardRow[] = qualified.map((e, i) => ({
+    rank: i + 1,
+    name: e.name,
+    timeMs: e.timeMs,
+    isUser: e.userId === me,
+  }));
+  if (trainer) {
+    rows.push({ rank: null, name: trainer.name, timeMs: trainer.timeMs, isUser: false, isTrainer: true });
+  }
+  if (!rows.some((r) => r.isUser)) rows.push({ rank: null, name: myName, timeMs: myTimeMs, isUser: true });
+  // Pink marks whoever the pink ghost currently is, and the ordering makes that
+  // fall out for free: an unqualified player sits directly under Professor Ice,
+  // so the row above them IS the trainer. Once they clear the gate they move up
+  // into the ranked list and the row above becomes their real rival.
+  markRival(rows);
+  return rows;
+}
+
 // rank/timeMs are null for the user's own row before they've set a time.
 // isRival marks the player one place above the user (the pink-ghost target).
-// isTrainer marks the synthetic FROST row, which has no rank - it isn't a player.
+// isTrainer marks the synthetic Professor Ice row, which has no rank - it isn't a player.
 export type LeaderboardRow = {
   rank: number | null;
   name: string;
@@ -206,11 +248,11 @@ export async function fetchLeaderboardAround(
   myName: string,
   trainer?: TrainerRow | null
 ): Promise<LeaderboardRow[]> {
-  // Until you beat FROST the board is just FROST and you: one target, no ranking
+  // Until you beat Professor Ice the board is just Professor Ice and you: one target, no ranking
   // to read. Showing the field's slow tail taught a newcomer nothing except that
   // a pile of junk times exists, and it left the pink row naming someone other
-  // than the pink cube (the rival floor already pins the ghost to FROST here).
-  // "Beat FROST to enter the leaderboard" is then literally true - the board
+  // than the pink cube (the rival floor already pins the ghost to Professor Ice here).
+  // "Beat Professor Ice to enter the leaderboard" is then literally true - the board
   // appears the moment you do. Needs no network, so this works offline too.
   if (trainer && (myTimeMs === null || myTimeMs >= trainer.timeMs)) {
     const rows: LeaderboardRow[] = [

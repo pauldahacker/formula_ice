@@ -79,7 +79,7 @@ function build(): HTMLDivElement {
   }
 
   const close = document.createElement('button');
-  close.className = 'legal-close';
+  close.className = 'ice-btn legal-close';
   close.textContent = 'Close';
   close.addEventListener('click', hidePrivacy);
   panel.appendChild(close);

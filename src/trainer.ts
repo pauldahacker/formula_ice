@@ -14,7 +14,7 @@ import type { GhostRecording } from './ghost';
 export type Trainer = { name: string; timeMs: number; recording: GhostRecording };
 
 // Baked into each asset at export time - one recurring persona across all tracks.
-export const TRAINER_NAME = 'FROST';
+export const TRAINER_NAME = 'Professor Ice';
 
 async function loadLap(slug: string, lap: 1 | 2): Promise<Trainer | null> {
   try {

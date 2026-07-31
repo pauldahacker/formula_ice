@@ -247,15 +247,18 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   const poweringForward =
     moveInput.forward !== 0 && (vForwardPrev === 0 || Math.sign(moveInput.forward) === Math.sign(vForwardPrev));
   const throttleCurve = poweringForward ? Math.max(0, 1 - Math.abs(vForwardPrev) / MAX_SPEED) : 1;
+  // Braking is asking to slow down while actually rolling FORWARD. Pressing
+  // forward while rolling backwards opposes motion too, but it's throttle, not
+  // brake - scaling it left ~0.6s of dead pedal when pulling out of a reverse.
+  const braking = moveInput.forward < 0 && vForwardPrev > 0;
 
   // Throttle and the pull that straightens slides both request force from
   // the budget; if together they exceed it, both are scaled down equally.
   // (Summed rather than combined as a true force circle so that a large
   // cornering demand visibly eats into throttle - see git history.)
-  // Braking gets only BRAKE_SCALE of the engine; powering (incl. reverse
-  // from a standstill) is full strength, so wall escapes stay strong.
-  const throttleRequest =
-    moveInput.forward * ACCELERATION * throttleCurve * (poweringForward ? 1 : BRAKE_SCALE);
+  // Braking gets only BRAKE_SCALE of the engine; everything else (powering,
+  // reversing from a standstill, pulling out of a reverse) is full strength.
+  const throttleRequest = moveInput.forward * ACCELERATION * throttleCurve * (braking ? BRAKE_SCALE : 1);
   let lateralRequest =
     -Math.sign(vLateralPrev) * Math.min(Math.abs(vLateralPrev) / Math.max(dt, 1e-6), TIRE_GRIP_MAX);
 
@@ -301,7 +304,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   if (!poweringForward) {
     // The brake drag is scaled like the engine push-back above - it dominates
     // braking at speed, so leaving it full would make BRAKE_SCALE cosmetic.
-    const forwardDragRate = moveInput.forward !== 0 ? FRICTION * BRAKE_SCALE : COAST_DRAG;
+    const forwardDragRate = braking ? FRICTION * BRAKE_SCALE : COAST_DRAG;
     vForward *= Math.max(0, 1 - forwardDragRate * dt);
   }
 

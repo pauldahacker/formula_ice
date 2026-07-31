@@ -60,13 +60,15 @@ export type Ghost = {
   anchor(): THREE.Vector3 | null;
 };
 
-// Defaults to the yellow "own best" apparition; pass a style for a second,
+// Defaults to the blue "own best" apparition; pass a style for a second,
 // visually distinct ghost (e.g. the pink leaderboard rival).
 export type GhostStyle = { bodyColor?: number; trailColor?: number };
 
 export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
-  const bodyColor = style.bodyColor ?? 0xffd64a; // warm yellow, not the player's ice blue
-  const trailColorHex = style.trailColor ?? 0xffe27a;
+  // Indigo rather than the player cube's glacial cyan (0x3f93c4): a ghost that
+  // close in hue to the cube you are driving reads as a rendering artefact.
+  const bodyColor = style.bodyColor ?? 0x5b8cff;
+  const trailColorHex = style.trailColor ?? 0x9db8ff;
   // Same rounded silhouette as the player, but a clean translucent apparition -
   // no frost/core/bubbles, which only muddy a see-through object. A wrapper
   // carries the yaw; the body child tilts onto the surface, exactly like the
