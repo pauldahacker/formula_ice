@@ -28,6 +28,7 @@ import {
   COAST_DRAG,
   ROTATION_SPEED,
   TURN_RAMP_SPEED,
+  REVERSE_STEER_MIN_SPEED,
   COAST_ROTATION_MULTIPLIER,
   TIRE_GRIP_MAX,
   SLIP_PEAK_DEG,
@@ -165,7 +166,13 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
     ROTATION_SPEED *
     (moveInput.drift ? DRIFT_ROTATION_MULTIPLIER : 1) *
     (moveInput.forward <= 0 ? COAST_ROTATION_MULTIPLIER : 1);
-  state.heading += moveInput.turn * rotationSpeed * turnAuthority * dt;
+  // Steering inverts while actually travelling backwards, so "steer right"
+  // swings the cube the same way it would if you were looking over your
+  // shoulder. Measured against the CURRENT heading - the basis below is
+  // deliberately built after the rotation, so it can't be reused here.
+  const vForwardNow = state.vx * -Math.sin(state.heading) + state.vz * -Math.cos(state.heading);
+  const steerSign = vForwardNow < -REVERSE_STEER_MIN_SPEED ? -1 : 1;
+  state.heading += steerSign * moveInput.turn * rotationSpeed * turnAuthority * dt;
 
   // Heading basis vectors in the xz plane (matching Object3D.rotation.y):
   // forward = (-sin h, -cos h), right = (cos h, -sin h).

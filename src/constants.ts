@@ -33,6 +33,12 @@ export const ROTATION_SPEED = 1;
 // authority sooner, so slowing down actually tightens the turn (and drops
 // the non-drift carve radius floor above) instead of hitting a fixed limit.
 export const TURN_RAMP_SPEED = 5;
+// Reversing flips the steering direction, but only past this much backwards
+// speed. A plain sign() test would flicker mid-drift, where forward velocity
+// crosses zero at full speed while the cube is sliding sideways; the deadband
+// keeps the flip to deliberate reversing. Below TURN_RAMP_SPEED anyway, so
+// turn authority is still ramping in when it engages.
+export const REVERSE_STEER_MIN_SPEED = 2;
 // Steering is this much stronger while off the throttle. Lifting off mid-
 // corner turns the nose in more eagerly (like a real car's lift-off
 // oversteer). 1 = no effect.
