@@ -275,7 +275,7 @@ async function init() {
     return lapIndex === 0 && bestMs === null && trainer !== null;
   }
 
-  // Reveal the ghosts for the next lap: yellow is the player's own best, pink is
+  // Reveal the ghosts for the next lap: blue is the player's own best, pink is
   // the rival above - except during the newcomer warm-up, which races Professor Ice.
   function showGhosts() {
     if (inNewcomerWarmup() && trainer) {
@@ -294,7 +294,16 @@ async function init() {
   // The pink ghost is the trainer until the player beats its flying lap, then the
   // leaderboard entry one place above. So the rival is never slower than the
   // trainer, and a fresh board or a blocked network still gives lap 1 a target.
+  // Guards against a slower earlier fetch answering after a newer one. Two are
+  // genuinely in flight on load: refreshRival runs with the local best, then
+  // reconcileBest can adopt a better server time and refresh again a round-trip
+  // later. Out of order, you'd chase the easier rival that matched your old
+  // time, silently. Bumped in the trainer branch too, so a pending fetch can't
+  // overwrite a later synchronous assignment.
+  let rivalToken = 0;
+
   function refreshRival(timeMs: number | null) {
+    const token = ++rivalToken;
     if (trainer && (timeMs === null || timeMs >= trainer.timeMs)) {
       racingTrainer = true;
       setRival(trainer.recording, trainer.name);
@@ -302,6 +311,7 @@ async function init() {
     }
     racingTrainer = false;
     void fetchRival(MAP_URL, TRACK_VERSION, timeMs).then((r) => {
+      if (token !== rivalToken) return; // a newer refresh already answered
       setRival(r?.ghost ?? null, r?.entry.name ?? null);
     });
   }
@@ -312,7 +322,12 @@ async function init() {
     rivalRecording = rec;
     rivalName = name;
     if (raceState !== 'running') return;
-    const pacedByTrainer = lapIndex === 0 && trainer;
+    // Must be the SAME test showGhosts uses, or the two disagree about who paces
+    // lap 1. `lapIndex === 0 && trainer` was wrong: for a returning player it
+    // suppressed the reveal on lap 1 even though showGhosts had already decided
+    // to race their real rival, so a fetch landing after the start left the pink
+    // cube missing until lap 2.
+    const pacedByTrainer = inNewcomerWarmup();
     if (!pacedByTrainer) {
       if (rec) rivalGhost.show(rec);
       else rivalGhost.hide();

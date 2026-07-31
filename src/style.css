@@ -153,7 +153,6 @@ textarea {
 }
 
 /* You and the one player ahead. Takes the corner the timer vacated. */
-/* You and the one player ahead. Takes the corner the timer vacated. */
 .leaderboard {
   position: absolute;
   top: 16px;
@@ -197,7 +196,11 @@ textarea {
   border-bottom: none;
 }
 
-/* The player's own row: blue text + pixel bar to match their ghost. */
+/* The player's own row: blue, matching their ghost. Warm was tried twice and
+   rejected here - gold collides with the gold medal chip in this very panel, and
+   amber at hue 30deg sits between bronze (22) and gold (42) and reads as both.
+   Blue sits 23deg off the ice medal, and silver is only 36% saturated so it
+   reads as near-white rather than as a competing blue. */
 .lb-row.me {
   color: #9db8ff;
   border-left-color: #9db8ff;
@@ -232,7 +235,7 @@ textarea {
   white-space: nowrap;
 }
 
-/* Floating name tags placed over the ghosts each frame (yellow = your best,
+/* Floating name tags placed over the ghosts each frame (blue = your best,
    pink = the rival). Positioned entirely via transform from the top-left. */
 .ghost-tag {
   position: absolute;
@@ -335,7 +338,9 @@ textarea {
   border-radius: 0;
   background: rgba(0, 0, 0, 0.72);
   font-size: 12px;
-  color: #ffe27a;
+  /* Ice-blue, not warm: warm is reserved for "you" now, and a mode indicator
+     has nothing to do with the player's own ghost. */
+  color: #cfe8ff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
   pointer-events: none;
 }
@@ -1274,7 +1279,7 @@ body.photo-mode #loading {
   border-bottom: none;
 }
 
-/* The hovering player's own row: blue text + pixel bar, matching the in-race board. */
+/* The hovering player's own row: blue, matching the in-race board. */
 .tov-row.me {
   color: #9db8ff;
   border-left-color: #9db8ff;

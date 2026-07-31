@@ -65,8 +65,13 @@ export type Ghost = {
 export type GhostStyle = { bodyColor?: number; trailColor?: number };
 
 export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
-  // Indigo rather than the player cube's glacial cyan (0x3f93c4): a ghost that
-  // close in hue to the cube you are driving reads as a rendering artefact.
+  // Blue, matching the "you" rows on the boards. The confusion this caused the
+  // first time was the TRAIL, not the body: at 0.4 drift opacity against the
+  // player's own 0.45 blue trail (0x3E84BD), two near-equal blue ribbons ran
+  // down the same road. The body reads fine once the trail stops competing -
+  // see trailDriftOpacity below. Warm was tried twice and rejected: gold
+  // collides with the gold medal chip, and amber at hue 30 deg sits between
+  // bronze (22) and gold (42) and reads as both.
   const bodyColor = style.bodyColor ?? 0x5b8cff;
   const trailColorHex = style.trailColor ?? 0x9db8ff;
   // Same rounded silhouette as the player, but a clean translucent apparition -
@@ -93,7 +98,10 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
     shadow: false,
     trailColor: new THREE.Color(trailColorHex),
     trailOpacity: 0.05, // fainter than the player's trail
-    trailDriftOpacity: 0.4, // but bold through a drift, so their line reads
+    // Their drift line still reads, but at roughly half the player's 0.45 it
+    // can no longer be mistaken for your own - both trails are blue, and at 0.4
+    // the two were near-equal ribbons on the same road.
+    trailDriftOpacity: 0.22,
     trailLife: 0.6, // and shorter (points fade sooner)
   });
   const ghostNormal = new THREE.Vector3();
