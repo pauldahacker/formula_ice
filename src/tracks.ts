@@ -35,7 +35,7 @@ export const TRACKS: TrackDef[] = [
   {
     name: 'Cold Knots',
     url: 'maps/track3.json',
-    medals: { bronze: 30000, silver: 28750, gold: 27500, ice: 26250},
+    medals: { bronze: 31000, silver: 29500, gold: 28000, ice: 26500},
   },
   {
     name: 'Bumpy Ride',
