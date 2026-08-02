@@ -63,14 +63,18 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   let lastRows: LeaderboardRow[] = [];
   let pauseRows: LeaderboardRow[] = [];
 
-  function rowsHtml(rows: LeaderboardRow[]): string {
+  // `compact` drops an all-zero minutes field. The in-race HUD is a glance, not
+  // a table, and on a landscape phone that "00:" was a third of the time column
+  // - width the name needed far more.
+  function rowsHtml(rows: LeaderboardRow[], compact = false): string {
+    const time = (ms: number) => (compact ? formatTarget(ms) : formatTime(ms));
     return rows
       .map(
         (r) =>
           `<div class="lb-row${r.isUser ? ' me' : ''}${r.isRival ? ' rival' : ''}${r.isTrainer ? ' trainer' : ''}">` +
           `<span class="lb-rank">${r.rank ?? '—'}</span>` +
           `<span class="lb-name">${escapeHtml(r.isUser ? playerName() : r.name)}</span>` +
-          `<span class="lb-time">${r.timeMs === null ? '--:--.---' : formatTime(r.timeMs)}</span>` +
+          `<span class="lb-time">${r.timeMs === null ? (compact ? '--.---' : '--:--.---') : time(r.timeMs)}</span>` +
           `</div>`
       )
       .join('');
@@ -81,7 +85,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       leaderboardEl.classList.add('hidden');
       return;
     }
-    leaderboardEl.innerHTML = rowsHtml(lastRows);
+    leaderboardEl.innerHTML = rowsHtml(lastRows, true);
     leaderboardEl.classList.remove('hidden');
   }
 
@@ -116,10 +120,13 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // Move and drift sit side by side rather than stacked - stacked, the column ran
   // most of the screen's height and read as a wall. The pause line goes here too:
   // it's the only place Space is ever advertised, and nobody found it otherwise.
+  // Touch: two short labels sitting ON the controls they name - the left one
+  // just above the parked joystick, the right one in the middle of the drift
+  // half. Pointing at the control teaches faster than describing it, and the
+  // icons and sub-lines this replaced were more to read, not less.
   controlsEl.innerHTML = isTouch
-    ? `<span class="controls-label">you accelerate automatically</span>` +
-      `<span class="controls-label">drag left side to steer · pull down to brake</span>` +
-      `<span class="controls-label">hold right side to drift</span>`
+    ? `<span class="touch-steer">Use joystick to steer</span>` +
+      `<span class="touch-drift">Hold this side to drift</span>`
     : `<div class="controls-groups">` +
       `<div class="controls-group">` +
       `<span class="controls-label">to move</span>` +
@@ -245,10 +252,39 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
 
   // Sized from a real row rather than a hard-coded pixel height, so the window
   // stays exactly ten rows at any font size or browser zoom.
+  // Also capped to a share of the viewport: ten rows is taller than a landscape
+  // phone, and the overflowing board pushed the name field off the top and had
+  // its own bottom clipped. Desktop is unaffected - ten rows wins there.
+  // Everything in the pause column except the rows themselves - heading, name
+  // field, medal strip, the board's own padding and nav, the gaps and the
+  // overlay padding. Measured rather than assumed: a guessed constant was wrong
+  // by 22px and clipped the board on a short phone, and the media queries hide
+  // different pieces at different sizes, so no single number can be right.
+  function pauseChromeHeight(): number {
+    const style = getComputedStyle(pauseEl);
+    const gap = parseFloat(style.rowGap) || 0;
+    const shown = [...pauseEl.children].filter(
+      (el) => getComputedStyle(el as HTMLElement).display !== 'none'
+    ) as HTMLElement[];
+    let used = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    used += gap * Math.max(0, shown.length - 1);
+    for (const el of shown) {
+      // The board contributes only its frame; its rows are what we're sizing.
+      used +=
+        el === pauseBoard
+          ? el.getBoundingClientRect().height - pauseBoardRows.getBoundingClientRect().height
+          : el.getBoundingClientRect().height;
+    }
+    return used;
+  }
+
   function sizeToVisibleRows() {
     const first = pauseBoardRows.querySelector('.lb-row') as HTMLElement | null;
     const h = first?.getBoundingClientRect().height ?? 0;
-    if (h > 0) pauseBoardRows.style.maxHeight = `${h * VISIBLE_ROWS}px`;
+    if (h <= 0) return;
+    const room = window.innerHeight - pauseChromeHeight();
+    // Floored at two rows: below that the board says nothing, and .pause scrolls.
+    pauseBoardRows.style.maxHeight = `${Math.max(h * 2, Math.min(h * VISIBLE_ROWS, room))}px`;
   }
 
   // Measured from bounding rects, not offsetTop: the rows are not the offset
@@ -270,19 +306,29 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
 
   // One-shot invitation after the first PB. It never steals focus - typing into
   // a field mid-lap would eat the driving keys - the button pauses first.
+  //
+  // On touch there is no button at all: every pixel of the screen is a control
+  // surface, so a tap target placed in a thumb zone is a mis-tap waiting to
+  // pause someone mid-lap. It becomes a plain message in the lap-message slot,
+  // pointing at the pause menu where the field already lives.
   const namePromptEl = document.createElement('div');
-  namePromptEl.className = 'name-prompt';
+  namePromptEl.className = isTouch ? 'name-prompt touch-note' : 'name-prompt';
   const namePromptText = document.createElement('span');
-  namePromptText.textContent = 'your time is on the board — name it?';
-  const namePromptBtn = document.createElement('button');
-  namePromptBtn.className = 'ice-btn pause-action';
-  namePromptBtn.textContent = 'Set name';
-  namePromptBtn.addEventListener('click', () => {
-    namePromptEl.classList.remove('show');
-    onTogglePause(); // we're running, so this pauses
-    nameInput.focus();
-  });
-  namePromptEl.append(namePromptText, namePromptBtn);
+  namePromptText.textContent = isTouch
+    ? 'your time is on the board — add your name in pause'
+    : 'your time is on the board — name it?';
+  namePromptEl.appendChild(namePromptText);
+  if (!isTouch) {
+    const namePromptBtn = document.createElement('button');
+    namePromptBtn.className = 'ice-btn pause-action';
+    namePromptBtn.textContent = 'Set name';
+    namePromptBtn.addEventListener('click', () => {
+      namePromptEl.classList.remove('show');
+      onTogglePause(); // we're running, so this pauses
+      nameInput.focus();
+    });
+    namePromptEl.appendChild(namePromptBtn);
+  }
   root.appendChild(namePromptEl);
   let namePrompted = false;
 
@@ -345,7 +391,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     },
     setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string) {
       const el = ghostTag[which];
-      el.textContent = name;
+      // Same name most frames - rewriting it would re-lay-out the tag every one.
+      if (el.textContent !== name) el.textContent = name;
       el.style.transform = `translate(-50%, -100%) translate(${screenX}px, ${screenY}px)`;
       el.classList.remove('hidden');
     },

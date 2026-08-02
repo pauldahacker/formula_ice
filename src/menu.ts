@@ -1,9 +1,11 @@
 import { loadRecord } from './records';
-import { loadMap } from './map';
-import { buildTrack } from './track';
+import { loadMap, buildMap } from './map';
 import { playerName, currentUserId } from './net/identity';
-import { fetchLeaderboard, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
+import { fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
+import type { MedalTargets } from './medals';
+import { loadTrainer } from './trainer';
+import type { Trainer } from './trainer';
 import type { LeaderboardEntry } from './net/leaderboard';
 import { playSound } from './sfx';
 import { createSettings } from './settings';
@@ -30,6 +32,19 @@ function formatMs(ms: number): string {
 // Built once per track, reused across hovers.
 const previewCache = new Map<string, { proj: TrackProjection; start: { x: number; z: number } }>();
 
+// Ditto for the trainer: the asset carries a whole ghost recording (20-40KB) and
+// the menu wants two fields off it, so hovering a tile twice must not refetch.
+const trainerCache = new Map<string, Promise<Trainer | null>>();
+
+function trainerFor(url: string): Promise<Trainer | null> {
+  let pending = trainerCache.get(url);
+  if (!pending) {
+    pending = loadTrainer(url).catch(() => null);
+    trainerCache.set(url, pending);
+  }
+  return pending;
+}
+
 async function getPreview(url: string): Promise<{ proj: TrackProjection; start: { x: number; z: number } }> {
   const cached = previewCache.get(url);
   if (cached) return cached;
@@ -37,7 +52,7 @@ async function getPreview(url: string): Promise<{ proj: TrackProjection; start: 
   // fitBox: every tile draws into the same square viewBox, so the maps come out
   // the same size instead of each one letterboxing by its own aspect ratio.
   const entry = {
-    proj: projectTrack(buildTrack(map.track, map.closedLoop), 300, 300, 16, true),
+    proj: projectTrack(buildMap(map), 300, 300, 16, true),
     start: { x: map.start.x, z: map.start.z },
   };
   previewCache.set(url, entry);
@@ -63,16 +78,63 @@ function rowHtml(rank: number, name: string, timeMs: number, isMe: boolean): str
   );
 }
 
+// What there is to chase on this track, under the board when there is one and in
+// place of it when there isn't. Everything here resolves offline, which is the
+// point: an empty panel is the same hollowness that leaves a first-time player
+// with nothing to aim at. Professor Ice leads while they are still the target;
+// once the player has beaten the trainer that row is just clutter, so it goes.
+function ladderHtml(
+  targets: MedalTargets | null,
+  bestMs: number | null,
+  trainer: { name: string; timeMs: number } | null,
+  status: string | null,
+  footer: boolean
+): string {
+  // Under a board, medals only: the board is already showing who to chase, and a
+  // panel two tiles tall cannot hold ten legible rows plus five more underneath.
+  // With no board, Professor Ice leads the ladder as the one opponent there is.
+  const showTrainer = !footer && trainer !== null && (bestMs === null || bestMs >= trainer.timeMs);
+  const note = status ? `<div class="tov-note">${status}</div>` : '';
+  // Nothing authored to chase yet: the note alone, and nothing at all under a
+  // board that's already showing times.
+  if (!targets && !showTrainer) return note;
+  const earned = targets && bestMs !== null ? medalFor(bestMs, targets) : null;
+  const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
+  const goals = targets
+    ? MEDAL_ORDER.filter((t) => targets[t])
+        .map(
+          (t) =>
+            `<div class="tov-row tov-goal${MEDAL_ORDER.indexOf(t) <= earnedRank ? ' won' : ''}">` +
+            `<span class="medal ${t}${MEDAL_ORDER.indexOf(t) <= earnedRank ? ' earned' : ''}"></span>` +
+            `<span class="tov-name">${t}</span>` +
+            `<span class="tov-time">${formatMs(targets[t]!)}</span></div>`
+        )
+        .join('')
+    : '';
+  const gate = showTrainer
+    ? `<div class="tov-row tov-goal tov-trainer"><span class="medal trainer"></span>` +
+      `<span class="tov-name">${escapeHtml(trainer!.name)}</span>` +
+      `<span class="tov-time">${formatMs(trainer!.timeMs)}</span></div>`
+    : '';
+  return `<div class="tov-ladder${footer ? ' tov-footer' : ''}">${gate}${goals}${note}</div>`;
+}
+
 // Top 10, and - when the player ranks below it - a gap then their own gold row.
-function rowsHtml(rows: LeaderboardEntry[], mine?: { rank: number; timeMs: number; name: string } | null): string {
-  if (rows.length === 0) return '<div class="tov-empty">No times yet</div>';
+// The ladder follows the board rather than replacing it: which medals are still
+// unwon is the question a player asks with the board already in front of them.
+function rowsHtml(
+  rows: LeaderboardEntry[],
+  mine: { rank: number; timeMs: number; name: string } | null,
+  ladder: string
+): string {
+  if (rows.length === 0) return ladder;
   const me = currentUserId();
   const inTop = rows.some((r) => r.userId === me);
   let html = rows.map((r, i) => rowHtml(i + 1, r.name, r.timeMs, r.userId === me)).join('');
   if (!inTop && mine) {
     html += '<div class="tov-gap">···</div>' + rowHtml(mine.rank, mine.name, mine.timeMs, true);
   }
-  return html;
+  return html + ladder;
 }
 
 function escapeHtml(s: string): string {
@@ -114,7 +176,6 @@ export function renderHome(tracks: TrackDef[]): void {
   // opens the same track with less information. The name lives in the pause menu.
   const subtitle = document.createElement('p');
   subtitle.className = 'home-subtitle';
-  subtitle.textContent = 'Pick a track';
   home.appendChild(subtitle);
 
   // Where they left off, so the eye lands on it without a redundant shortcut.
@@ -140,20 +201,35 @@ export function renderHome(tracks: TrackDef[]): void {
     menuBg.showTrack(track.url); // swap the 3D background to this track
 
     lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div><div class="tov-empty">Loading…</div>`;
-    // Enough rows to fill the panel at any window height (20 still left a gap at
-    // 1080p, where the tile grid is taller); .tov-rows scrolls the rest. Plus,
-    // if the player has a time but ranks below the page, their own row.
+    // A top ten, and the player's own row under it if they rank below it. Fifty
+    // rows filled the panel by sheer length: the board became a wall of mostly
+    // anonymous guests, and nobody reads past the tenth line on a menu. The rows
+    // now grow to fill the panel's height instead (see .tov-rows).
     const record = loadRecord(track.url);
+    // The ladder is what shows when the board comes back empty, so every part of
+    // it is resolved offline: the targets from the track's own authored ladder
+    // (no board percentiles - those come from the server that just failed us),
+    // and the trainer from the baked asset.
     void Promise.all([
-      fetchLeaderboard(track.url, track.version ?? 1, 50),
+      fetchLeaderboardPage(track.url, track.version ?? 1, 10),
       record ? fetchMyStanding(track.url, track.version ?? 1, record.timeMs) : Promise.resolve(null),
+      trainerFor(track.url),
     ])
-      .then(([rows, standing]) => {
+      .then(([board, standing, trainer]) => {
         if (token !== hoverToken) return;
+        const rows = board.entries;
         const mine = record && standing ? { rank: standing.rank, timeMs: record.timeMs, name: playerName() } : null;
+        const targets = computeTargets([], track.authorTimeMs, track.medals);
+        // Only says "offline" when the server genuinely didn't answer. A track
+        // nobody has driven yet returns an empty board over a perfectly good
+        // connection, and telling that player to check their internet sends them
+        // looking for a fault that isn't there.
+        const status =
+          rows.length > 0 ? null : board.reachable ? 'No times yet - set the first' : 'Connect to see the leaderboard';
+        const ladder = ladderHtml(targets, record?.timeMs ?? null, trainer, status, rows.length > 0);
         lbEl.innerHTML =
           `<div class="tov-title">${escapeHtml(track.name)}</div>` +
-          `<div class="tov-rows">${rowsHtml(rows, mine)}</div>`;
+          `<div class="tov-rows${rows.length === 0 ? ' ladder' : ''}">${rowsHtml(rows, mine, ladder)}</div>`;
       })
       .catch(() => {});
   }

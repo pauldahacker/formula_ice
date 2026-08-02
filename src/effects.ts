@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { surfaceNormal, findNearestSampleIndex, sampleGroundHeight } from './track';
+import { surfaceNormal, followTrackIndex, sampleGroundHeight } from './track';
 import type { MapSystem } from './map';
 import { PLAYER_SIZE } from './constants';
 import { TERRAIN_STYLE } from './terrain';
@@ -230,7 +230,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
     if (shadow) {
       const sx = object.position.x + shadowOffsetX;
       const sz = object.position.z + shadowOffsetZ;
-      shadowHint = findNearestSampleIndex(track, sx, sz, shadowHint);
+      shadowHint = followTrackIndex(track, sx, sz, shadowHint);
       normal.copy(surfaceNormal(track, shadowHint, sx, sz));
       shadow.position.set(sx, sampleGroundHeight(track, shadowHint, sx, sz) + SURFACE_LIFT, sz);
       shadow.quaternion.setFromUnitVectors(faceZ, normal).multiply(stretchRotation);
@@ -257,7 +257,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
         if (travelDir.lengthSq() < 1e-8) travelDir.set(0, 0, -1);
         travelDir.normalize();
 
-        trailHint = findNearestSampleIndex(track, px, pz, trailHint);
+        trailHint = followTrackIndex(track, px, pz, trailHint);
         normal.copy(surfaceNormal(track, trailHint, px, pz));
         // Perpendicular to travel, lying in the road surface - so the ribbon
         // lies flush across banking.

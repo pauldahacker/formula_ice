@@ -42,30 +42,36 @@ export function projectTrack(
   const offY = fitBox ? (maxH - drawH) / 2 : pad;
   const to = (x: number, z: number) => ({ x: offX + (x - minX) * scale, y: offY + (z - minZ) * scale });
 
+  // One subpath per route, so the centreline of a fork draws as two strokes
+  // rather than one line jumping between them at the array seam.
   let pathD = '';
-  for (let i = 0; i < s.length; i++) {
-    const p = to(s[i].x, s[i].z);
-    pathD += (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ' ' + p.y.toFixed(1);
+  for (const range of track.paths) {
+    for (let i = range.start; i <= range.end; i++) {
+      const p = to(s[i].x, s[i].z);
+      pathD += (i === range.start ? 'M' : 'L') + p.x.toFixed(1) + ' ' + p.y.toFixed(1);
+    }
+    if (range.closedLoop) pathD += 'Z';
   }
-  if (track.closedLoop) pathD += 'Z';
 
   // Road ribbon: one filled quad per segment between the two edges (center +/-
   // right * width/2, using right's xz so a banked road reads its true top-down
   // footprint). Separate quads paint over each other on overlaps/hairpins, so
   // there are no fill-rule holes, and a point within width/2 of the centerline
   // (i.e. the on-road player) always lands inside it.
-  const segEnd = track.closedLoop ? s.length : s.length - 1;
   let ribbonD = '';
-  for (let i = 0; i < segEnd; i++) {
-    const a = s[i];
-    const b = s[(i + 1) % s.length];
-    const aL = to(a.x - a.right.x * a.width / 2, a.z - a.right.z * a.width / 2);
-    const aR = to(a.x + a.right.x * a.width / 2, a.z + a.right.z * a.width / 2);
-    const bL = to(b.x - b.right.x * b.width / 2, b.z - b.right.z * b.width / 2);
-    const bR = to(b.x + b.right.x * b.width / 2, b.z + b.right.z * b.width / 2);
-    ribbonD +=
-      `M${aL.x.toFixed(1)} ${aL.y.toFixed(1)}L${aR.x.toFixed(1)} ${aR.y.toFixed(1)}` +
-      `L${bR.x.toFixed(1)} ${bR.y.toFixed(1)}L${bL.x.toFixed(1)} ${bL.y.toFixed(1)}Z`;
+  for (const range of track.paths) {
+    const segEnd = range.closedLoop ? range.end + 1 : range.end;
+    for (let i = range.start; i < segEnd; i++) {
+      const a = s[i];
+      const b = s[i + 1 > range.end ? range.start : i + 1];
+      const aL = to(a.x - a.right.x * a.width / 2, a.z - a.right.z * a.width / 2);
+      const aR = to(a.x + a.right.x * a.width / 2, a.z + a.right.z * a.width / 2);
+      const bL = to(b.x - b.right.x * b.width / 2, b.z - b.right.z * b.width / 2);
+      const bR = to(b.x + b.right.x * b.width / 2, b.z + b.right.z * b.width / 2);
+      ribbonD +=
+        `M${aL.x.toFixed(1)} ${aL.y.toFixed(1)}L${aR.x.toFixed(1)} ${aR.y.toFixed(1)}` +
+        `L${bR.x.toFixed(1)} ${bR.y.toFixed(1)}L${bL.x.toFixed(1)} ${bL.y.toFixed(1)}Z`;
+    }
   }
 
   return { w, h, pathD, ribbonD, to };

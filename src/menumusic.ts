@@ -8,7 +8,7 @@ import { musicMutedPref } from './audioprefs';
 
 export type MenuMusic = { setMuted(on: boolean): void; dispose(): void };
 
-export function createMenuMusic(url = 'music/menuLoop.mp3', volume = 0.5): MenuMusic {
+export function createMenuMusic(url = 'music/1st-menu.mp3', volume = 0.5): MenuMusic {
   const ctx = new AudioContext();
   const gain = ctx.createGain();
   gain.gain.value = musicMutedPref.get() ? 0 : volume;

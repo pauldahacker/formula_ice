@@ -27,7 +27,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
     heading: 'What is not implemented',
     body: [
       'No advertising, no third-party analytics, no tracking cookies, no data sold or shared with anyone.',
-      'No login. There is no account to create and no password to give us.',
+      'No login. There is no account to create and no password to give.',
     ],
   },
   {
@@ -35,12 +35,6 @@ const SECTIONS: { heading: string; body: string[] }[] = [
     body: [
       `Email ${CONTACT} with your display name and your leaderboard entries and ghost replays will be removed as soon as possible.`,
       'To clear everything stored on your device, clear your browser data for this site.',
-    ],
-  },
-  {
-    heading: 'CrazyGames',
-    body: [
-      'This game is published on CrazyGames, which collects its own data under its own privacy policy, separate from ours.',
     ],
   },
 ];

@@ -20,6 +20,11 @@
           <button id="new-track">New track</button>
         </div>
         <div class="tool-group">
+          <button id="branch-route" title="Start an alternative route at the selected point, with a free end to drag and draw from">Branch from point</button>
+          <button id="join-route" title="Merge this route's free end back in, at a point you pick on another route">Merge end into&hellip;</button>
+          <button id="fix-nodes" title="Snap every route onto its junctions: same point, same heading, tiled widths">Fix junctions</button>
+        </div>
+        <div class="tool-group">
           <button id="zoom-out" title="Zoom out">&minus;</button>
           <button id="zoom-in" title="Zoom in">+</button>
           <button id="fit-view">Fit view</button>
@@ -35,7 +40,12 @@
           <canvas id="grid"></canvas>
         </div>
         <div id="point-panel">
-          <h3>Point</h3>
+          <h3>Routes</h3>
+          <div id="route-list"></div>
+          <button id="delete-route">Delete route</button>
+          <h3 class="spaced">Junctions</h3>
+          <div id="node-report"></div>
+          <h3 class="spaced">Point</h3>
           <div id="point-empty">Select a point to edit it.</div>
           <div id="point-fields" style="display: none">
             <label>Elevation <input id="pt-elevation" type="number" step="0.5" /></label>

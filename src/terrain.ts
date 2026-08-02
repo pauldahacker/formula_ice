@@ -197,7 +197,12 @@ function bakeTerrainTexture(heights: Float32Array): THREE.CanvasTexture {
 const COARSE_STEP = 8;
 // Candidates further apart than this along the track (in samples; 0.5 world
 // units each) are treated as separate passes over the same ground, even
-// though they are close together in space.
+// though they are close together in space. Two different paths are always
+// separate passes, however adjacent their samples are in the merged array:
+// at a fork the wide approach road ends one index before the narrow branch
+// begins, and merging them kept only whichever was nearer - so the outer
+// half of the approach was carved against the branch's width instead of its
+// own, and the hills stayed standing over the road there.
 const PASS_GAP = 64;
 
 function carveTerrainAlongTrack(geometry: THREE.BufferGeometry, track: BuiltTrack) {
@@ -224,12 +229,13 @@ function carveTerrainAlongTrack(geometry: THREE.BufferGeometry, track: BuiltTrac
     const passBest: number[] = [];
     const passBestDistSq: number[] = [];
     let prevCandidate = -Infinity;
+    let prevPath = -1;
     for (let i = 0; i < n; i += COARSE_STEP) {
       const dx = samples[i].x - vx;
       const dz = samples[i].z - vz;
       const dsq = dx * dx + dz * dz;
       if (dsq >= outerRadiusSq) continue;
-      if (i - prevCandidate > PASS_GAP) {
+      if (samples[i].pathIndex !== prevPath || i - prevCandidate > PASS_GAP) {
         passBest.push(i);
         passBestDistSq.push(dsq);
       } else if (dsq < passBestDistSq[passBestDistSq.length - 1]) {
@@ -237,6 +243,7 @@ function carveTerrainAlongTrack(geometry: THREE.BufferGeometry, track: BuiltTrac
         passBestDistSq[passBestDistSq.length - 1] = dsq;
       }
       prevCandidate = i;
+      prevPath = samples[i].pathIndex;
     }
     if (passBest.length === 0) continue;
 
@@ -248,10 +255,14 @@ function carveTerrainAlongTrack(geometry: THREE.BufferGeometry, track: BuiltTrac
       const base = passBest[c];
       let bestI = base;
       let bestDistSq = passBestDistSq[c];
+      // Refine within the pass's own path - stepping past a path's end lands
+      // on an unrelated route's samples, which sit somewhere else entirely.
+      const range = track.paths[samples[base].pathIndex];
+      const span = range.end - range.start + 1;
       for (let o = -COARSE_STEP; o <= COARSE_STEP; o++) {
-        const i = track.closedLoop
-          ? (((base + o) % n) + n) % n
-          : Math.min(Math.max(base + o, 0), n - 1);
+        const i = range.closedLoop
+          ? range.start + ((((base + o - range.start) % span) + span) % span)
+          : Math.min(Math.max(base + o, range.start), range.end);
         const dx = samples[i].x - vx;
         const dz = samples[i].z - vz;
         const dsq = dx * dx + dz * dz;

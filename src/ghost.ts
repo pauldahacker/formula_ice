@@ -9,7 +9,7 @@ import {
 } from './constants';
 import { orientBodyToSurface } from './player';
 import type { PlayerState } from './player';
-import { surfaceNormal, findNearestSampleIndex } from './track';
+import { surfaceNormal, followTrackIndex } from './track';
 import { createCubeEffects } from './effects';
 import type { Mover } from './effects';
 import type { MapSystem } from './map';
@@ -148,7 +148,7 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
       // Tilt onto the surface, using a local hint so it never disturbs the
       // physics query.
       const track = mapSystem.builtTrack;
-      ghostHint = findNearestSampleIndex(track, wrapper.position.x, wrapper.position.z, ghostHint);
+      ghostHint = followTrackIndex(track, wrapper.position.x, wrapper.position.z, ghostHint);
       ghostNormal.copy(surfaceNormal(track, ghostHint, wrapper.position.x, wrapper.position.z));
       orientBodyToSurface(body, wrapper.rotation.y, ghostNormal, 1 - Math.exp(-BODY_TILT_SMOOTHING * delta));
 

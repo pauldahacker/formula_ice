@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildRoadGeometry, buildBarrierGeometry } from './track';
+import { buildRoadGeometry, buildBarrierGeometry, gateSampleIndex, pathViews } from './track';
 import type { BuiltTrack } from './track';
 import { createTerrain } from './terrain';
 
@@ -8,12 +8,14 @@ const WALL_HALF_WIDTH = 0.28; // half the rounded base's width
 const WALL_HEIGHT = 0.6; // how tall the rounded rail stands
 
 export function createWorld(scene: THREE.Scene, track: BuiltTrack) {
-  const roadGeometry = buildRoadGeometry(track);
+  // One ribbon and one pair of rails per path: a route is continuous along its
+  // own path and ends at a junction, where the next one picks up.
+  const views = pathViews(track);
   // Deep frozen-slate blue: dark enough that the pale drift streak still pops,
   // cold enough to read as a frozen lake. Smooth normals (no flatShading) keep
   // the twisted ribbon quads from shading into a zig-zag on banked sections.
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x263445, side: THREE.DoubleSide });
-  scene.add(new THREE.Mesh(roadGeometry, roadMat));
+  for (const view of views) scene.add(new THREE.Mesh(buildRoadGeometry(view), roadMat));
 
   // Continuous rounded ice rails down both edges - same frosted-crystal recipe
   // as the player cube: flat-shaded facets and a baked deep-blue-to-frosted
@@ -28,8 +30,10 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack) {
     envMapIntensity: 2,
     side: THREE.DoubleSide,
   });
-  for (const side of [-1, 1] as const) {
-    scene.add(new THREE.Mesh(buildBarrierGeometry(track, side, WALL_HALF_WIDTH, WALL_HEIGHT), barrierMat));
+  for (const view of views) {
+    for (const side of [-1, 1] as const) {
+      scene.add(new THREE.Mesh(buildBarrierGeometry(view, side, WALL_HALF_WIDTH, WALL_HEIGHT), barrierMat));
+    }
   }
 
   const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
@@ -45,15 +49,16 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack) {
 }
 
 // Start/finish: a vertical glowing net you drive through - a grid of bright
-// icy lines (blooms via the bloom pass), gently breathing. Placed at sample 0,
-// the start and the finish seam on a loop. Local frame: X across the road
-// (right), Y up (surface normal), so the net stands upright across the track.
+// icy lines (blooms via the bloom pass), gently breathing. Stands on the gate
+// sample (track.ts), a short way ahead of where the cube spawns, so a standing
+// start looks AT the line instead of standing on it. Local frame: X across the
+// road (right), Y up (surface normal), so the net stands upright across the track.
 const GATE_HEIGHT = 2;
 const GATE_COL_STEP = 2; // spacing of vertical lines
 const GATE_ROW_STEP = 1.0; // spacing of horizontal lines
 
 function createStartLine(scene: THREE.Scene, track: BuiltTrack): { flash: (faster: boolean) => void } {
-  const s = track.samples[0];
+  const s = track.samples[gateSampleIndex(track)];
   const right = s.right.clone().normalize();
   const tangent = s.tangent.clone().normalize();
   const normal = new THREE.Vector3().crossVectors(right, tangent).normalize();

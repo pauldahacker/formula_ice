@@ -43,9 +43,12 @@ body {
   overscroll-behavior: none;
 }
 
-/* The menu and the privacy modal are the only things that legitimately scroll. */
+/* The scrollable overlays. The document itself refuses touch gestures (a steer
+   plus a drift reads as a pinch), so anything that scrolls has to opt back in -
+   without this the pause board was cut off at the bottom and unscrollable. */
 .home,
-.legal {
+.legal,
+.pause {
   touch-action: pan-y;
 }
 
@@ -158,6 +161,9 @@ textarea {
   top: 16px;
   right: 16px;
   width: 240px;
+  /* border-box, so a width calculated against the timer isn't then widened by
+     16px of padding and border. */
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -279,7 +285,7 @@ textarea {
   transform: translate(-50%, -50%);
   padding: 8px 24px;
   border-radius: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.55);
   font-variant-numeric: tabular-nums;
   font-size: 28px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
@@ -302,7 +308,7 @@ textarea {
   transform: translate(-50%, -50%);
   padding: 6px 18px;
   border-radius: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.55);
   font-size: 17px;
   /* The trainer line ("beat Professor Ice to enter the leaderboard") is far longer than
      the rival one, so it must wrap rather than run off both screen edges. */
@@ -371,7 +377,7 @@ textarea {
   height: clamp(150px, 12vw, 230px);
   padding: 6px;
   border-radius: 10px;
-  background: rgba(8, 17, 76, 0.5);
+  background: rgba(0, 0, 0, 0.5);
   border: 1px solid rgba(255, 255, 255, 0.15);
   pointer-events: none;
 }
@@ -503,6 +509,26 @@ textarea {
   flex-direction: column;
   align-items: center;
   gap: clamp(4px, 0.9vh, 8px);
+}
+
+/* Touch hint: two plain labels sitting on the controls they name. The left one
+   is pinned above the parked joystick (home is 96px in, 96px up, radius 60) so
+   it reads as pointing at that ring; the right one centres in the drift half. */
+/* Left-aligned, not centred on the stick: the label is wider than the ring, so
+   centring it on the ring's 96px home ran it off the left edge. */
+.touch-steer {
+  position: absolute;
+  left: 14px;
+  bottom: 168px;
+  white-space: nowrap;
+}
+
+.touch-drift {
+  position: absolute;
+  left: 75%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
 }
 
 /* Separated from the two control columns - it's a different kind of thing. */
@@ -737,6 +763,13 @@ body.is-paused .leaderboard {
   .pause p {
     font-size: clamp(28px, 9vh, 44px);
   }
+
+  /* The centred timer and the centred "Paused" both want the top strip here and
+     print over each other. The overlay covers the track anyway, so the clock is
+     the one that goes. */
+  body.is-paused .timer {
+    display: none;
+  }
 }
 
 /* Name editor in the pause overlay - same width as the actions it sits above.
@@ -785,6 +818,13 @@ body.is-paused .leaderboard {
   color: #dceefb;
   font-size: 13px;
   text-align: center;
+  /* The panel must NOT be interactive: on touch the whole screen is a control
+     surface, so an `auto` box here ate steering and drift touches for the full
+     eight seconds it was up. Only the button itself takes input. */
+  pointer-events: none;
+}
+
+.name-prompt .pause-action {
   pointer-events: auto;
 }
 
@@ -948,10 +988,10 @@ body.photo-mode #loading {
   /* The vw term is what makes the tiles shrink with the window instead of
      sitting at a fixed size and looking oversized on a smaller one; the +120px
      keeps them from collapsing on a phone, where 90vw takes over anyway.
-     Two columns, so the cap is ~2/3 of the old three-column one - otherwise the
-     same width would give ~390px tiles and a grid taller than the viewport
-     (the preview board takes its height from this grid). */
-  max-width: min(520px, 90vw, calc(28vw + 120px));
+     Sized so three columns still leave two rows of tiles inside the viewport
+     height - the preview board takes its height from this grid, so a grid taller
+     than the window drags the board off the bottom of the page with it. */
+  max-width: min(780px, 90vw, calc(42vw + 120px));
 }
 
 /* Settings overlay (home page and pause bar): dark HUD-style panel, ice buttons
@@ -1191,7 +1231,9 @@ body.photo-mode #loading {
 .track-overlay {
   position: relative;
   flex: none;
-  width: 300px;
+  /* Widened with the text: ten bigger rows need the room, and at 300px a
+     15px name column started ellipsising handles it used to fit. */
+  width: 340px;
   align-self: stretch;
   pointer-events: none;
 }
@@ -1201,8 +1243,8 @@ body.photo-mode #loading {
 }
 
 /* Fills the slot exactly; out of flow so its row count can never resize it.
-   The slot is 300px so a long track name (e.g. "Try Not To Drift Sometimes")
-   fits - at 220px the title was ellipsised on the longest names. */
+   The slot is wide enough for a long track name (e.g. "Try Not To Drift
+   Sometimes") - at 220px the title was ellipsised on the longest names. */
 .track-overlay-lb {
   position: absolute;
   inset: 0;
@@ -1221,10 +1263,15 @@ body.photo-mode #loading {
   box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.55);
 }
 
-/* Fills whatever the tile grid leaves and scrolls past it, so the panel is full
-   at any height instead of showing ten rows and a gap. min-height:0 lets a flex
-   child actually shrink to its scroll container. */
+/* The ten rows SHARE whatever height the tile grid leaves, rather than stacking
+   at their natural size and leaving a gap under the tenth. That gap is what used
+   to be filled by fetching fifty names; spreading ten over the same space reads
+   as a board instead of a list, and keeps the panel exactly two tiles tall.
+   min-height:0 lets a flex child shrink to its scroll container - the overflow
+   only ever engages on a window too short for ten rows at their natural size. */
 .tov-rows {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1257,19 +1304,24 @@ body.photo-mode #loading {
 /* Wraps rather than ellipsising: .tov-rows scrolls now, so a two-line title on
    an unusually long name costs a row of scroll instead of clipping the name. */
 .tov-title {
-  font-size: 14px;
+  font-size: 16px;
   margin-bottom: 6px;
   color: #cfe8ff;
 }
 
 .tov-row {
   display: grid;
-  grid-template-columns: 22px 1fr auto;
+  grid-template-columns: 26px 1fr auto;
   gap: 8px;
+  align-content: center;
   font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  padding: 2px 5px;
+  font-size: 15px;
+  /* Pinned, not left to the font: Rubik Dirt's natural line box is ~1.7em, which
+     made every row 30.5px tall no matter how little height the panel had left -
+     a floor no flex rule can get under, so the medal footer fell off the bottom. */
+  line-height: 1.2;
+  padding: 2px 6px;
   color: rgba(255, 255, 255, 0.85);
   border-left: 3px solid transparent;
   border-bottom: 1px solid rgba(111, 191, 216, 0.12);
@@ -1288,9 +1340,10 @@ body.photo-mode #loading {
 
 /* Separator between the top 10 and the player's own row when they rank below it. */
 .tov-gap {
+  flex: 0 0 auto;
   text-align: center;
   letter-spacing: 4px;
-  padding: 3px 0;
+  padding: 1px 0;
   color: rgba(255, 255, 255, 0.5);
 }
 
@@ -1310,6 +1363,99 @@ body.photo-mode #loading {
   font-size: 13px;
 }
 
+/* Only the BOARD rows stretch - they are the direct children here, the ladder's
+   own rows are nested a level down and keep their natural height. Basis 0 so the
+   ten of them divide what the ladder leaves exactly, with a floor that keeps the
+   text legible; past that floor the panel scrolls rather than crushing them. */
+.tov-rows > .tov-row {
+  flex: 1 1 0;
+  /* One line of text - the floor is legibility, and min-height sizes the CONTENT
+     box, so anything above the line height stops the rows sharing at all. */
+  min-height: 1.2em;
+}
+
+/* The ladder is a plain column, and a fixed one: the board rows above it share
+   whatever height it leaves, so the medals sit against the bottom of the panel
+   rather than floating wherever ten stretched rows happen to end. */
+.tov-ladder {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+}
+
+/* Under a board it's a footer, so it gets a rule to sit beneath and tighter rows -
+   the board is what the player came to read. */
+.tov-footer {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(111, 191, 216, 0.25);
+}
+
+.tov-footer .tov-goal {
+  padding: 2px 6px;
+  font-size: 13px;
+}
+
+/* With no board the ladder IS the panel: centred, and roomy enough not to read
+   as a small huddle in a lot of black. */
+.tov-rows.ladder {
+  justify-content: center;
+  gap: 2px;
+}
+
+.tov-ladder .tov-row {
+  border-bottom: none;
+}
+
+/* A target, not a result: dimmed until it's won, and the tier name reads in the
+   medal's own colour so the row and its chip are one thing. */
+.tov-goal {
+  align-items: center;
+  padding: 9px 6px;
+  opacity: 0.65;
+  text-transform: capitalize;
+}
+
+/* Why the board is empty, under the medals. Quiet: it explains the gap, it isn't
+   the thing to read. */
+.tov-note {
+  flex: 0 0 auto;
+  margin-top: 10px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.tov-goal.won {
+  opacity: 1;
+}
+
+.tov-goal .medal {
+  align-self: center;
+  justify-self: center;
+}
+
+/* Professor Ice is a person, not a tier - a cube chip in the trainer's board
+   colour rather than a medal square. */
+.medal.trainer {
+  color: #ff9ecb;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 1;
+}
+
+/* Selector matches the row-reset above so the separator survives it: beating the
+   trainer is the gate onto the board, the medals are what comes after. */
+.tov-ladder .tov-trainer {
+  opacity: 1;
+  color: #ff9ecb;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 158, 203, 0.25);
+}
+
 /* Grid of retro ice-cube track tiles, the board panel to their right. Wrapping
    rather than a fixed row so adding tracks never needs another layout. */
 .track-list {
@@ -1317,18 +1463,37 @@ body.photo-mode #loading {
   /* Explicit column count, not auto-fit: auto-fit drops to fewer columns as the
      container narrows, which makes the tiles GROW on a smaller window - the
      opposite of what shrinking the browser should do.
-     Two columns: four tracks make a clean 2x2 rather than a row of three with
-     one orphan underneath. */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+     Three columns: six tracks make a 3x2 block whose height is two tiles, which
+     is the height the board panel beside it is sized against. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
-@media (max-width: 640px) {
-  /* Column count is already 2 at every size; only the width guard changes here.
-     Below the breakpoint the vw term above would keep squeezing; a phone should
-     just use the width it has. Needs the .home prefix to outrank that rule. */
+/* Under 720px the board panel is gone (see .track-overlay), so the grid has the
+   whole window: the vw term above is sized to leave room for a board that is no
+   longer there and would keep squeezing. Needs the .home prefix to outrank it. */
+@media (max-width: 720px) {
   .home .track-list {
     max-width: 90vw;
+  }
+}
+
+/* Two columns wherever a third would starve the map drawing. Every tile reserves
+   the same label height (name, PB, rank, medals), so the thumbnail is what gets
+   squeezed as tiles shrink - at three across it had collapsed to a smudge while
+   the names spilled over it. Two bands need it, for opposite reasons: a window
+   too narrow to seat three tiles BESIDE the board panel, and a phone, which has
+   the whole width but not much of it. Between them sits a band with no board,
+   where three tiles are comfortably wide. */
+@media (min-width: 721px) and (max-width: 1060px) {
+  .home .track-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .home .track-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1515,6 +1680,7 @@ body.photo-mode #loading {
 
 .joystick-base {
   position: fixed;
+  display: none; /* touch only - input.ts reveals it via .joystick-on on <body> */
   width: 120px;
   height: 120px;
   border-radius: 50%;
@@ -1522,6 +1688,63 @@ body.photo-mode #loading {
   border: 2px solid rgba(255, 255, 255, 0.3);
   pointer-events: none;
   z-index: 20;
+  transition: opacity 160ms ease-out;
+}
+
+/* Parked and waiting: dim but present, so a first-time player can see there's a
+   stick without having to guess. Brightens the moment a thumb lands on it. */
+.joystick-base.idle {
+  opacity: 0.38;
+}
+
+/* The throttle axis, painted onto the ring itself so it can be read at a glance
+   instead of inferred from the car. Bands are where the zones actually fall for
+   a straight-ahead stick: the whole top half plus the deadzone is full power,
+   then a short ease, then the coast band, then brake at the very bottom.
+   (Steering widens the deadzone, so the bands shift down a little at full lock -
+   the knob's coast glow below is what confirms it.) */
+.joystick-base {
+  background: linear-gradient(
+    to bottom,
+    rgba(108, 255, 158, 0.16) 0 60%,
+    rgba(190, 215, 255, 0.1) 60% 78%,
+    rgba(226, 240, 255, 0.26) 78% 93%,
+    rgba(255, 122, 136, 0.3) 93% 100%
+  );
+}
+
+/* One signal, not three: the coast band is the only position worth hunting for,
+   and it moves with steering, so the knob confirms when you're actually in it. */
+.joystick-base.coasting .joystick-knob {
+  background: rgba(226, 240, 255, 0.75);
+}
+
+/* Brake pad: created only on touch devices, and only visible during a run.
+   Sits above the speed gauge so the right thumb can reach it without covering
+   the readout. Hidden by default - the coarse-pointer rule reveals it. */
+.brake-pad {
+  position: fixed;
+  display: none;
+  z-index: 20;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 12px;
+  letter-spacing: 1px;
+  /* Touches are hit-tested against its rect in input.ts, not delivered to it -
+     as a real target it would swallow the drift half's gestures. */
+  pointer-events: none;
+}
+
+.brake-pad.held {
+  background: rgba(255, 122, 136, 0.3);
+  border-color: rgba(255, 122, 136, 0.85);
+  color: #fff;
 }
 
 .joystick-knob {
@@ -1588,6 +1811,15 @@ body.photo-mode #loading {
     gap: 5px;
     padding: 2px 4px;
     border-left-width: 2px;
+  }
+
+  /* The pause board is still ~520px wide here, so it doesn't want the HUD's
+     compact columns: an 18px rank against a 5px gap ran the position into the
+     name and read as one word. */
+  .pause-board .lb-row {
+    grid-template-columns: 34px 1fr auto;
+    gap: 12px;
+    padding: 3px 8px;
   }
 
   .pause-action {
@@ -1670,6 +1902,18 @@ body.photo-mode #loading {
     padding: 12px;
   }
 
+  /* One row of four. The tiles are square, so a 2x2 grid costs twice the height
+     and pushed the bottom two tracks and the privacy link below the fold on a
+     landscape phone - you had to scroll to discover half the game. */
+  .track-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .home .track-list {
+    max-width: 94vw;
+  }
+
   .home-title {
     /* vw cap: the vh-driven size lets "formula" spill past a narrow screen's edge. */
     font-size: min(clamp(40px, 16vh, 110px), 16vw);
@@ -1690,28 +1934,131 @@ body.photo-mode #loading {
 /* Touch-only behaviour: the minimap + standings crowd a phone while driving,
    so hide both during play and reveal them over the pause overlay instead.
    (Small DESKTOP embeds keep them, compacted by the block above.) */
+
+/* Portrait phone: the centred title's left edge runs under the fixed settings
+   button, clipping the "f". Portrait has the vertical room to start the stack
+   below it - landscape doesn't, which is why this is orientation-scoped. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .home {
+    padding-top: 80px;
+  }
+}
+
 @media (pointer: coarse) {
   .minimap,
   .leaderboard {
     display: none;
   }
 
-  /* Paused on touch: back to the top-left, clear of the pause board that sits
-     along the bottom on narrow screens. `bottom: auto` because the base rule
-     now anchors from the bottom. */
-  body.is-paused .minimap {
-    display: block;
-    top: 72px;
-    bottom: auto;
-    left: 10px;
-    width: 108px;
-    height: 108px;
-    z-index: 60;
+  /* Revealed on touch only, and stood down while paused or on the menu so it
+     can't sit over the overlay. Clear of the 128px gauge in the corner. */
+  .brake-pad {
+    display: flex;
+    right: 18px;
+    bottom: 150px;
   }
 
+  /* Start screen carries the controls and nothing else. The timer, board and
+     gauges have nothing to say before the first input, and on a phone they
+     turned the one screen that has to teach the game into clutter. */
+  body.pre-race .timer,
+  body.pre-race .leaderboard,
+  body.pre-race .speed,
+  body.pre-race .minimap {
+    display: none;
+  }
+
+  .joystick-base {
+    display: block;
+  }
+
+  body.is-paused .joystick-base,
+  .home ~ .joystick-base {
+    display: none;
+  }
+
+  /* Button-less on touch, so it can live in the lap-message slot and read like
+     the other callouts. 29% is the chase-hint's row, which is free at exactly
+     this moment: the prompt only fires once the trainer is beaten, and
+     announceGoal goes silent from then on, so the two can never collide. */
+  .name-prompt {
+    left: 50%;
+    top: 29%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    align-items: center;
+    text-align: center;
+    text-wrap: balance;
+    max-width: 78vw;
+    padding: 4px 12px;
+    font-size: 13px;
+    border: none;
+    background: rgba(0, 0, 0, 0.45);
+  }
+
+  body.is-paused .brake-pad,
+  .home ~ .brake-pad {
+    display: none;
+  }
+
+  /* The minimap stays hidden while paused too. On a phone the pause overlay has
+     no room to spare, and it was overlapping the heading and the board. */
+
+  /* Centred, these sit right on the cube on a phone-sized screen. They never
+     blocked touches (pointer-events: none) but hiding the thing you're steering
+     is just as bad. Up near the timer, smaller, and lighter still. */
+  .lap-banner {
+    top: 19%;
+    font-size: 20px;
+    padding: 5px 14px;
+    background: rgba(0, 0, 0, 0.45);
+  }
+
+  .chase-hint {
+    top: 29%;
+    font-size: 13px;
+    padding: 4px 12px;
+    max-width: 78vw;
+    background: rgba(0, 0, 0, 0.45);
+  }
+
+  /* `safe` keeps the top reachable once the stack is taller than the screen, and
+     the scroll is what stops a landscape phone clipping the board and the name
+     field - this block wins over the 620px one on a wide-but-short handset. */
+  /* Top padding clears the pause bar: on a narrower landscape phone the centred
+     280px name field reaches back under the home button (at ~667px wide the
+     field starts at x193 and the four icons run to x248). */
   body.is-paused .pause {
     justify-content: safe center;
     gap: 10px;
+    overflow-y: auto;
+    /* Only the 280px name field is wide enough to reach back under the icons -
+       the heading is narrow enough to pass beside them - so this only needs to
+       push the field below the bar, not the whole stack. */
+    padding: 56px 10px 10px;
+  }
+
+  /* Two of these track moving cubes, so at desktop size they were the most
+     distracting thing on a phone screen. Lighter plate too - at 0.72 a pair of
+     them punched two dark holes through the track. */
+  .ghost-tag {
+    font-size: 10px;
+    padding: 1px 5px;
+    background: rgba(0, 0, 0, 0.42);
+  }
+
+  /* 64px of heading is most of a landscape phone's height. */
+  .pause p {
+    font-size: clamp(22px, 7vh, 36px);
+  }
+
+  .pause-medals {
+    gap: 6px;
+  }
+
+  .pause-medal {
+    padding: 4px;
+    font-size: 11px;
   }
 
   /* The hover overlay can't be hovered on touch anyway - drop it. */
@@ -1726,6 +2073,115 @@ body.photo-mode #loading {
     border: none;
     background: none;
     padding: 0;
+  }
+
+  /* No panel at all on touch: the labels sit directly on the controls, so a
+     frame around them would just be another box over the track. A faint centre
+     line still shows where the steer half ends and the drift half begins. */
+  .controls-hint {
+    inset: 0;
+    top: 0;
+    left: 0;
+    transform: none;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    gap: 0;
+    background: none;
+    border: none;
+    box-shadow: none;
+    font-size: clamp(13px, 2.6vh, 18px);
+  }
+
+  .controls-hint::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 12%;
+    bottom: 12%;
+    width: 2px;
+    background: rgba(111, 191, 216, 0.35);
+  }
+}
+
+/* Landscape phone has the width to carry the you-and-rival board in the corner,
+   the same as a laptop, and larger than the desktop HUD because it's read at
+   arm's length on a small panel. Portrait stays clear - there's no room beside
+   the timer, and the block above keeps it hidden there. */
+@media (pointer: coarse) and (orientation: landscape) {
+  /* Beside the timer, so it has to be sized off it rather than fixed. The timer
+     is centred and ~163px wide at 28px, i.e. ~82px either side of the middle, so
+     the board can have whatever is left: 50vw - 100px keeps ~18px of daylight at
+     any phone width, and the cap stops it sprawling on a tablet. */
+  .leaderboard {
+    display: flex;
+    top: 10px;
+    right: 10px;
+    width: min(240px, calc(50vw - 100px));
+    padding: 6px;
+    font-size: 12px;
+  }
+
+  /* Right edge, top to bottom: board, gauge, brake - stacked on ONE centre line
+     and anchored to the bottom rather than to 50%. Centring the gauge on the
+     viewport put it a different distance from the brake at every screen height,
+     and at 320px tall the two actually overlapped. Same right offset for both:
+     the pad is content-box, so its 92px plus 2px borders renders at 96 - exactly
+     the gauge's width once it shrinks to 96 to clear the board. */
+  .speed {
+    top: auto;
+    transform: none;
+    right: 18px;
+    bottom: 136px;
+    width: 96px;
+    height: 96px;
+  }
+
+  .brake-pad {
+    right: 18px;
+    bottom: 20px;
+  }
+
+  /* Under ~360px of height the chrome alone eats the screen, so the two least
+     useful pieces go: you know you paused without being told, and the jump
+     buttons matter little on a board this short. That buys the rows ~76px. */
+  @media (max-height: 360px) {
+    .pause p,
+    .pause-board-nav {
+      display: none;
+    }
+
+    /* The heading was doubling as the spacer that kept the name field below the
+       pause bar (which ends at ~70px). With it gone the field has to clear the
+       bar on its own. */
+    body.is-paused .pause {
+      padding-top: 78px;
+    }
+  }
+
+  /* Tighter than the 30px/10px rows, to leave the name column something usable
+     once the board itself has shrunk to fit beside the timer. */
+  .leaderboard .lb-row {
+    grid-template-columns: 22px 1fr auto;
+    gap: 7px;
+    padding: 2px 5px;
+    border-left-width: 3px;
+  }
+}
+
+/* Big desktop: 240px at 13px is lost on a 1080p screen. The board is two rows
+   now, so it can afford to be read at a glance without dominating the corner. */
+@media (pointer: fine) and (min-width: 1400px) {
+  .leaderboard {
+    width: 330px;
+    padding: 11px;
+    font-size: 17px;
+  }
+
+  .leaderboard .lb-row {
+    grid-template-columns: 34px 1fr auto;
+    gap: 12px;
+    padding: 5px 9px;
   }
 }
 
@@ -1763,14 +2219,16 @@ body.photo-mode #loading {
     font-size: 11px;
   }
 
-  /* Compact map preview + top-10 so the panel keeps fitting beside the tiles
-     instead of disappearing on small embeds. */
-  .track-overlay-lb {
-    padding: 8px;
+  /* Compact top-10 so the panel keeps fitting beside the tiles instead of
+     disappearing on small embeds. The width belongs on the slot, not the board:
+     the board is absolutely positioned inside it, so narrowing only the board
+     left it floating in a 340px hole. */
+  .track-overlay {
+    width: 230px;
   }
 
   .track-overlay-lb {
-    width: 200px;
+    padding: 8px;
   }
 
   .tov-title {
@@ -1779,9 +2237,9 @@ body.photo-mode #loading {
   }
 
   .tov-row {
-    font-size: 11px;
+    font-size: 12px;
     gap: 6px;
-    grid-template-columns: 20px 1fr auto;
+    grid-template-columns: 22px 1fr auto;
     padding: 2px 4px;
   }
 }

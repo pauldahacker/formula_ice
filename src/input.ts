@@ -35,8 +35,8 @@ export function applyKeyBindings(b: KeyBindings): void {
 applyKeyBindings(keyBindingsPref.get());
 
 let touchActive = false;
-// Armed by the first driving touch: mobile runs auto-accelerate (the stick only
-// steers), so the run starts on first touch and full throttle is the neutral state.
+// Armed by the first driving touch: full throttle is the neutral state on touch,
+// so the run starts on first contact and the stick eases off from there.
 let touchDriving = false;
 // PC opt-in equivalent (pause-menu toggle): when the pref is on, the first
 // driving key arms constant throttle. Keys still override - S still brakes.
@@ -83,40 +83,109 @@ globalThis.addEventListener('keyup', (e) => {
   updateFromKeys();
 });
 
-// Touch controls: the left half of the screen is a floating joystick (drag to
-// steer/accelerate), the right half is hold-to-drift. Each is tracked by its own
-// finger id so you can steer and drift at the same time, one thumb each.
+// Touch controls: the left half is a floating joystick (steer + throttle), the
+// right half is hold-to-drift with a brake pad inside it. Each is tracked by its
+// own finger id so steering, drifting and braking can overlap, one thumb each.
+//
+// The stick carries throttle on Y again, but behind a deadzone that widens with
+// steering angle. Horizontal-only was tried and reverted: it forced
+// auto-accelerate, and auto-accelerate can only produce forward 1 or -1, which
+// makes forward = 0 unreachable - so mobile lost lift-off oversteer entirely
+// (COAST_ROTATION_MULTIPLIER keys off `forward <= 0`). Raw dy was the real
+// culprit, not Y itself: a thumb pivots in an arc, so hard lock delivered
+// (-0.9, -0.3) and braked without being asked. The deadzone fixes that directly.
+// Full reverse stays on the pad - it's the only way out of a wall, and it should
+// be one deliberate press rather than a stick pulled to its limit.
 const JOYSTICK_RADIUS = 60;
+// Downward travel ignored before the throttle reacts at all, as a fraction of
+// the radius, plus how much more is demanded at full steering lock.
+const STICK_LIFT_DEADZONE = 0.2;
+const STICK_LIFT_TURN_GUARD = 0.3;
+// Floor of the stick's throttle range: it reaches a light brake, never full
+// reverse - that stays on the pad so a wall escape is always one clear press.
+const STICK_LIFT_FLOOR = -0.4;
+// Where the coast plateau (forward = 0) starts and ends, as a fraction of the
+// throttle travel left after the deadzone.
+const COAST_FROM = 0.45;
+const COAST_TO = 0.82;
 
 let moveTouchId: number | null = null;
 let driftTouchId: number | null = null;
+let brakeTouchId: number | null = null;
 let originX = 0;
 let originY = 0;
+// The stick's own throttle demand, kept apart from moveInput.forward so the
+// brake pad can override it without the next stick event clobbering the pad.
+let stickForward = 1;
 let joystickEl: HTMLDivElement | null = null;
 let knobEl: HTMLDivElement | null = null;
+let brakePadEl: HTMLDivElement | null = null;
 
 // Taps that land on a real UI control (menu buttons, name field, music widget)
 // must pass through as normal clicks - we don't drive or preventDefault on those.
 function isUiTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest('button, input, a, select, label, .home');
+  // Overlays count as UI wholesale: while one is up the driving handler must
+  // keep its hands off, or a drag on the pause board starts the joystick and
+  // preventDefault kills the scroll that was actually being asked for.
+  return (
+    target instanceof Element &&
+    !!target.closest('button, input, a, select, label, .home, .pause, .settings, .legal')
+  );
 }
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+// Parked in the lower-left when idle rather than hidden. A stick that only
+// exists once you already guessed to touch there teaches nobody it's a stick;
+// a dim one sitting in the thumb's resting spot is self-explanatory. It still
+// floats to wherever the thumb actually lands, which beats a fixed pivot.
+const JOYSTICK_HOME_X = 96;
+const JOYSTICK_HOME_Y = 96;
+
 function ensureJoystickElements() {
   if (joystickEl) return;
   joystickEl = document.createElement('div');
-  joystickEl.className = 'joystick-base';
-  joystickEl.style.display = 'none';
+  joystickEl.className = 'joystick-base idle';
   knobEl = document.createElement('div');
   knobEl.className = 'joystick-knob';
   joystickEl.appendChild(knobEl);
   document.body.appendChild(joystickEl);
+  parkJoystick();
 }
 
-function moveKnob(dx: number, dy: number) {
+function parkJoystick() {
+  if (!joystickEl) return;
+  joystickEl.style.left = `${JOYSTICK_HOME_X - JOYSTICK_RADIUS}px`;
+  joystickEl.style.top = `${globalThis.innerHeight - JOYSTICK_HOME_Y - JOYSTICK_RADIUS}px`;
+  joystickEl.classList.add('idle');
+  joystickEl.classList.remove('coasting');
+  moveKnob(0);
+}
+
+// Labelled REVERSE, not BRAKE. "Brake" reads as THE way to slow down, so players
+// stop looking and never find the stick's coast band - which is the better tool
+// (coasting sheds half the speed of braking for the same cornering bonus).
+// "Reverse" reads as the way to get unstuck, which is all this needs to be.
+// A div, not a <button>: isUiTarget() deliberately ignores real controls so their
+// clicks still fire, which would make a button here undriveable.
+function ensureBrakePad() {
+  if (brakePadEl) return;
+  brakePadEl = document.createElement('div');
+  brakePadEl.className = 'brake-pad';
+  brakePadEl.textContent = 'REVERSE';
+  document.body.appendChild(brakePadEl);
+}
+
+function brakePadHit(touch: Touch): boolean {
+  if (!brakePadEl || brakePadEl.style.display === 'none') return false;
+  const r = brakePadEl.getBoundingClientRect();
+  if (r.width === 0) return false;
+  return touch.clientX >= r.left && touch.clientX <= r.right && touch.clientY >= r.top && touch.clientY <= r.bottom;
+}
+
+function moveKnob(dx: number, dy = 0) {
   if (!knobEl) return;
   knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
 }
@@ -126,13 +195,13 @@ function showJoystick(x: number, y: number) {
   if (!joystickEl) return;
   joystickEl.style.left = `${x - JOYSTICK_RADIUS}px`;
   joystickEl.style.top = `${y - JOYSTICK_RADIUS}px`;
-  joystickEl.style.display = 'block';
-  moveKnob(0, 0);
+  joystickEl.classList.remove('idle');
+  moveKnob(0);
 }
 
+// Back to the parked spot rather than gone, so it stays discoverable.
 function hideJoystick() {
-  if (!joystickEl) return;
-  joystickEl.style.display = 'none';
+  parkJoystick();
 }
 
 function findTouch(list: TouchList, id: number | null): Touch | null {
@@ -150,14 +219,18 @@ function handleTouchStart(e: TouchEvent) {
   for (let i = 0; i < e.changedTouches.length; i++) {
     const touch = e.changedTouches[i];
     const onLeftHalf = touch.clientX < globalThis.innerWidth / 2;
-    if (onLeftHalf && moveTouchId === null) {
+    // Tested before the drift half, since the pad lives inside it.
+    if (brakePadHit(touch) && brakeTouchId === null) {
+      brakeTouchId = touch.identifier;
+      brakePadEl?.classList.add('held');
+      engaged = true;
+    } else if (onLeftHalf && moveTouchId === null) {
       moveTouchId = touch.identifier;
       touchActive = true;
       originX = touch.clientX;
       originY = touch.clientY;
-      showJoystick(originX, originY);
-      // A resting thumb is neutral, and neutral means straight at full throttle.
-      moveInput.forward = 1;
+      stickForward = 1; // a resting thumb is full throttle, straight ahead
+      showJoystick(touch.clientX, touch.clientY);
       moveInput.turn = 0;
       engaged = true;
     } else if (!onLeftHalf && driftTouchId === null) {
@@ -167,8 +240,17 @@ function handleTouchStart(e: TouchEvent) {
   }
   if (!engaged) return;
   touchDriving = true;
+  applyTouchThrottle();
   updateFromKeys();
   e.preventDefault();
+}
+
+// One place decides the throttle, in priority order: a held brake pad wins, then
+// the stick's own demand while a thumb is on it, then auto-accelerate.
+function applyTouchThrottle() {
+  if (brakeTouchId !== null) moveInput.forward = -1;
+  else if (moveTouchId !== null) moveInput.forward = stickForward;
+  else moveInput.forward = touchDriving ? 1 : 0;
 }
 
 function handleTouchMove(e: TouchEvent) {
@@ -176,11 +258,30 @@ function handleTouchMove(e: TouchEvent) {
   if (!touch) return;
   const dx = clamp(touch.clientX - originX, -JOYSTICK_RADIUS, JOYSTICK_RADIUS);
   const dy = clamp(touch.clientY - originY, -JOYSTICK_RADIUS, JOYSTICK_RADIUS);
-  moveInput.turn = clamp(-dx / JOYSTICK_RADIUS, -1, 1);
-  // Steering-only stick: throttle is automatic, at full PC-parity strength.
-  // Pulling down eases off - coasting at half-radius, then a gentle brake
-  // (BRAKE_SCALE keeps it soft) ramping to full reverse for wall escapes.
-  moveInput.forward = dy > 0 ? clamp(1 - (2 * dy) / JOYSTICK_RADIUS, -1, 1) : 1;
+  const turn = clamp(-dx / JOYSTICK_RADIUS, -1, 1);
+  moveInput.turn = turn;
+
+  // Vertical travel eases off the throttle, but only past a deadzone that GROWS
+  // with steering angle. A thumb pivots in an arc, so hard lock is exactly when
+  // stray downward travel appears - at full lock it now takes most of the stick
+  // to register, while a straight-line lift responds almost immediately.
+  // Auto-accelerate can only ever produce 1 or -1, which puts forward = 0 out of
+  // reach entirely; COAST_ROTATION_MULTIPLIER keys off `forward <= 0`, so that
+  // cost mobile players lift-off oversteer altogether.
+  const dead = (STICK_LIFT_DEADZONE + STICK_LIFT_TURN_GUARD * Math.abs(turn)) * JOYSTICK_RADIUS;
+  const travel = Math.max(0, dy - dead) / Math.max(1, JOYSTICK_RADIUS - dead);
+  // Three bands, not one ramp: throttle eases to zero, then a COAST PLATEAU wide
+  // enough to hold without hunting for it, then a short tail into a light brake.
+  // A single linear ramp made coast a knife-edge the thumb slid straight past,
+  // which would have wasted the whole point of restoring the axis.
+  if (travel < COAST_FROM) stickForward = 1 - travel / COAST_FROM;
+  else if (travel <= COAST_TO) stickForward = 0;
+  else stickForward = ((travel - COAST_TO) / (1 - COAST_TO)) * STICK_LIFT_FLOOR;
+  stickForward = clamp(stickForward, STICK_LIFT_FLOOR, 1);
+  applyTouchThrottle();
+  // The ring paints the zones; the knob only confirms the coast band, whose
+  // position shifts with steering as the deadzone widens.
+  joystickEl?.classList.toggle('coasting', Math.abs(stickForward) <= 0.02);
   moveKnob(dx, dy);
   e.preventDefault();
 }
@@ -193,16 +294,21 @@ function handleTouchEnd(e: TouchEvent) {
       moveTouchId = null;
       touchActive = false;
       // Lifting the steering thumb keeps the cube accelerating straight.
-      moveInput.forward = touchDriving ? 1 : 0;
+      stickForward = 1;
       moveInput.turn = 0;
       hideJoystick();
       handled = true;
     } else if (id === driftTouchId) {
       driftTouchId = null;
       handled = true;
+    } else if (id === brakeTouchId) {
+      brakeTouchId = null;
+      brakePadEl?.classList.remove('held');
+      handled = true;
     }
   }
   if (!handled) return;
+  applyTouchThrottle();
   updateFromKeys();
 }
 
@@ -210,10 +316,22 @@ function handleTouchEnd(e: TouchEvent) {
 export function resetAutoDrive() {
   touchDriving = false;
   keyArmed = false;
+  // A restart mid-brake would otherwise leave the pad stuck held.
+  brakeTouchId = null;
+  brakePadEl?.classList.remove('held');
   if (!touchActive) updateFromKeys();
 }
 
 if ('ontouchstart' in globalThis) {
+  // Both controls are on screen from the start - they have to be findable
+  // before they can be used. CSS hides them outside gameplay.
+  ensureBrakePad();
+  ensureJoystickElements();
+  // The parked position is measured off the viewport, so it has to follow a
+  // rotation or a browser-chrome resize.
+  globalThis.addEventListener('resize', () => {
+    if (moveTouchId === null) parkJoystick();
+  });
   globalThis.addEventListener('touchstart', handleTouchStart, { passive: false });
   globalThis.addEventListener('touchmove', handleTouchMove, { passive: false });
   globalThis.addEventListener('touchend', handleTouchEnd, { passive: false });

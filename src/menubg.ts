@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { buildTrack } from './track';
 import type { BuiltTrack } from './track';
 import { createWorld } from './world';
 import { createAurora } from './aurora';
 import { loadMap } from './map';
+import { buildMap } from './map';
 import type { MapData } from './map';
 
 // A slow 3D flythrough of a track, rendered full-page behind the home menu.
@@ -41,7 +41,7 @@ export function createMenuBackground(): MenuBackground {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x08114c);
     scene.fog = new THREE.Fog(0x2a0b4d, 100, 400);
-    const track = buildTrack(mapData.track, mapData.closedLoop);
+    const track = buildMap(mapData);
     createAurora(scene);
     createWorld(scene, track);
     // Bake the sky + world into an env map so the ice rails reflect like in-game.

@@ -77,6 +77,12 @@ button:hover {
   border-color: #7833aa;
 }
 
+/* Waiting for the user to click a merge target on the canvas. */
+button.picking {
+  background: #7833aa;
+  border-color: #a855f7;
+}
+
 .file-label {
   display: flex;
   align-items: center;
@@ -126,6 +132,84 @@ canvas {
   color: #9a9da6;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+#point-panel h3.spaced {
+  margin-top: 22px;
+  border-top: 1px solid #2a2d36;
+  padding-top: 16px;
+}
+
+#route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.route-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.merge-hint {
+  font-size: 12px;
+  color: #d8b4fe;
+  background: #2f2338;
+  border: 1px solid #7833aa;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  line-height: 1.4;
+}
+
+/* The route whose free end is being merged, while a target is picked. */
+.route-row.merging {
+  border-color: #a855f7;
+  box-shadow: inset 2px 0 0 #a855f7;
+}
+
+.route-row.active {
+  border-color: #7833aa;
+  background: #2f2338;
+}
+
+.route-id {
+  font-size: 13px;
+}
+
+.route-nodes {
+  font-size: 11px;
+  color: #9a9da6;
+}
+
+#delete-route {
+  width: 100%;
+  border-color: #7a2d2d;
+}
+
+#delete-route:hover {
+  border-color: #c04747;
+}
+
+#node-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.node-ok {
+  color: #6a6d76;
+}
+
+.node-bad {
+  color: #f87171;
 }
 
 #point-empty {

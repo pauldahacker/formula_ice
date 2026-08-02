@@ -85,6 +85,9 @@ async function init() {
     return;
   }
   markVisited(); // arriving via a shared ?track= link also counts as a visit
+  // The start screen carries only the controls; timer, board and gauges appear
+  // on the first input. Removed at race start, re-added by restartRace.
+  document.body.classList.add('pre-race');
   const MAP_URL = track.url;
   const TRACK_VERSION = track.version ?? 1;
   trackEvent('view_track', trackSlug(MAP_URL));
@@ -262,6 +265,8 @@ async function init() {
     ui.hideResult();
     ui.hidePause();
     ui.showControls();
+    // Back to the bare start screen: the HUD only appears once you're driving.
+    document.body.classList.add('pre-race');
     document.body.classList.remove('is-paused');
   }
 
@@ -484,7 +489,11 @@ async function init() {
         music.start();
         lapStep = 0;
         ghostRecorder.reset();
+        // Green across the gate ahead on the first input - the same pop a faster
+        // lap gets, read here as the lights going out.
+        world.flashStartLine(true);
         ui.hideControls();
+        document.body.classList.remove('pre-race');
         showGhosts();
         trackEvent('race_start', trackSlug(MAP_URL));
         cgGameplayStart();
@@ -592,11 +601,6 @@ async function init() {
     spray.update(player, playerState, paused ? 0 : delta);
     ghost.sync(mapSystem, lapStep, alpha, delta);
     rivalGhost.sync(mapSystem, lapStep, alpha, delta);
-    // An auto-issued guest handle doesn't read as "that's me" among the other
-    // Guest-##### ghosts, so mark the own-best ghost explicitly.
-    const ownName = playerName();
-    updateGhostTag('player', ghost, isAutoGuestName(ownName) ? `${ownName} (you)` : ownName);
-    updateGhostTag('rival', rivalGhost, shownRivalName);
     const ownA = ghost.anchor();
     const rivalA = rivalGhost.anchor();
     minimap.update(
@@ -606,6 +610,18 @@ async function init() {
       rivalA ? { x: rivalA.x, z: rivalA.z } : null
     );
     updateCamera(camera, player, delta);
+    // Tags are placed AFTER the camera moves, against freshly inverted camera
+    // matrices - project() reads matrixWorldInverse, which the renderer only
+    // refreshes as it draws. Placing them before the camera update projected
+    // every tag through the PREVIOUS frame's camera while the ghost itself was
+    // drawn through this one, so the tag swam sideways whenever the view
+    // turned - by roughly as much as the camera had rotated that frame.
+    camera.updateMatrixWorld();
+    // An auto-issued guest handle doesn't read as "that's me" among the other
+    // Guest-##### ghosts, so mark the own-best ghost explicitly.
+    const ownName = playerName();
+    updateGhostTag('player', ghost, isAutoGuestName(ownName) ? `${ownName} (you)` : ownName);
+    updateGhostTag('rival', rivalGhost, shownRivalName);
     if (usePost) composer.render();
     else renderer.render(scene, camera);
     quality.sample(delta);

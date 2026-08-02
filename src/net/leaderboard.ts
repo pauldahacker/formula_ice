@@ -61,6 +61,16 @@ export async function fetchTimeDistribution(mapUrl: string, trackVersion: number
 }
 
 export async function fetchLeaderboard(mapUrl: string, trackVersion: number, limit = 20): Promise<LeaderboardEntry[]> {
+  return (await fetchLeaderboardPage(mapUrl, trackVersion, limit)).entries;
+}
+
+// The board plus whether the server answered at all - the home page says
+// different things about a track nobody has driven and a board it can't reach.
+export async function fetchLeaderboardPage(
+  mapUrl: string,
+  trackVersion: number,
+  limit = 20
+): Promise<{ entries: LeaderboardEntry[]; reachable: boolean }> {
   const q = new URLSearchParams({
     select: 'user_id,time_ms,verified,players(display_name)',
     track_slug: `eq.${trackSlug(mapUrl)}`,
@@ -68,8 +78,11 @@ export async function fetchLeaderboard(mapUrl: string, trackVersion: number, lim
     order: 'time_ms.asc',
     limit: String(limit),
   });
-  const rows = await restGet(`scores?${q}`);
-  return rows.map((r) => ({ userId: r.user_id, name: playerNameOf(r), timeMs: r.time_ms, verified: r.verified }));
+  const { rows, reachable } = await restGetResult(`scores?${q}`);
+  return {
+    entries: rows.map((r) => ({ userId: r.user_id, name: playerNameOf(r), timeMs: r.time_ms, verified: r.verified })),
+    reachable,
+  };
 }
 
 // The joined players row carries the name now; fall back defensively.
@@ -353,12 +366,19 @@ function parseCount(contentRange: string | null): number | null {
 }
 
 async function restGet(path: string): Promise<any[]> {
-  if (!leaderboardEnabled()) return [];
+  return (await restGetResult(path)).rows;
+}
+
+// Same request, but saying whether the server actually answered. A board with no
+// times and a board we couldn't reach both arrive as an empty array, and the menu
+// has to tell a player which one they are looking at.
+async function restGetResult(path: string): Promise<{ rows: any[]; reachable: boolean }> {
+  if (!leaderboardEnabled()) return { rows: [], reachable: false };
   try {
     const res = await fetch(`${BASE}/rest/v1/${path}`, { headers: { apikey: KEY!, authorization: `Bearer ${KEY}` } });
-    if (!res.ok) return [];
-    return await res.json();
+    if (!res.ok) return { rows: [], reachable: false };
+    return { rows: await res.json(), reachable: true };
   } catch {
-    return [];
+    return { rows: [], reachable: false };
   }
 }

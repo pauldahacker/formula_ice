@@ -9,6 +9,17 @@ export type TrackPoint = {
   grip: number; // surface grip multiplier, 1 = neutral
 };
 
+// One stretch of road, from one junction node to the next. A map with a single
+// path is an ordinary track; two paths sharing a `from` are a fork, two sharing
+// a `to` are a merge. Node ids are arbitrary strings - only equality matters.
+export type TrackPath = {
+  id: string;
+  points: TrackPoint[];
+  from: string;
+  to: string;
+  closedLoop?: boolean; // only a lone path can close on itself
+};
+
 export type TrackSample = {
   x: number;
   y: number;
@@ -17,7 +28,8 @@ export type TrackSample = {
   right: THREE.Vector3; // unit, perpendicular to tangent, tilted by banking
   width: number;
   grip: number;
-  arcLength: number; // cumulative distance from the start of the track
+  arcLength: number; // cumulative distance from the start of this path
+  pathIndex: number; // which entry of BuiltTrack.paths this sample belongs to
   // True where this sample's edge lies ON the road surface (e.g. the inside
   // of a hairpin, where the road overlaps itself) - no wall is drawn there
   // and the physics lets the cube drive through. Walls only exist on real
@@ -26,11 +38,68 @@ export type TrackSample = {
   rightWallOpen: boolean;
 };
 
+// Where one path lives inside the merged sample array. Samples of a path are
+// contiguous, so an index alone identifies its path and its neighbors.
+export type PathRange = {
+  id: string;
+  from: string;
+  to: string;
+  start: number; // first sample index, inclusive
+  end: number; // last sample index, inclusive
+  closedLoop: boolean;
+  length: number;
+};
+
+// Every path's samples in one array - so the overlap scan below, the physics
+// query and the reattach search all see the whole road at once, whichever
+// route a sample belongs to.
 export type BuiltTrack = {
   samples: TrackSample[];
-  totalLength: number;
-  closedLoop: boolean;
+  paths: PathRange[];
+  totalLength: number; // of the first path (the one carrying the start line)
+  closedLoop: boolean; // ditto - true only for a single-path circuit
 };
+
+// One path's slice of the merged array. Geometry is built per path: the ribbon
+// and its rails are continuous along a path and stop at its nodes.
+export type PathView = { samples: TrackSample[]; closedLoop: boolean };
+
+export function pathViews(track: BuiltTrack): PathView[] {
+  return track.paths.map((p) => ({
+    samples: track.samples.slice(p.start, p.end + 1),
+    closedLoop: p.closedLoop,
+  }));
+}
+
+export function pathOf(track: BuiltTrack, index: number): PathRange {
+  return track.paths[track.samples[index].pathIndex];
+}
+
+// How far past the spawn point the start/finish gate stands, in world units. The
+// cube spawns on sample 0 and the gate used to be drawn there too, so a standing
+// start began ON the line rather than looking at it.
+const GATE_LEAD = 2;
+
+// The sample the gate belongs to - the net that's drawn (world.ts) AND the plane
+// laps are timed against (map.ts) both come through here, so the thing the player
+// sees and the thing the clock reads can never drift apart.
+// A closed lap is measured plane-to-plane, so where on the loop that plane sits
+// costs a flying lap nothing: the same driving covers the same loop either way.
+// Only the standing warm-up lap changes, by the moment it takes to cover
+// GATE_LEAD on the way past.
+export function gateSampleIndex(track: BuiltTrack): number {
+  const range = track.paths[0];
+  return Math.min(range.start + Math.round(GATE_LEAD / SAMPLE_SPACING), range.end);
+}
+
+// Keeps an index inside its own path - wrapping on a closed circuit, clamping
+// at the nodes otherwise. Every walk along the road goes through here, so a
+// search window can never drift across the array seam into another route.
+function clampToPath(range: PathRange, index: number): number {
+  const n = range.end - range.start + 1;
+  if (range.closedLoop) return range.start + wrapIndex(index - range.start, n);
+  return Math.min(Math.max(index, range.start), range.end);
+}
 
 // World units between resampled points - the resolution physics/rendering see.
 const SAMPLE_SPACING = 0.5;
@@ -82,10 +151,128 @@ function evaluateSegment(points: TrackPoint[], closedLoop: boolean, segIndex: nu
   };
 }
 
-// Resamples a control-point spline into evenly (arc-length) spaced samples with
-// per-sample tangent/right/width/grip - shared by the game, renderer, and editor
-// preview so what's authored is exactly what's driven on.
+// A single-path track - the common case, and what the editor and menu previews
+// build. Point-to-point maps end at a `finish` node, circuits close on `start`.
 export function buildTrack(points: TrackPoint[], closedLoop: boolean): BuiltTrack {
+  return buildTracks([
+    { id: 'main', points, from: 'start', to: closedLoop ? 'start' : 'finish', closedLoop },
+  ]);
+}
+
+// Builds every path into one merged sample array. Each path is resampled and
+// fold-repaired on its own (those are walks ALONG a ribbon), then the overlap
+// scan runs across the whole set - which is what opens the walls between two
+// routes wherever they share ground, exactly as it does on a hairpin.
+export function buildTracks(paths: TrackPath[]): BuiltTrack {
+  if (paths.length === 0) throw new Error('buildTracks needs at least one path');
+  const samples: TrackSample[] = [];
+  const ranges: PathRange[] = [];
+
+  paths.forEach((path, pathIndex) => {
+    // Only a lone path may close on itself; a circuit made of several paths
+    // loops through its nodes instead, and each individual path is open.
+    const closedLoop = (path.closedLoop ?? false) && paths.length === 1;
+    const built = buildPathSamples(path.points, closedLoop, pathIndex);
+    openFoldedEdges(built.samples, closedLoop);
+    ranges.push({
+      id: path.id,
+      from: path.from,
+      to: path.to,
+      start: samples.length,
+      end: samples.length + built.samples.length - 1,
+      closedLoop,
+      length: built.totalLength,
+    });
+    for (const s of built.samples) samples.push(s);
+  });
+
+  const built: BuiltTrack = {
+    samples,
+    paths: ranges,
+    totalLength: ranges[0].length,
+    closedLoop: ranges[0].closedLoop,
+  };
+  markEdgesOnRoad(samples);
+  openSplitterNose(built);
+  return built;
+}
+
+// Two roads leaving the same node start side by side with their facing edges
+// touching, so a rail on each would stand in the very same place - which reads
+// as a doubled wall, not a split. Open both edges until the roads have parted
+// by more than a rail is wide. The rails then begin exactly where the splitter
+// island first has room for them, so the nose comes to a clean point and opens
+// into a V, instead of needing a gap of bare ground to keep them apart.
+const NOSE_CLEARANCE = 1.4;
+
+function openSplitterNose(track: BuiltTrack) {
+  for (const range of track.paths) {
+    for (const other of track.paths) {
+      if (other === range) continue;
+      // Siblings: both leave the same node, or both arrive at the same one.
+      if (other.from === range.from) partEdges(track, range, other, true);
+      if (other.to === range.to) partEdges(track, range, other, false);
+    }
+  }
+}
+
+// Once two roads are this far apart they have committed to their own way and
+// the scan can stop - anywhere they meet again is a different junction.
+const NOSE_COMMITTED = 8;
+
+// Walks two sibling routes away from the node they share, opening the pair of
+// edges that face each other for as long as they are too close together to
+// carry a rail apiece. It opens up to the LAST sample they are still close at,
+// not the first one they clear: two roads leaving a node can bulge back toward
+// each other before they finally part (uneven control-point spacing makes the
+// spline overshoot), and stopping at the first gap leaves a stub of rail
+// standing in the middle of the road where they cross back.
+function partEdges(track: BuiltTrack, a: PathRange, b: PathRange, fromStart: boolean) {
+  const step = fromStart ? 1 : -1;
+  const aEnd = fromStart ? a.start : a.end;
+  const bEnd = fromStart ? b.start : b.end;
+  const sa = track.samples[aEnd];
+  const sb = track.samples[bEnd];
+  // Which side of a does b sit on? Their headings match at the node, so one
+  // side vector settles it for both.
+  const side = (sb.x - sa.x) * sa.right.x + (sb.z - sa.z) * sa.right.z >= 0 ? 1 : -1;
+  const other = -side as -1 | 1;
+
+  let lastClose = -1;
+  for (let k = 0; ; k++) {
+    const i = aEnd + step * k;
+    const j = bEnd + step * k;
+    if (i < a.start || i > a.end || j < b.start || j > b.end) break;
+    const ea = edgePoint(track.samples[i], side);
+    const eb = edgePoint(track.samples[j], other);
+    const apart = Math.hypot(ea[0] - eb[0], ea[1] - eb[1]);
+    if (apart < NOSE_CLEARANCE) lastClose = k;
+    if (apart > NOSE_COMMITTED) break;
+  }
+
+  for (let k = 0; k <= lastClose; k++) {
+    openEdge(track.samples[aEnd + step * k], side);
+    openEdge(track.samples[bEnd + step * k], other);
+  }
+}
+
+function edgePoint(s: TrackSample, side: -1 | 1): [number, number] {
+  return [s.x + side * s.right.x * (s.width / 2), s.z + side * s.right.z * (s.width / 2)];
+}
+
+function openEdge(s: TrackSample, side: -1 | 1) {
+  if (side < 0) s.leftWallOpen = true;
+  else s.rightWallOpen = true;
+}
+
+// Resamples one control-point spline into evenly (arc-length) spaced samples
+// with per-sample tangent/right/width/grip - shared by the game, renderer, and
+// editor preview so what's authored is exactly what's driven on.
+function buildPathSamples(
+  points: TrackPoint[],
+  closedLoop: boolean,
+  pathIndex: number
+): { samples: TrackSample[]; totalLength: number } {
   if (points.length < 2) {
     throw new Error('buildTrack needs at least 2 points');
   }
@@ -159,20 +346,23 @@ export function buildTrack(points: TrackPoint[], closedLoop: boolean): BuiltTrac
       width: p.width,
       grip: p.grip,
       arcLength: p.arcLength,
+      pathIndex,
       leftWallOpen: false,
       rightWallOpen: false,
     };
   });
 
-  const built: BuiltTrack = { samples, totalLength, closedLoop };
+  return { samples, totalLength };
+}
 
-  // A fold-repaired edge point sits inside its own corner's road (the edge
-  // line overshot the tight inside), so it can never be a real boundary -
-  // open it on that side (no wall, no rail), slightly dilated so the rail
-  // retreats cleanly to where the edges actually cross.
+// A fold-repaired edge point sits inside its own corner's road (the edge
+// line overshot the tight inside), so it can never be a real boundary -
+// open it on that side (no wall, no rail), slightly dilated so the rail
+// retreats cleanly to where the edges actually cross.
+function openFoldedEdges(samples: TrackSample[], closedLoop: boolean) {
+  const n = samples.length;
   for (const side of [-1, 1] as const) {
-    const { folded } = computeEdgeLine(built, side);
-    const n = samples.length;
+    const { folded } = computeEdgeLine({ samples, closedLoop }, side);
     for (let i = 0; i < n; i++) {
       if (!folded[i]) continue;
       for (let o = -2; o <= 2; o++) {
@@ -182,10 +372,6 @@ export function buildTrack(points: TrackPoint[], closedLoop: boolean): BuiltTrac
       }
     }
   }
-
-  markEdgesOnRoad(samples);
-
-  return built;
 }
 
 // Marks every edge point that lies ON the road surface - inside some other
@@ -252,12 +438,12 @@ export function findNearestSampleIndex(
   hintIndex: number,
   searchWindow = 15
 ): number {
-  const { samples, closedLoop } = track;
-  const n = samples.length;
+  const { samples } = track;
+  const range = pathOf(track, hintIndex);
   let best = hintIndex;
   let bestDistSq = Infinity;
   for (let offset = -searchWindow; offset <= searchWindow; offset++) {
-    const i = closedLoop ? wrapIndex(hintIndex + offset, n) : Math.min(Math.max(hintIndex + offset, 0), n - 1);
+    const i = clampToPath(range, hintIndex + offset);
     const s = samples[i];
     const dx = s.x - x;
     const dz = s.z - z;
@@ -331,22 +517,104 @@ function neighborBlend(
   x: number,
   z: number
 ): { neighborIndex: number; t: number } {
-  const { samples, closedLoop } = track;
-  const n = samples.length;
-  const s = samples[index];
-  const tangentXZSq = s.tangent.x * s.tangent.x + s.tangent.z * s.tangent.z;
-  if (tangentXZSq < 1e-6) return { neighborIndex: index, t: 0 };
-  const along = ((x - s.x) * s.tangent.x + (z - s.z) * s.tangent.z) / tangentXZSq;
-  const neighborIndex =
-    along >= 0
-      ? closedLoop
-        ? wrapIndex(index + 1, n)
-        : Math.min(index + 1, n - 1)
-      : closedLoop
-        ? wrapIndex(index - 1, n)
-        : Math.max(index - 1, 0);
+  const s = track.samples[index];
+  const along = alongTangent(s, x, z);
+  if (along === null) return { neighborIndex: index, t: 0 };
+  const neighborIndex = clampToPath(pathOf(track, index), index + (along >= 0 ? 1 : -1));
   const t = Math.min(Math.abs(along) / SAMPLE_SPACING, 1);
   return { neighborIndex, t };
+}
+
+// How far (x, z) sits in front of (positive) or behind (negative) this
+// cross-section, measured in the tangent's own xz-parameter space - sloped
+// tangents project shorter than unit length. Null when the road is vertical.
+function alongTangent(s: TrackSample, x: number, z: number): number | null {
+  const tangentXZSq = s.tangent.x * s.tangent.x + s.tangent.z * s.tangent.z;
+  if (tangentXZSq < 1e-6) return null;
+  return ((x - s.x) * s.tangent.x + (z - s.z) * s.tangent.z) / tangentXZSq;
+}
+
+// A path doesn't end in the void - it ends at a node where one or more other
+// paths carry on. Once the cube steps past the last cross-section of its path,
+// this moves the query onto whichever continuation actually contains it: at a
+// fork that is the branch it aimed at, at a merge the single way out. Returns
+// -1 when the query is nowhere near a node, which is nearly every frame.
+export function findHandoffIndex(track: BuiltTrack, index: number, x: number, z: number): number {
+  const range = pathOf(track, index);
+  if (range.closedLoop) return -1;
+  const along = alongTangent(track.samples[index], x, z);
+  if (along === null) return -1;
+  if (index === range.end && along > 0) return enterNode(track, range, range.to, true, x, z);
+  if (index === range.start && along < 0) return enterNode(track, range, range.from, false, x, z);
+  return -1;
+}
+
+// How far past the road edge a hint has to land before it counts as stranded
+// rather than merely off-track. Comfortably clear of anything that legitimately
+// sits beside the road (the cube's shadow, spray) so the recovery below stays
+// a rare event and not a per-frame full-track scan.
+const STRAY_DISTANCE = 12;
+
+// The windowed search plus the node handoff - what anything following the road
+// frame by frame wants (the physics query, ghosts, shadows). Keep the returned
+// index and pass it back next frame as the hint.
+export function followTrackIndex(track: BuiltTrack, x: number, z: number, hintIndex: number): number {
+  const index = findNearestSampleIndex(track, x, z, hintIndex);
+  const handoff = findHandoffIndex(track, index, x, z);
+  if (handoff >= 0) return findNearestSampleIndex(track, x, z, handoff);
+
+  // The window search only ever walks the path the hint is already on, and the
+  // handoff only fires at a path's ends - so a hint left on the wrong route
+  // (after a reattach across an overlap near a junction, say) would stay there
+  // for good, reporting the height and normal of a road the cube is nowhere
+  // near. When the best sample is implausibly far, re-find it across the whole
+  // track. Height is not filtered: the stranded sample's own height is exactly
+  // the thing not to be trusted here.
+  const s = track.samples[index];
+  const stray = s.width / 2 + STRAY_DISTANCE;
+  if ((x - s.x) ** 2 + (z - s.z) ** 2 <= stray * stray) return index;
+  const found = findContainingSampleIndex(track, x, z, 0, Infinity);
+  return found >= 0 ? found : index;
+}
+
+// The continuation whose opening cross-section covers (x, z) - so which side of
+// a splitter island the cube is on decides which branch it takes. Falls back to
+// the nearest one, so a cube riding the very nose of the split still lands on a
+// path (its walls then push it clear).
+function enterNode(
+  track: BuiltTrack,
+  from: PathRange,
+  node: string,
+  forward: boolean,
+  x: number,
+  z: number
+): number {
+  let best = -1;
+  let bestDistSq = Infinity;
+  let bestContains = false;
+  for (const range of track.paths) {
+    if (range === from) continue;
+    if ((forward ? range.from : range.to) !== node) continue;
+    const i = forward ? range.start : range.end;
+    const s = track.samples[i];
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const distSq = dx * dx + dz * dz;
+    const rightXZSq = s.right.x * s.right.x + s.right.z * s.right.z;
+    const lat = rightXZSq < 1e-6 ? Infinity : (dx * s.right.x + dz * s.right.z) / rightXZSq;
+    const contains = Math.abs(lat) <= s.width / 2;
+    if (contains && !bestContains) {
+      bestContains = true;
+      bestDistSq = Infinity;
+    } else if (bestContains && !contains) {
+      continue;
+    }
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      best = i;
+    }
+  }
+  return best;
 }
 
 // Height of the road under (x, z). Blends between the two nearest
@@ -390,10 +658,10 @@ export function sampleGrip(track: BuiltTrack, index: number): number {
 // until the whole edge advances forward along the track again (the inside
 // edge of a hairpin naturally pinches instead of folding).
 function computeEdgeLine(
-  track: BuiltTrack,
+  view: PathView,
   side: -1 | 1
 ): { points: THREE.Vector3[]; folded: boolean[] } {
-  const { samples, closedLoop } = track;
+  const { samples, closedLoop } = view;
   const n = samples.length;
   const edges: THREE.Vector3[] = new Array(n);
   const folded: boolean[] = new Array(n).fill(false);
@@ -429,13 +697,13 @@ function computeEdgeLine(
 // computeEdgeLine), stitched to the next sample's pair. Shared by world.ts
 // rendering and the editor's 3D preview so what's authored is exactly what's
 // driven on.
-export function buildRoadGeometry(track: BuiltTrack): THREE.BufferGeometry {
-  const { samples, closedLoop } = track;
+export function buildRoadGeometry(view: PathView): THREE.BufferGeometry {
+  const { samples, closedLoop } = view;
   const n = samples.length;
   const positions = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
-  const leftEdge = computeEdgeLine(track, -1).points;
-  const rightEdge = computeEdgeLine(track, 1).points;
+  const leftEdge = computeEdgeLine(view, -1).points;
+  const rightEdge = computeEdgeLine(view, 1).points;
 
   for (let i = 0; i < n; i++) {
     const s = samples[i];
@@ -467,16 +735,16 @@ export function buildRoadGeometry(track: BuiltTrack): THREE.BufferGeometry {
 // flags, so there are no gaps on hairpins or overlaps. Visual only: off-track
 // driving is a grip penalty (see player.ts), never a collision.
 export function buildBarrierGeometry(
-  track: BuiltTrack,
+  view: PathView,
   side: -1 | 1,
   halfWidth: number,
   height: number
 ): THREE.BufferGeometry {
-  const { samples, closedLoop } = track;
+  const { samples, closedLoop } = view;
   const n = samples.length;
   const RADIAL = 8; // cross-section steps over the half-circle
   const ring = RADIAL + 1;
-  const edge = computeEdgeLine(track, side).points;
+  const edge = computeEdgeLine(view, side).points;
 
   // Baked crystal gradient (like the player cube): deep frozen blue in the
   // hollows at the base, frosted near-white on the crest, speckled by noise for
