@@ -5,7 +5,10 @@ type CgGame = {
   loadingStop(): void;
   gameplayStart(): void;
   gameplayStop(): void;
+  settings?: CgSettings;
+  addSettingsChangeListener?(cb: (s: CgSettings) => void): void;
 };
+type CgSettings = { muteAudio?: boolean };
 type CgSdk = { init(): Promise<void>; game: CgGame };
 
 function sdk(): CgSdk | null {
@@ -13,15 +16,43 @@ function sdk(): CgSdk | null {
 }
 
 // Nothing downstream awaits this: a slow or failed init must not delay the game.
-export async function initCrazyGames(): Promise<void> {
+// Memoised so the audio watcher below can wait on the same init the game kicked off.
+let ready: Promise<void> | null = null;
+export function initCrazyGames(): Promise<void> {
+  ready ??= (async () => {
+    try {
+      await sdk()?.init();
+    } catch {
+      /* not on CrazyGames, or the SDK failed to load */
+    }
+  })();
+  return ready;
+}
+
+// CrazyGames mutes games from its own chrome, and their docs require that to beat
+// the in-game toggles - so this is an override the callers OR into their own state.
+let cgMuted = false;
+export const crazyGamesMuted = (): boolean => cgMuted;
+
+export async function watchCrazyGamesAudio(onChange: () => void): Promise<void> {
+  await initCrazyGames();
   try {
-    await sdk()?.init();
+    const game = sdk()?.game;
+    if (!game?.addSettingsChangeListener) return;
+    const apply = (s: CgSettings | undefined) => {
+      cgMuted = !!s?.muteAudio;
+      onChange();
+    };
+    apply(game.settings);
+    game.addSettingsChangeListener(apply);
   } catch {
-    /* not on CrazyGames, or the SDK failed to load */
+    /* older SDK without the settings API */
   }
 }
 
-function call(fn: keyof CgGame): void {
+type CgEvent = 'loadingStart' | 'loadingStop' | 'gameplayStart' | 'gameplayStop';
+
+function call(fn: CgEvent): void {
   try {
     sdk()?.game[fn]();
   } catch {

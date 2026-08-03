@@ -22,7 +22,15 @@ import { loadRecord, saveRecord } from './records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
 import type { LeaderboardRow } from './net/leaderboard';
 import { trackEvent } from './net/analytics';
-import { initCrazyGames, cgLoadingStart, cgLoadingStop, cgGameplayStart, cgGameplayStop } from './net/crazygames';
+import {
+  initCrazyGames,
+  cgLoadingStart,
+  cgLoadingStop,
+  cgGameplayStart,
+  cgGameplayStop,
+  crazyGamesMuted,
+  watchCrazyGamesAudio,
+} from './net/crazygames';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
 import type { MedalTargets, MedalTier } from './medals';
 import { loadTrainer, exportTrainer } from './trainer';
@@ -109,8 +117,14 @@ async function init() {
   const sfx = createSfx();
   // Mute state is restored from the saved preferences; the toggles themselves
   // live in the settings panel, which owns the prefs and hands us the music one.
-  music.setMuted(musicMutedPref.get());
-  const settings = createSettings({ onMusicMuted: (muted) => music.setMuted(muted) });
+  // CrazyGames' own mute overrides both toggles, so every path goes through here.
+  const applyMute = () => {
+    music.setMuted(crazyGamesMuted() || musicMutedPref.get());
+    setSfxMuted(crazyGamesMuted() || sfxMutedPref.get());
+  };
+  applyMute();
+  void watchCrazyGamesAudio(applyMute);
+  const settings = createSettings({ onMusicMuted: applyMute, onSfxMuted: applyMute });
   const topBar = createTopBar({
     onPause: () => togglePause(),
     onRestart: () => restartRace(),

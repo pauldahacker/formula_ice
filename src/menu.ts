@@ -12,6 +12,8 @@ import { createSettings } from './settings';
 import { iconPause, iconPlay, iconRestart, iconHome, iconSettings } from './icons';
 import { createMenuBackground } from './menubg';
 import { createMenuMusic } from './menumusic';
+import { musicMutedPref } from './audioprefs';
+import { crazyGamesMuted, watchCrazyGamesAudio } from './net/crazygames';
 import { createPrivacyLink } from './legal';
 import { projectTrack } from './trackmap';
 import type { TrackProjection } from './trackmap';
@@ -186,7 +188,10 @@ export function renderHome(tracks: TrackDef[]): void {
   // over the title read as a toolbar, and only one of them was ever a decision.
   const bar = document.createElement('div');
   bar.className = 'top-bar';
-  const settings = createSettings({ onMusicMuted: (muted) => menuMusic.setMuted(muted) });
+  // Same override as in-game: CrazyGames' mute beats the menu's own toggle.
+  const applyMute = () => menuMusic.setMuted(crazyGamesMuted() || musicMutedPref.get());
+  void watchCrazyGamesAudio(applyMute);
+  const settings = createSettings({ onMusicMuted: applyMute });
   const settingsBtn = document.createElement('button');
   settingsBtn.className = 'ice-btn pause-btn';
   settingsBtn.innerHTML = iconSettings;

@@ -2650,9 +2650,13 @@ body.photo-mode #loading {
     gap: 4px;
   }
 
+  /* Centred under the tiles, still out of flow so it costs no tile height.
+     translateX rather than left:0/right:0 - a full-width fixed button would make
+     the whole footer strip clickable. */
   .home-legal {
     position: fixed;
-    right: 8px;
+    left: 50%;
+    transform: translateX(-50%);
     bottom: 4px;
   }
 
@@ -2677,6 +2681,50 @@ body.photo-mode #loading {
   .home .track-list {
     max-width: min(92vw, calc(133.5vh - 59px));
     max-width: min(92vw, calc(133.5dvh - 59px));
+  }
+}
+
+/* Wide landscape phone (19.5:9 and up), where the preview panel is already gone:
+   all five tracks on one row. The second row of a 3x2 was half empty and cost the
+   title most of its height; at this aspect ratio a 5-wide row of squares is also
+   the WIDER tile (156px vs 149px at 844x390). Narrower landscape phones (16:9,
+   e.g. 667x375) keep the 3x2 above - there, five across only makes the cubes
+   smaller. */
+@media (orientation: landscape) and (max-height: 430px) and (min-aspect-ratio: 2/1) {
+  .home {
+    padding: 6px 12px 30px;
+    gap: 16px;
+  }
+
+  /* The tiles have the whole width now, so stop reserving the board's 92vw slot. */
+  .home-content {
+    max-width: 96vw;
+  }
+
+  /* Width-bound in practice; the calc is the guard for a viewport short enough
+     that one row of T plus the title wouldn't fit (T = 76dvh - 52px). */
+  .home .track-list {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    max-width: min(96vw, calc(380dvh - 228px));
+  }
+
+  /* The freed row is spent here: 11dvh becomes 24dvh. Still capped sideways by
+     the max-width above, which is what keeps it out of the settings button. */
+  .home-title {
+    font-size: min(clamp(30px, 24vh, 120px), calc(15vw - 25px));
+    font-size: min(clamp(30px, 24dvh, 120px), calc(15vw - 25px));
+  }
+
+  /* Undoes the 8px/6px squeeze from the max-height: 700px block - a 156px tile
+     has the room, and the labels were sitting on the tile's edge. */
+  .track-item {
+    padding: 12px 10px;
+    gap: 5px;
+  }
+
+  .track-thumb {
+    max-height: 60%;
   }
 }
 

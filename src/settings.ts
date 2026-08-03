@@ -14,8 +14,12 @@ import { iconClose, iconMusic, iconSound } from './icons';
 // audio section alone.
 
 // Music is owned by whoever is playing it (menu theme or race music), so the
-// caller applies the mute; the preference itself is stored here.
-export type SettingsHooks = { onMusicMuted: (muted: boolean) => void };
+// caller applies the mute; the preference itself is stored here. onSfxMuted is
+// optional - only main.ts needs it, to fold CrazyGames' own mute in on top.
+export type SettingsHooks = {
+  onMusicMuted: (muted: boolean) => void;
+  onSfxMuted?: (muted: boolean) => void;
+};
 
 export type Settings = {
   open(): void;
@@ -99,7 +103,7 @@ export function createSettings(hooks: SettingsHooks): Settings {
 
   const audio = addSection('Audio');
   addAudioRow(audio, 'Music', iconMusic, musicMutedPref, (muted) => hooks.onMusicMuted(muted));
-  addAudioRow(audio, 'Sound effects', iconSound, sfxMutedPref, setSfxMuted);
+  addAudioRow(audio, 'Sound effects', iconSound, sfxMutedPref, hooks.onSfxMuted ?? setSfxMuted);
 
   // True while a key button is waiting for its next keypress, so Escape cancels
   // the binding instead of closing the whole panel.
