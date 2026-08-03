@@ -1,10 +1,11 @@
 // Privacy policy text and the modal that shows it, opened from the home footer.
 // CrazyGames Basic Launch requires an in-game privacy notice whenever the game
-// collects anything - we send a guest id, a display name and lap data to Supabase.
+// collects anything - we send a guest id, a display name, lap data and funnel
+// events to Supabase, and the CrazyGames SDK sees gameplay events on their site.
 
 const CONTACT = 'paul2mascarel@gmail.com';
 
-const UPDATED = 'July 2026';
+const UPDATED = 'August 2026';
 
 const SECTIONS: { heading: string; body: string[] }[] = [
   {
@@ -13,20 +14,27 @@ const SECTIONS: { heading: string; body: string[] }[] = [
       'A random guest ID, generated in your browser and never linked to your identity.',
       'The display name you choose on the home screen.',
       'Your best lap time and a replay of that lap, per track, so you can race your own ghost.',
-      'Your music and sound-effect mute preferences.',
+      'Your settings: music and sound-effect mutes, key bindings, auto-accelerate, and the last track you played.',
     ],
   },
   {
     heading: 'What leaves your device',
     body: [
       'When you set a lap time, your guest ID, display name, the track, and your lap time & ghost replay are sent to a leaderboard server hosted on Supabase.',
-      'None of your email, IP address, location, or any account details are collected.',
+      'The game also records anonymous gameplay events on that same server - opening the menu, opening a track, and starting or finishing a lap - tagged with your guest ID and a random ID for that visit. It is used only to see where players stop playing.',
+      'You are never asked for your email, your location, or any account details, and none are stored. Like every web server, ours receives your IP address with each request; it is not used to identify you.',
+    ],
+  },
+  {
+    heading: 'Playing on CrazyGames',
+    body: [
+      'On CrazyGames, their SDK runs inside the game and is told when a lap starts and stops and how long the game took to load. Their own privacy policy applies there as well as this one.',
     ],
   },
   {
     heading: 'What is not implemented',
     body: [
-      'No advertising, no third-party analytics, no tracking cookies, no data sold or shared with anyone.',
+      'No advertising, no third-party analytics or tracking cookies, no data sold or shared with anyone.',
       'No login. There is no account to create and no password to give.',
     ],
   },

@@ -18,6 +18,7 @@ function sdk(): CgSdk | null {
 // Nothing downstream awaits this: a slow or failed init must not delay the game.
 // Memoised so the audio watcher below can wait on the same init the game kicked off.
 let ready: Promise<void> | null = null;
+let initialised = false;
 export function initCrazyGames(): Promise<void> {
   ready ??= (async () => {
     try {
@@ -25,6 +26,7 @@ export function initCrazyGames(): Promise<void> {
     } catch {
       /* not on CrazyGames, or the SDK failed to load */
     }
+    initialised = true;
   })();
   return ready;
 }
@@ -52,12 +54,20 @@ export async function watchCrazyGamesAudio(onChange: () => void): Promise<void> 
 
 type CgEvent = 'loadingStart' | 'loadingStop' | 'gameplayStart' | 'gameplayStop';
 
+// The SDK ignores calls made before init resolves, and loadingStart is fired a few
+// ms after boot - so anything raised that early is queued rather than lost. Once
+// init has landed the call is synchronous: gameplayStop runs on the way to a page
+// navigation, and a deferred one would not survive it.
 function call(fn: CgEvent): void {
-  try {
-    sdk()?.game[fn]();
-  } catch {
-    /* ignore */
-  }
+  const fire = () => {
+    try {
+      sdk()?.game[fn]();
+    } catch {
+      /* ignore */
+    }
+  };
+  if (initialised) fire();
+  else void initCrazyGames().then(fire);
 }
 
 export const cgLoadingStart = () => call('loadingStart');

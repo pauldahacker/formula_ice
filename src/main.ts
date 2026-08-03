@@ -756,12 +756,17 @@ async function init() {
     ui.setGhostTag(which, x, y, name!);
   }
 
+  // Loading is over here: the map, the trainer and the scene are all built, and
+  // everything below this is a paint. NOT inside the rAF - that never fires while
+  // the tab is hidden, so a backgrounded load reported minutes of "loading" to
+  // CrazyGames instead of the second or so it actually takes.
+  cgLoadingStop();
+
   requestAnimationFrame(() => {
     updateSize();
     animate();
     // The scene has painted its first frame - drop the loading overlay.
     hideLoading();
-    cgLoadingStop();
   });
 }
 
