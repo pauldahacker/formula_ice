@@ -2640,17 +2640,20 @@ body.photo-mode #loading {
    at all (see below). That alone is worth ~30px of tile, and the privacy link in
    the corner is worth another 14. 123px cubes at 844x390 become 138px. */
 @media (orientation: landscape) and (max-height: 480px) {
-  /* No clearance above the title, and 36px kept at the foot for the privacy
-     link, which sits out of flow in the corner (22px of link, 6px below it, 8px
-     of daylight): in flow it would cost the same height AND a gap. */
+  /* No clearance above the title, and 30px kept at the foot for the privacy link,
+     which sits out of flow in the corner (22px of link, 4px below it, 6px of
+     daylight): in flow it would cost the same height AND a gap. The strip has to
+     stay - on a 667x375 phone the grid is wider than the gap to the link, so it is
+     the only thing keeping the two apart. */
   .home {
-    padding: 10px 12px 36px;
+    padding: 6px 12px 32px;
+    gap: 4px;
   }
 
   .home-legal {
     position: fixed;
     right: 8px;
-    bottom: 6px;
+    bottom: 4px;
   }
 
   /* The title shares the top band with the settings button now, so it is kept
@@ -2662,18 +2665,18 @@ body.photo-mode #loading {
      stack was pushed down, since the room the clearance was taking is free. */
   .home-title {
     max-width: calc(100vw - 160px);
-    font-size: min(clamp(34px, 14vh, 110px), calc(15vw - 25px));
-    font-size: min(clamp(34px, 14dvh, 110px), calc(15vw - 25px));
+    font-size: min(clamp(30px, 11vh, 110px), calc(15vw - 25px));
+    font-size: min(clamp(30px, 11dvh, 110px), calc(15vw - 25px));
   }
 
-  /* Two rows of T plus their gap have to fit 100dvh less 60px of chrome (10 top,
-     the 14dvh title, the 6px stack gap, the 36px footer strip), so the grid is
-     3T + 2 gaps wide: 1.5 * (86dvh - 60px) + 16px. Sized off the biggest the
+  /* Two rows of T plus their 8px gap have to fit 100dvh less 42px of chrome (6
+     top, the 11dvh title, the 4px stack gap, the 32px footer strip), so the grid
+     is 3T + 2 gaps wide: 1.5 * (89dvh - 50px) + 16px. Sized off the biggest the
      title can be, so a narrow screen - where the 15vw cap makes it smaller -
      only ever leaves the cubes more room than this. */
   .home .track-list {
-    max-width: min(92vw, calc(129vh - 74px));
-    max-width: min(92vw, calc(129dvh - 74px));
+    max-width: min(92vw, calc(133.5vh - 59px));
+    max-width: min(92vw, calc(133.5dvh - 59px));
   }
 }
 
