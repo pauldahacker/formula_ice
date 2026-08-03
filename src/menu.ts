@@ -7,12 +7,12 @@ import type { MedalTargets, MedalTier } from './medals';
 import { loadTrainer } from './trainer';
 import type { Trainer } from './trainer';
 import type { LeaderboardEntry } from './net/leaderboard';
-import { playSound } from './sfx';
+import { playSound, setSfxMuted } from './sfx';
 import { createSettings } from './settings';
 import { iconPause, iconPlay, iconRestart, iconHome, iconSettings } from './icons';
 import { createMenuBackground } from './menubg';
 import { createMenuMusic } from './menumusic';
-import { musicMutedPref } from './audioprefs';
+import { musicMutedPref, sfxMutedPref } from './audioprefs';
 import { crazyGamesMuted, watchCrazyGamesAudio } from './net/crazygames';
 import { createPrivacyLink } from './legal';
 import { projectTrack } from './trackmap';
@@ -188,10 +188,15 @@ export function renderHome(tracks: TrackDef[]): void {
   // over the title read as a toolbar, and only one of them was ever a decision.
   const bar = document.createElement('div');
   bar.className = 'top-bar';
-  // Same override as in-game: CrazyGames' mute beats the menu's own toggle.
-  const applyMute = () => menuMusic.setMuted(crazyGamesMuted() || musicMutedPref.get());
+  // Same override as in-game, and it has to cover the click sounds too: the home
+  // page returns from init() before the in-game applyMute exists, so this is the
+  // only thing muting SFX here.
+  const applyMute = () => {
+    menuMusic.setMuted(crazyGamesMuted() || musicMutedPref.get());
+    setSfxMuted(crazyGamesMuted() || sfxMutedPref.get());
+  };
   void watchCrazyGamesAudio(applyMute);
-  const settings = createSettings({ onMusicMuted: applyMute });
+  const settings = createSettings({ onMusicMuted: applyMute, onSfxMuted: applyMute });
   const settingsBtn = document.createElement('button');
   settingsBtn.className = 'ice-btn pause-btn';
   settingsBtn.innerHTML = iconSettings;
