@@ -188,6 +188,69 @@ textarea {
   display: none;
 }
 
+/* Pre-race: the same corner panel, grown into the whole field. It stays in its
+   own column - the controls hint is centred and the cube and start gate sit
+   below it, so growing DOWN the right edge covers none of them. Capped so it
+   can't reach the minimap, and scrollable past that. */
+.leaderboard.full {
+  /* Same width as the two-row HUD it grows out of - it IS that panel, so a
+     different width made it read as a second, unrelated board. */
+  max-height: min(46vh, 360px);
+  /* #app is pointer-events:none so the HUD never eats a click meant for the
+     road. This board is the one part of it you're meant to touch: without this
+     it could be neither scrolled nor clicked, only looked at. */
+  pointer-events: auto;
+  padding: 8px 8px 6px;
+}
+
+/* The rows scroll; the jump buttons underneath stay put. */
+.lb-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.lb-nav {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(111, 191, 216, 0.25);
+}
+
+.lb-jump {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-family: 'Stalinist One', system-ui, sans-serif;
+}
+
+/* Only rows with a stored lap behind them; the trainer and an unraced own-row
+   are not clickable, so they must not look it. */
+.lb-row.pickable {
+  cursor: pointer;
+}
+
+/* Hovering shows the row in the pink the rival wears, because that is exactly
+   what clicking does: this becomes the pink cube. */
+.lb-row.pickable:hover {
+  color: #ff9ecb;
+  border-left-color: #ff9ecb;
+  background: rgba(255, 94, 176, 0.16);
+}
+
+/* ...and the CURRENT rival gives its pink up while another row is being
+   considered, so there is only ever one pink row - the one you'd be racing. */
+.lb-scroll:hover .lb-row.rival:not(:hover) {
+  color: rgba(255, 255, 255, 0.85);
+  border-left-color: transparent;
+  background: none;
+}
+
+
 .lb-row {
   display: grid;
   grid-template-columns: 26px 1fr auto;
@@ -511,24 +574,54 @@ textarea {
   gap: clamp(4px, 0.9vh, 8px);
 }
 
-/* Touch hint: two plain labels sitting on the controls they name. The left one
-   is pinned above the parked joystick (home is 96px in, 96px up, radius 60) so
-   it reads as pointing at that ring; the right one centres in the drift half. */
-/* Left-aligned, not centred on the stick: the label is wider than the ring, so
-   centring it on the ring's 96px home ran it off the left edge. */
-.touch-steer {
-  position: absolute;
-  left: 14px;
-  bottom: 168px;
-  white-space: nowrap;
+/* Touch hint: two plain labels sitting on the controls they name, both on the
+   same line so they read as one instruction per side rather than two unrelated
+   notes. That line is down beside the parked joystick, not across the middle of
+   the screen: the middle is the road. Each label is capped to its own half and
+   wraps rather than crossing into the other one - at 18px "Hold this side to
+   drift" is wider than a portrait phone's half. */
+/* Two phases, never both at once. Before the lap: the steering label alone, no
+   shading, so the leaderboard beside it is plainly a panel you can scroll and
+   tap. After the lights: the steering label goes and the drift half darkens and
+   names itself until the player first drifts (ui.ts). */
+.controls-hint.phase-steer .touch-drift,
+.controls-hint.phase-drift .touch-steer {
+  display: none;
 }
 
+.controls-hint.phase-steer::before {
+  display: none;
+}
+
+/* Two lines each, broken in the markup rather than left to wrapping: a narrow
+   half wrapped "Hold this side to drift" onto five stacked words while the
+   steer label took three, so the pair never matched and neither read as a
+   phrase. An explicit break gives both the same two-line shape at every size. */
+.touch-steer,
 .touch-drift {
   position: absolute;
-  left: 75%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
+  bottom: 172px;
+  text-align: center;
+  line-height: 1.25;
+}
+
+/* Centred over the parked ring (96px in), and narrow enough that it wraps onto
+   two lines - so it balances the two-line drift label opposite it instead of one
+   long line running out of its half. Centring only worked once it wrapped: on one
+   line the label is wider than the screen edge allows at that position. */
+.touch-steer {
+  left: 96px;
+  transform: translateX(-50%);
+}
+
+/* Spans the drift half and centres its text inside it, rather than sitting at
+   75% with translateX. An absolutely-positioned box with only `left` set is
+   shrink-to-fit against what's LEFT of the containing block - at left:75% that
+   is a quarter of the screen, which is what stacked "Hold this side to drift"
+   into five one-word lines on a phone. */
+.touch-drift {
+  left: 50%;
+  right: 0;
 }
 
 /* Separated from the two control columns - it's a different kind of thing. */
@@ -1446,14 +1539,16 @@ body.photo-mode #loading {
   opacity: 1;
 }
 
-/* Selector matches the row-reset above so the separator survives it: beating the
-   trainer is the gate onto the board, the medals are what comes after. */
+/* Selector matches the row-reset above so the separator survives it. The rule is
+   ABOVE the trainer now: the ladder runs hardest-first, and the trainer's time is
+   slower than bronze by construction, so this row sits at the foot of the column
+   with the medals stacked over it. */
 .tov-ladder .tov-trainer {
   opacity: 1;
   color: #ff9ecb;
-  margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(255, 158, 203, 0.25);
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 158, 203, 0.25);
 }
 
 /* Grid of retro ice-cube track tiles, the board panel to their right. Wrapping
@@ -1485,7 +1580,7 @@ body.photo-mode #loading {
    too narrow to seat three tiles BESIDE the board panel, and a phone, which has
    the whole width but not much of it. Between them sits a band with no board,
    where three tiles are comfortably wide. */
-@media (min-width: 721px) and (max-width: 1060px) {
+@media (min-width: 721px) and (max-width: 1060px) and (min-height: 481px) {
   .home .track-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1553,6 +1648,9 @@ body.photo-mode #loading {
   font-size: 13px;
   line-height: 1.15;
   min-height: 2.3em;
+  /* The map yields, never the name: squeezed below its reserved line the text
+     kept its two lines and painted them over the drawing instead. */
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1563,6 +1661,8 @@ body.photo-mode #loading {
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* Same as .track-name: the drawing is what gives ground on a short tile. */
+  flex-shrink: 0;
   gap: 2px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -1573,6 +1673,7 @@ body.photo-mode #loading {
    bronze/silver/gold come from board percentiles, "ice" is the author time. */
 .track-medals {
   display: flex;
+  flex-shrink: 0; /* squeezed to nothing, the strip vanished from the wrapped-name tile */
   gap: 5px;
 }
 
@@ -1626,6 +1727,67 @@ body.photo-mode #loading {
 
 .medal-line.ice {
   color: #7fd0ff;
+}
+
+/* The player's own TIME, in the colour of the medal it earns - one cell on the
+   whole board, on the two boards read at rest (pause and menu) where the medal
+   ladder sits directly under it as the key.
+   Deliberately not every row: colour on this board already means "you" (blue)
+   and "your rival" (pink), and four tiers on top of that would leave nothing
+   reading as itself - the ice tier is 23deg off the own-row blue, and silver is
+   near-white, i.e. the default row colour. It would also say little, since gold
+   is the top 15%: on a settled board the whole visible top is one flat colour,
+   and rank already sorts by the very number the tier is derived from.
+   Same values as .medal-line above - that palette is the one tuned for text on
+   a dark plate rather than for a 10px chip. Keep the two in step. */
+.lb-row.me .lb-time.tier-bronze,
+.tov-row.me .tov-time.tier-bronze {
+  color: #cd8a5a;
+}
+
+.lb-row.me .lb-time.tier-silver,
+.tov-row.me .tov-time.tier-silver {
+  color: #dfe6f0;
+}
+
+.lb-row.me .lb-time.tier-gold,
+.tov-row.me .tov-time.tier-gold {
+  color: #ffd64a;
+}
+
+.lb-row.me .lb-time.tier-ice,
+.tov-row.me .tov-time.tier-ice {
+  color: #7fd0ff;
+}
+
+/* Small tiles: the label block is a fixed stack (two reserved name lines, PB,
+   rank, medals) that does not shrink with the tile, so on a phone it ate the map
+   drawing the tile exists to show. Below this size the labels give ground first. */
+@media (max-width: 640px), (max-height: 700px) {
+  .track-name {
+    font-size: 12px;
+    /* One line reserved instead of two - a wrapped name costs a little height
+       here rather than a fixed tax on every tile. */
+    min-height: 1.2em;
+  }
+
+  .track-best {
+    font-size: 11px;
+  }
+
+  .track-rank {
+    font-size: 9px;
+    height: 1.2em;
+  }
+
+  .track-item {
+    gap: 2px;
+    padding: 6px 5px;
+  }
+
+  .track-thumb {
+    max-height: 62%;
+  }
 }
 
 /* The player's rank out of the field, under their PB time on the track tile. */
@@ -1684,8 +1846,8 @@ body.photo-mode #loading {
   width: 120px;
   height: 120px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.15);
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  background: rgba(111, 191, 216, 0.14);
+  border: 2px solid rgba(111, 191, 216, 0.45);
   pointer-events: none;
   z-index: 20;
   transition: opacity 160ms ease-out;
@@ -1702,14 +1864,16 @@ body.photo-mode #loading {
    a straight-ahead stick: the whole top half plus the deadzone is full power,
    then a short ease, then the coast band, then brake at the very bottom.
    (Steering widens the deadzone, so the bands shift down a little at full lock -
-   the knob's coast glow below is what confirms it.) */
+   the knob's coast glow below is what confirms it.)
+   All one ice hue: green-to-red read as a traffic light over a blue-white game.
+   The bands are told apart by brightness now, brightest at the coast plateau. */
 .joystick-base {
   background: linear-gradient(
     to bottom,
-    rgba(108, 255, 158, 0.16) 0 60%,
-    rgba(190, 215, 255, 0.1) 60% 78%,
-    rgba(226, 240, 255, 0.26) 78% 93%,
-    rgba(255, 122, 136, 0.3) 93% 100%
+    rgba(111, 191, 216, 0.14) 0 60%,
+    rgba(150, 205, 230, 0.08) 60% 78%,
+    rgba(226, 244, 255, 0.3) 78% 93%,
+    rgba(84, 140, 175, 0.26) 93% 100%
   );
 }
 
@@ -1754,7 +1918,7 @@ body.photo-mode #loading {
   width: 60px;
   height: 60px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.4);
+  background: rgba(214, 238, 250, 0.34);
 }
 
 /* Short desktop embeds (e.g. CrazyGames non-fullscreen): keep the full HUD,
@@ -1902,16 +2066,33 @@ body.photo-mode #loading {
     padding: 12px;
   }
 
-  /* One row of four. The tiles are square, so a 2x2 grid costs twice the height
-     and pushed the bottom two tracks and the privacy link below the fold on a
-     landscape phone - you had to scroll to discover half the game. */
+  /* Three across, two rows. It was one row of four, from when there were four
+     tracks - the fifth then wrapped underneath and had to be scrolled to, which
+     is the same "half the game is below the fold" problem in a new shape. Six
+     tracks are a 3x2 block here, exactly as on the desktop menu. */
   .track-list {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
   }
 
+  /* Capped by HEIGHT, not width: on a landscape phone the width is generous and
+     the height is not, so sizing tiles off 94vw made two rows taller than the
+     screen. T is half the room the title and the privacy link leave. */
   .home .track-list {
-    max-width: 94vw;
+    max-width: min(94vw, calc((100vh - 137px) / 2 * 3 + 16px));
+  }
+
+  /* At ~120px per tile the label stack leaves the map a smudge, so the least
+     load-bearing line stands down: the rank, since the PB right above it already
+     says how you're doing. The name keeps every line it needs - clamping it to
+     two turned "Try Not To Drift" and "Try Not To Drift 2" into two tiles both
+     labelled "Try Not", which is worse than a small drawing. */
+  .track-rank {
+    display: none;
+  }
+
+  .track-thumb {
+    max-height: 70%;
   }
 
   .home-title {
@@ -1935,14 +2116,8 @@ body.photo-mode #loading {
    so hide both during play and reveal them over the pause overlay instead.
    (Small DESKTOP embeds keep them, compacted by the block above.) */
 
-/* Portrait phone: the centred title's left edge runs under the fixed settings
-   button, clipping the "f". Portrait has the vertical room to start the stack
-   below it - landscape doesn't, which is why this is orientation-scoped. */
-@media (pointer: coarse) and (orientation: portrait) {
-  .home {
-    padding-top: 80px;
-  }
-}
+/* (Portrait's own home-page rules live at the end of this file, after the
+   max-height: 700px block that was overriding them.) */
 
 @media (pointer: coarse) {
   .minimap,
@@ -1951,21 +2126,91 @@ body.photo-mode #loading {
   }
 
   /* Revealed on touch only, and stood down while paused or on the menu so it
-     can't sit over the overlay. Clear of the 128px gauge in the corner. */
+     can't sit over the overlay. */
+  /* Same line as the parked joystick, mirrored: the stick's home is 96px up from
+     the bottom, so a 76px pad sits at 96 - 38. Two thumbs at the same height read
+     as a pair of controls; the pad floating higher read as something else. */
   .brake-pad {
     display: flex;
+    width: 76px;
+    height: 76px;
     right: 18px;
-    bottom: 150px;
+    bottom: 58px;
+    font-size: 11px;
+  }
+
+  /* Right column, under the board and above the pad - NOT the timer's band, where
+     two instruments of different size and baseline read as one broken group.
+     It sat below the pause button on the left until the left half turned out to be
+     the steering thumb's: the ring floats to wherever the finger lands, so anything
+     parked there gets covered. The drift half spawns no widget, so nothing can. */
+  .speed {
+    top: 82px;
+    right: 16px;
+    left: auto;
+    bottom: auto;
+    margin-block: 0;
+    /* The ring reaches 60px past the centre line, so on a narrow portrait phone the
+       dial has to give way rather than let it clip the edge again. */
+    width: min(112px, calc(50vw - 82px));
+    height: min(112px, calc(50vw - 82px));
+  }
+
+  .speed-value {
+    font-size: 22px;
   }
 
   /* Start screen carries the controls and nothing else. The timer, board and
      gauges have nothing to say before the first input, and on a phone they
      turned the one screen that has to teach the game into clutter. */
   body.pre-race .timer,
-  body.pre-race .leaderboard,
   body.pre-race .speed,
   body.pre-race .minimap {
     display: none;
+  }
+
+  /* The board is the exception to that blackout: it's how a phone picks a rival,
+     and the start line is when that decision gets made. The corner is free at
+     exactly this moment - the timer above is hidden and the pause button is on
+     the other side - and it goes with the rest of the HUD on the first input.
+     input.ts treats .leaderboard.full as a UI target, so a tap here picks a row
+     instead of starting a drift on the half underneath. */
+  body.pre-race .leaderboard {
+    display: flex;
+    top: 10px;
+    right: 8px;
+    width: min(184px, 52vw);
+    padding: 6px;
+    font-size: 11px;
+  }
+
+  /* The minimap 46vh was dodging is hidden on touch, so the pad's line is the only
+     real limit - and vh counts toolbars that the pad's bottom offset does not. */
+  .leaderboard.full {
+    max-height: min(360px, calc(100vh - 126px));
+    max-height: min(360px, calc(100dvh - 126px));
+  }
+
+  /* Two wrapped lines of button ate as much height as the rows did on a short screen. */
+  .lb-nav {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+
+  .lb-jump {
+    padding: 2px 4px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  /* Portrait: the board's left edge on the centre line, so it occupies the drift
+     half exactly and the split reads the same before the lap as during it. */
+  @media (orientation: portrait) {
+    body.pre-race .leaderboard {
+      left: 50%;
+      right: 0;
+      width: auto;
+    }
   }
 
   .joystick-base {
@@ -1973,31 +2218,32 @@ body.photo-mode #loading {
   }
 
   body.is-paused .joystick-base,
-  .home ~ .joystick-base {
+  body.on-home .joystick-base {
     display: none;
   }
 
   /* Button-less on touch, so it can live in the lap-message slot and read like
-     the other callouts. 29% is the chase-hint's row, which is free at exactly
-     this moment: the prompt only fires once the trainer is beaten, and
-     announceGoal goes silent from then on, so the two can never collide. */
+     the other callouts. It shares that slot with the delta and the goal line
+     rather than taking a row of its own: three rows meant a finished lap could
+     paint most of a phone screen at once, and at 52% this one sat squarely on
+     the cube. ui.ts queues them so only one is ever up. */
   .name-prompt {
     left: 50%;
-    top: 29%;
+    top: 21%;
     bottom: auto;
     transform: translate(-50%, -50%);
     align-items: center;
     text-align: center;
     text-wrap: balance;
     max-width: 78vw;
-    padding: 4px 12px;
-    font-size: 13px;
+    padding: 4px 10px;
+    font-size: 12px;
     border: none;
     background: rgba(0, 0, 0, 0.45);
   }
 
   body.is-paused .brake-pad,
-  .home ~ .brake-pad {
+  body.on-home .brake-pad {
     display: none;
   }
 
@@ -2007,17 +2253,29 @@ body.photo-mode #loading {
   /* Centred, these sit right on the cube on a phone-sized screen. They never
      blocked touches (pointer-events: none) but hiding the thing you're steering
      is just as bad. Up near the timer, smaller, and lighter still. */
+  /* One slot, taken in turn (ui.ts queues them). Far enough below the timer that
+     a two-line message still clears it, since these are centred ON their
+     percentage, not hung from it, and well above the gauge in the left column. */
+  /* Sized for a phone, not scaled down from a monitor: at 20px the delta and its
+     medal line together made a 254x69 plate on a 390px-tall screen, which is a
+     third of the height of the thing you're driving through. */
   .lap-banner {
-    top: 19%;
-    font-size: 20px;
-    padding: 5px 14px;
+    top: 21%;
+    font-size: 16px;
+    padding: 4px 12px;
     background: rgba(0, 0, 0, 0.45);
   }
 
-  .chase-hint {
-    top: 29%;
+  /* The medal is the second line of the banner, so it reads under the delta
+     rather than matching it - at the shared 20px the plate was two headlines. */
+  .medal-line {
     font-size: 13px;
-    padding: 4px 12px;
+  }
+
+  .chase-hint {
+    top: 21%;
+    font-size: 12px;
+    padding: 4px 10px;
     max-width: 78vw;
     background: rgba(0, 0, 0, 0.45);
   }
@@ -2076,8 +2334,9 @@ body.photo-mode #loading {
   }
 
   /* No panel at all on touch: the labels sit directly on the controls, so a
-     frame around them would just be another box over the track. A faint centre
-     line still shows where the steer half ends and the drift half begins. */
+     frame around them would just be another box over the track. The shaded half
+     below is the only thing that marks the split - a centre rule on top of it
+     drew a hard line down the middle of the road for no extra meaning. */
   .controls-hint {
     inset: 0;
     top: 0;
@@ -2090,17 +2349,45 @@ body.photo-mode #loading {
     background: none;
     border: none;
     box-shadow: none;
-    font-size: clamp(13px, 2.6vh, 18px);
+    /* Capped by WIDTH as well as height: 2.6vh of a tall portrait phone resolves
+       to the 18px ceiling, at which the labels are wider than the half they have
+       to sit in - which is what turned the portrait start screen into two lines
+       of text running over each other. */
+    font-size: clamp(12px, min(2.6vh, 3.6vw), 18px);
   }
 
-  .controls-hint::after {
+  /* The drift half, shaded. A line between two labels says the screen is split;
+     it doesn't say the right side is a button. Darkening the half you're being
+     told to hold makes it read as a surface to press. Goes with the hint, so it
+     is gone the moment the player first drifts and never dims the road for long. */
+  .controls-hint::before {
     content: '';
     position: absolute;
     left: 50%;
-    top: 12%;
-    bottom: 12%;
-    width: 2px;
-    background: rgba(111, 191, 216, 0.35);
+    right: 0;
+    top: 0;
+    bottom: 0;
+    /* Behind every other piece of the HUD. The hint is late in #app's DOM, so at
+       the default layer this wash ran over the timer, the board and the lap
+       messages, and they read as being under a filter. Negative only puts it
+       under its siblings inside #app - the road it is meant to shade is the
+       canvas below #app, which it still covers. */
+    z-index: -1;
+    background: rgba(0, 0, 0, 0.28);
+  }
+}
+
+/* Portrait: the callout row drops below the speed dial. It can't dodge sideways
+   the way landscape does - a message narrow enough to clear a column 112px wide
+   on a 375px screen would be a few words per line - and portrait has height to
+   spare. Still ONE row for all three: ui.ts queues them so only one is ever up,
+   which is what lets them share a line instead of painting three bands across a
+   phone. Has to come after the touch block above, which sets the 21% row. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .lap-banner,
+  .chase-hint,
+  .name-prompt {
+    top: 32%;
   }
 }
 
@@ -2128,18 +2415,51 @@ body.photo-mode #loading {
      and at 320px tall the two actually overlapped. Same right offset for both:
      the pad is content-box, so its 92px plus 2px borders renders at 96 - exactly
      the gauge's width once it shrinks to 96 to clear the board. */
+  /* Smaller in landscape, where there are only 375px of height to share: at 112
+     the dial's lower edge came within 25px of the parked joystick's ring and read
+     as touching it. At 96 that gap is 41px. */
   .speed {
-    top: auto;
     transform: none;
-    right: 18px;
-    bottom: 136px;
     width: 96px;
     height: 96px;
   }
 
+  /* Below the top band, not squeezed between its two halves. Centred on 21% of a
+     390px screen, a two-line message ran from y47 to y116 - over the timer above
+     it and into the board's column beside it, and there is no width left to
+     shrink into: the board takes 240px on the right and the gauge a column on the
+     left. Hung from a fixed y under both instead (the board ends at 63), a
+     message that grows a line grows DOWNWARDS into empty sky. */
+  .lap-banner,
+  .chase-hint,
+  .name-prompt {
+    top: 72px;
+    /* Top-anchored, so the height of the message can't push it back up into the
+       timer the way centring on a percentage did. */
+    transform: translateX(-50%);
+    /* 100vw - 280px keeps 140px of daylight either side, which clears the gauge
+       column now sitting 112px in from the right, at any phone width. */
+    max-width: min(78vw, 288px, calc(100vw - 280px));
+  }
+
+  /* Before the lights the board is the taller pick-a-rival panel, and the line
+     that answers a tap on it ("racing X") fires while that panel is still up.
+     It reaches down past y72, so this one clears it sideways instead: 184px of
+     board and 8px of margin either side, plus the plate's own 20px of padding. */
+  body.pre-race .lap-banner,
+  body.pre-race .chase-hint,
+  body.pre-race .name-prompt {
+    max-width: min(78vw, 288px, calc(100vw - 420px));
+  }
+
+  /* Lower and smaller than the portrait pad: landscape has ~300px of height to
+     share, and every px it gives back is a row the pre-race board can show. */
   .brake-pad {
-    right: 18px;
-    bottom: 20px;
+    width: 62px;
+    height: 62px;
+    right: 24px;
+    bottom: 30px;
+    font-size: 10px;
   }
 
   /* Under ~360px of height the chrome alone eats the screen, so the two least
@@ -2255,5 +2575,137 @@ body.photo-mode #loading {
 @media (max-width: 720px) {
   .track-overlay {
     display: none;
+  }
+}
+
+/* Phone held sideways. The settings button is fixed in the top-left corner and
+   the centred title's band runs straight through it, so the two collide - the
+   same clash portrait solves with padding-top, except landscape has far less
+   height to spend on it. So the clearance is bought back rather than added: a
+   height-driven title, the empty subtitle slot, and a tighter privacy link. The
+   stack must still fit without scrolling, so the tile grid is sized against
+   whatever those leave. Last block in the file on purpose - the max-height:
+   700px and 480px rules above set the same properties at the same specificity. */
+@media (orientation: landscape) and (max-height: 700px) {
+  /* Clears the button (16px in, 54px tall) and nothing more. */
+  .home {
+    padding: 74px 12px 10px;
+    gap: 6px;
+  }
+
+  /* Smaller than the 14vh above, because the clearance comes out of the same
+     height the tiles are sized against. 14vw caps it on a narrow window. */
+  .home-title {
+    font-size: min(clamp(34px, 11vh, 92px), 14vw);
+    font-size: min(clamp(34px, 11dvh, 92px), 14vw);
+  }
+
+  /* Nothing is ever written into it, and its margin plus the stack's gap cost
+     more here than the space between two tiles. */
+  .home-subtitle:empty {
+    display: none;
+  }
+
+  .home-legal {
+    margin: 0;
+    padding: 2px 8px;
+    font-size: 12px;
+  }
+
+  /* Three across, two rows - as under max-height: 480px, but it has to hold for
+     the taller landscape phones too, which the 721-1060px rule would otherwise
+     give two columns and a third row that doesn't fit. */
+  .home .track-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  /* Capped by HEIGHT: the tiles are squares, so what the title, the privacy link
+     and the top clearance leave (120px plus the title's 11dvh) is what decides
+     how wide the grid may be. Two rows of T plus the gap, so the grid is 3T + 2
+     gaps. dvh, not vh: a phone's toolbars count towards vh but not towards the
+     fixed .home box, and that difference is exactly what used to scroll. */
+  .home .track-list {
+    max-width: min(94vw, calc((100vh - 11vh - 120px) / 2 * 3 + 4px));
+    max-width: min(94vw, calc((89dvh - 120px) / 2 * 3 + 4px));
+  }
+}
+
+/* Landscape phone proper. The tiles are ice cubes: they stay square, and stay
+   three across and two down. Everything else gives way to them, because on a
+   390px-tall screen two rows of squares are sized by whatever the page has NOT
+   spent above them - every 2px of chrome costs a pixel off every cube.
+   So the clearance above the title goes: rather than start the stack below the
+   settings button, the title is capped so it can never reach the button's column
+   at all (see below). That alone is worth ~30px of tile, and the privacy link in
+   the corner is worth another 14. 123px cubes at 844x390 become 138px. */
+@media (orientation: landscape) and (max-height: 480px) {
+  /* No clearance above the title, and 36px kept at the foot for the privacy
+     link, which sits out of flow in the corner (22px of link, 6px below it, 8px
+     of daylight): in flow it would cost the same height AND a gap. */
+  .home {
+    padding: 10px 12px 36px;
+  }
+
+  .home-legal {
+    position: fixed;
+    right: 8px;
+    bottom: 6px;
+  }
+
+  /* The title shares the top band with the settings button now, so it is kept
+     clear of it sideways instead of vertically - and this is the stronger
+     guarantee of the two: a box 160px narrower than the screen, centred, starts
+     at x80 whatever the font does, and the button's column ends at 70. The font
+     cap is only there to keep the TEXT on one line inside that box ("formula
+     ice" runs about 6x the font size). Bigger than the 11dvh it had while the
+     stack was pushed down, since the room the clearance was taking is free. */
+  .home-title {
+    max-width: calc(100vw - 160px);
+    font-size: min(clamp(34px, 14vh, 110px), calc(15vw - 25px));
+    font-size: min(clamp(34px, 14dvh, 110px), calc(15vw - 25px));
+  }
+
+  /* Two rows of T plus their gap have to fit 100dvh less 60px of chrome (10 top,
+     the 14dvh title, the 6px stack gap, the 36px footer strip), so the grid is
+     3T + 2 gaps wide: 1.5 * (86dvh - 60px) + 16px. Sized off the biggest the
+     title can be, so a narrow screen - where the 15vw cap makes it smaller -
+     only ever leaves the cubes more room than this. */
+  .home .track-list {
+    max-width: min(92vw, calc(129vh - 74px));
+    max-width: min(92vw, calc(129dvh - 74px));
+  }
+}
+
+/* Portrait phone. Same clash as landscape - the centred title's first line runs
+   through the fixed settings button and clips the "f" - and it used to be handled
+   further up the file, which is precisely why it came back: the max-height: 700px
+   block below it sets `padding: 14px` as a shorthand, so on a SHORT portrait
+   phone (360x640, 375x667) it wiped the clearance and raised the title to 16vw at
+   the same time. Portrait has the height to simply start the stack below the
+   button, so that is all this does - it must just do it last. */
+@media (orientation: portrait) {
+  /* Clears the button (16px in, 54px tall) with 6px to spare. 80px was tried and
+     pushed the third row of tiles off a 667px phone, trading the clipped "f" for
+     a track you had to scroll to find. */
+  .home {
+    padding: 76px 12px 12px;
+  }
+
+  /* Stays centred - it's the page's title, and pinning it out of the button's
+     column left it visibly off-axis. Sized down instead, so the TEXT is narrower
+     than the gap between the two button columns and can never reach the settings
+     icon however it wraps: 11vw puts "formula" at ~165px on a 375px phone. */
+  .home-title {
+    font-size: min(clamp(34px, 11.5vw, 200px), 11vw);
+  }
+
+  /* Three rows of tiles have to fit what the title and the padding leave, so the
+     grid is capped by HEIGHT here, not just by width: 2 columns of T plus a gap,
+     where T is a third of the room below the title. Without this the 90vw cap
+     sized tiles for the width alone and the last row hung off the screen. */
+  .home .track-list {
+    max-width: min(90vw, calc((100vh - 286px) / 3 * 2 + 12px));
+    max-width: min(90vw, calc((100dvh - 286px) / 3 * 2 + 12px));
   }
 }

@@ -111,6 +111,28 @@ export async function fetchMyBest(
   return { timeMs: r.time_ms, ghost: r.ghosts?.blob ? decodeGhost(r.ghosts.blob) : { frames: [] } };
 }
 
+// Any player's stored lap on a track, to watch from the pre-race board. Same
+// row fetchMyBest reads, just someone else's - the ghost is already keyed by
+// (track, version, user) because racing the rival needs exactly that.
+export async function fetchGhostFor(
+  mapUrl: string,
+  trackVersion: number,
+  userId: string
+): Promise<GhostRecording | null> {
+  if (!leaderboardEnabled()) return null;
+  const q = new URLSearchParams({
+    select: 'ghosts(blob)',
+    track_slug: `eq.${trackSlug(mapUrl)}`,
+    track_version: `eq.${trackVersion}`,
+    user_id: `eq.${userId}`,
+    limit: '1',
+  });
+  const blob = (await restGet(`scores?${q}`))[0]?.ghosts?.blob;
+  if (!blob) return null;
+  const ghost = decodeGhost(blob);
+  return ghost.frames.length > 0 ? ghost : null;
+}
+
 // This player's standing on a track for the home page: their rank (how many
 // players are faster, + 1) out of the total field. `null` offline or empty.
 export async function fetchMyStanding(
@@ -216,6 +238,7 @@ export async function fetchFullLeaderboard(
     name: e.name,
     timeMs: e.timeMs,
     isUser: e.userId === me,
+    userId: e.userId,
   }));
   if (trainer) {
     rows.push({ rank: null, name: trainer.name, timeMs: trainer.timeMs, isUser: false, isTrainer: true });
@@ -239,6 +262,10 @@ export type LeaderboardRow = {
   isUser: boolean;
   isRival?: boolean;
   isTrainer?: boolean;
+  // Whose run this row is, so the pre-race board can go and fetch their lap to
+  // watch. Absent on the trainer row (a baked asset, not a scores row) and on a
+  // placeholder own-row for a player who hasn't set a time yet.
+  userId?: string;
 };
 
 // What the board needs to know about the trainer: who, and the time that unlocks

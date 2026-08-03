@@ -19,7 +19,8 @@ import type { GhostRecording } from './ghost';
 import { createMapSystem, loadMap } from './map';
 import { createMinimap } from './minimap';
 import { loadRecord, saveRecord } from './records';
-import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
+import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
+import type { LeaderboardRow } from './net/leaderboard';
 import { trackEvent } from './net/analytics';
 import { initCrazyGames, cgLoadingStart, cgLoadingStop, cgGameplayStart, cgGameplayStop } from './net/crazygames';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
@@ -34,7 +35,7 @@ import { createSpray } from './spray';
 import { renderHome, createTopBar, goHome } from './menu';
 import { createSettings } from './settings';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { TRACKS, selectedTrack, isFirstVisit, markVisited, openTrack, introTrack } from './tracks';
+import { TRACKS, selectedTrack } from './tracks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -69,22 +70,15 @@ async function init() {
   // the 3D game is only built once a track is picked (?track=<url>).
   const track = selectedTrack();
   if (!track) {
-    // A first-time visitor goes straight onto a track - meeting the game before
-    // the menu. Everyone after that gets the home page as usual.
-    if (isFirstVisit()) {
-      markVisited();
-      const intro = introTrack();
-      trackEvent('intro_redirect', trackSlug(intro.url));
-      openTrack(intro.url);
-      return;
-    }
-    markVisited();
+    // Everyone lands here, first visit or hundredth. A first-time visitor used to
+    // be redirected onto a track so the game was the first thing they met, which
+    // meant the five tracks, their medal ladders and their boards were never
+    // shown to the one person who most needed to see there was a game here.
     trackEvent('view_home');
     renderHome(TRACKS);
     hideLoading();
     return;
   }
-  markVisited(); // arriving via a shared ?track= link also counts as a visit
   // The start screen carries only the controls; timer, board and gauges appear
   // on the first input. Removed at race start, re-added by restartRace.
   document.body.classList.add('pre-race');
@@ -143,6 +137,14 @@ async function init() {
   let rivalName: string | null = null;
   // True while the pink ghost is the trainer (no PB yet, or slower than it).
   let racingTrainer = false;
+  // Set once the player has chosen their own opponent off the pre-race board, so
+  // the automatic rank-above pick stops overriding it. The row itself is kept,
+  // not just the flag: every board in the game marks the rival by asking who is
+  // one rank above, and once you've chosen an opponent that answer is wrong.
+  let rivalPinned = false;
+  let pinnedRival: LeaderboardRow | null = null;
+  // The rows currently on the pre-race board, so picking one can re-mark them.
+  let preRaceBoardRows: LeaderboardRow[] = [];
   // Name over the pink cube: what showGhosts actually put there, which differs
   // from rivalName on lap 1 (Professor Ice paces it regardless of who the rival is).
   let shownRivalName: string | null = null;
@@ -228,6 +230,8 @@ async function init() {
   // Lap the goal callout was last shown for, so lap 1 and lap 2 each get one
   // (warm-up, then the stakes) and later laps get none.
   let hintedLap = -1;
+  // True while the touch drift hint is up and hasn't been acted on yet.
+  let driftHintUp = false;
   let elapsedMs = 0;
   let paused = false;
   let bestMs: number | null = null;
@@ -265,9 +269,12 @@ async function init() {
     ui.hideResult();
     ui.hidePause();
     ui.showControls();
+    driftHintUp = false;
     // Back to the bare start screen: the HUD only appears once you're driving.
     document.body.classList.add('pre-race');
     document.body.classList.remove('is-paused');
+    // Parked again, so the board is offered again.
+    showPreRaceBoard();
   }
 
   const ui = createUI(restartRace, () => togglePause());
@@ -277,7 +284,10 @@ async function init() {
   // nothing else to chase. Anyone with a time already knows the track and would
   // rather see their own ghost and their rival, even briefly.
   function inNewcomerWarmup(): boolean {
-    return lapIndex === 0 && bestMs === null && trainer !== null;
+    // A chosen opponent outranks the warm-up too. Otherwise lap 1 puts Professor
+    // Ice in the pink cube while the board names the player you picked - the same
+    // "pink row doesn't match the pink ghost" mismatch, from the other end.
+    return !rivalPinned && lapIndex === 0 && bestMs === null && trainer !== null;
   }
 
   // Reveal the ghosts for the next lap: blue is the player's own best, pink is
@@ -296,6 +306,52 @@ async function init() {
     shownRivalName = rivalName;
   }
 
+  // The board, in the HUD board's own corner, for as long as the cube is parked.
+  // Rows with a stored lap can be clicked to watch it.
+  function showPreRaceBoard() {
+    if (raceState !== 'idle') return;
+    // Nothing to open until the player is actually ON the board. The game's own
+    // framing is "beat Professor Ice to enter the leaderboard" - the in-race HUD
+    // states it by collapsing to the two of them - so a full field here would be
+    // a list of strangers the newcomer has no standing among, on the first screen
+    // they ever see. Beating the trainer is what unlocks it.
+    if (trainer && (bestMs === null || bestMs >= trainer.timeMs)) {
+      ui.endPreRaceBoard();
+      return;
+    }
+    void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
+      if (raceState !== 'idle') return; // they started driving while it loaded
+      preRaceBoardRows = rows;
+      ui.setPreRaceBoard(rows, raceAgainst);
+    });
+  }
+
+  // Pick a new opponent off the board: their stored lap becomes the pink ghost.
+  // Pinned, because refreshRival re-picks the player one rank above on every new
+  // PB - without this, choosing an opponent would silently undo itself the moment
+  // the player improved.
+  async function raceAgainst(row: LeaderboardRow) {
+    if (raceState !== 'idle' || !row.userId) return;
+    const who = row.isUser ? playerName() : row.name;
+    const recording = await fetchGhostFor(MAP_URL, TRACK_VERSION, row.userId);
+    if (raceState !== 'idle') return; // they started driving while it loaded
+    // A row can carry a time and no ghost: scores predate ghost storage, and a
+    // blocked network answers the same way. SAY so - silently doing nothing is
+    // indistinguishable from a dead button, which is exactly how it read.
+    if (!recording) {
+      ui.flashChase(`no saved lap for ${who}`, 'own');
+      return;
+    }
+    rivalPinned = true;
+    pinnedRival = { ...row, isRival: true, isUser: false };
+    racingTrainer = false;
+    setRival(recording, who);
+    ui.flashChase(`racing ${who}`, 'rival');
+    // Re-mark the board so exactly one row is pink, and it is this one.
+    preRaceBoardRows = withPinnedRival(preRaceBoardRows);
+    ui.setPreRaceBoard(preRaceBoardRows, raceAgainst);
+  }
+
   // The pink ghost is the trainer until the player beats its flying lap, then the
   // leaderboard entry one place above. So the rival is never slower than the
   // trainer, and a fresh board or a blocked network still gives lap 1 a target.
@@ -308,6 +364,8 @@ async function init() {
   let rivalToken = 0;
 
   function refreshRival(timeMs: number | null) {
+    // A chosen opponent outranks the automatic one - see raceAgainst.
+    if (rivalPinned) return;
     const token = ++rivalToken;
     if (trainer && (timeMs === null || timeMs >= trainer.timeMs)) {
       racingTrainer = true;
@@ -388,9 +446,28 @@ async function init() {
   // markRival already tags the row directly above the user, so the filter keeps
   // them in order; it also covers the pre-trainer board, where that row is
   // Professor Ice. Runs on load and after each new best.
+  // The pink row has to name the pink cube. With a chosen opponent that isn't
+  // whoever sits one rank above any more, so the automatic mark is stripped and
+  // moved onto the pick - inserting their row when the fetch didn't include it,
+  // which it won't whenever they aren't adjacent to us in the standings.
+  function withPinnedRival(rows: LeaderboardRow[]): LeaderboardRow[] {
+    if (!pinnedRival) return rows;
+    const out = rows.map((r) =>
+      r.userId && r.userId === pinnedRival!.userId
+        ? { ...r, isRival: true }
+        : { ...r, isRival: false }
+    );
+    if (!out.some((r) => r.isRival)) {
+      out.push({ ...pinnedRival, isRival: true });
+      // Faster times first, so the board still reads top-down like a board.
+      out.sort((a, b) => (a.timeMs ?? Infinity) - (b.timeMs ?? Infinity));
+    }
+    return out;
+  }
+
   function refreshLeaderboard() {
     void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
-      ui.setLeaderboard(rows.filter((r) => r.isUser || r.isRival));
+      ui.setLeaderboard(withPinnedRival(rows).filter((r) => r.isUser || r.isRival));
     });
   }
 
@@ -426,6 +503,9 @@ async function init() {
   refreshRival(bestMs);
   // Show standings from the start (top 10 until the player has a time).
   refreshLeaderboard();
+  // ...then, while the cube is still parked, grow that same board into the whole
+  // field with its rows clickable. The first input shrinks it back.
+  showPreRaceBoard();
   // Then reconcile our best with the server (fixes local/server drift).
   void reconcileBest();
 
@@ -442,8 +522,9 @@ async function init() {
       ui.showPause();
       ui.setPauseMedals(medalTargets, bestMs);
       // Fetched per pause so it reflects any run finished since the last one.
+      // Same correction as the HUD: the pink row follows the chosen opponent.
       void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) =>
-        ui.setPauseLeaderboard(rows)
+        ui.setPauseLeaderboard(withPinnedRival(rows))
       );
     } else {
       ui.hidePause();
@@ -492,14 +573,29 @@ async function init() {
         // Green across the gate ahead on the first input - the same pop a faster
         // lap gets, read here as the lights going out.
         world.flashStartLine(true);
-        ui.hideControls();
+        // Not hidden outright on touch: the steering hint has done its job, and
+        // the drift half now gets its turn to say what it is.
+        ui.flashDriftHint();
+        driftHintUp = true;
         document.body.classList.remove('pre-race');
+        // Back to the two-row glance: mid-lap there is no reading a whole field,
+        // and the rows stop being clickable the moment they'd be a distraction.
+        ui.endPreRaceBoard();
+        refreshLeaderboard();
         showGhosts();
         trackEvent('race_start', trackSlug(MAP_URL));
         cgGameplayStart();
         // Name the goal out loud - new players otherwise never learn the pink
         // cube is their target.
         announceGoal();
+      }
+
+      // The drift hint is asking to be acted on, so the answer dismisses it -
+      // holding the half is proof it was read, and the shading has no business
+      // sitting over the road for the rest of its timeout.
+      if (driftHintUp && moveInput.drift) {
+        driftHintUp = false;
+        ui.hideControls();
       }
 
       // Physics only runs during a lap - while idle the cube stays exactly

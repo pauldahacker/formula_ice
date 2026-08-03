@@ -127,9 +127,14 @@ function isUiTarget(target: EventTarget | null): boolean {
   // Overlays count as UI wholesale: while one is up the driving handler must
   // keep its hands off, or a drag on the pause board starts the joystick and
   // preventDefault kills the scroll that was actually being asked for.
+  // .leaderboard.full is the pre-race board with pickable rows - a tap there is
+  // choosing a rival, not starting a drift. Only the grown board: the two-row
+  // HUD during a lap must stay transparent to the drift half beneath it.
   return (
     target instanceof Element &&
-    !!target.closest('button, input, a, select, label, .home, .pause, .settings, .legal')
+    !!target.closest(
+      'button, input, a, select, label, .home, .pause, .settings, .legal, .leaderboard.full'
+    )
   );
 }
 
@@ -141,6 +146,9 @@ function clamp(value: number, min: number, max: number): number {
 // exists once you already guessed to touch there teaches nobody it's a stick;
 // a dim one sitting in the thumb's resting spot is self-explanatory. It still
 // floats to wherever the thumb actually lands, which beats a fixed pivot.
+// Tried centred in the steering half: it sat in the middle of the view, blocked
+// the road, and read as an obstacle rather than a control - a thumb rests in the
+// corner, so that is where the ring belongs.
 const JOYSTICK_HOME_X = 96;
 const JOYSTICK_HOME_Y = 96;
 
@@ -190,6 +198,9 @@ function moveKnob(dx: number, dy = 0) {
   knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
 }
 
+// Always dead under the thumb. Nudging it clear of the speed gauge was tried and
+// reverted: a far-left drag drew the ring 120px right of the finger, which reads
+// far worse than the overlap it avoided - the gauge moved out of this half instead.
 function showJoystick(x: number, y: number) {
   ensureJoystickElements();
   if (!joystickEl) return;

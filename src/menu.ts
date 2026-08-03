@@ -3,7 +3,7 @@ import { loadMap, buildMap } from './map';
 import { playerName, currentUserId } from './net/identity';
 import { fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
-import type { MedalTargets } from './medals';
+import type { MedalTargets, MedalTier } from './medals';
 import { loadTrainer } from './trainer';
 import type { Trainer } from './trainer';
 import type { LeaderboardEntry } from './net/leaderboard';
@@ -70,11 +70,19 @@ function previewSvg(proj: TrackProjection, start: { x: number; z: number }): str
   );
 }
 
-function rowHtml(rank: number, name: string, timeMs: number, isMe: boolean): string {
+// `tier` is only ever passed for the player's own row - see the tier-colour
+// rules in style.css for why the colour doesn't run down the whole column.
+function rowHtml(
+  rank: number,
+  name: string,
+  timeMs: number,
+  isMe: boolean,
+  tier: MedalTier | null = null
+): string {
   return (
     `<div class="tov-row${isMe ? ' me' : ''}"><span class="tov-rank">${rank}</span>` +
     `<span class="tov-name">${escapeHtml(name)}</span>` +
-    `<span class="tov-time">${formatMs(timeMs)}</span></div>`
+    `<span class="tov-time${tier ? ` tier-${tier}` : ''}">${formatMs(timeMs)}</span></div>`
   );
 }
 
@@ -92,7 +100,14 @@ function ladderHtml(
 ): string {
   // Under a board, medals only: the board is already showing who to chase, and a
   // panel two tiles tall cannot hold ten legible rows plus five more underneath.
-  // With no board, Professor Ice leads the ladder as the one opponent there is.
+  // With no board, Professor Ice stands in as the one opponent there is.
+  //
+  // Hardest first, top to bottom: ice, gold, silver, bronze, then Professor Ice.
+  // The board above this runs fastest-at-top, and the ladder used to run the
+  // other way, so the panel held two columns of times reading in opposite
+  // directions. Reversed, every time in the panel gets faster as the eye moves
+  // up - and the trainer, whose time is slower than bronze by construction,
+  // belongs at the bottom of that column rather than the top.
   const showTrainer = !footer && trainer !== null && (bestMs === null || bestMs >= trainer.timeMs);
   const note = status ? `<div class="tov-note">${status}</div>` : '';
   // Nothing authored to chase yet: the note alone, and nothing at all under a
@@ -101,7 +116,10 @@ function ladderHtml(
   const earned = targets && bestMs !== null ? medalFor(bestMs, targets) : null;
   const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
   const goals = targets
-    ? MEDAL_ORDER.filter((t) => targets[t])
+    ? // filter() already copied the array, so reversing it can't disturb the
+      // canonical MEDAL_ORDER that every other medal strip reads.
+      MEDAL_ORDER.filter((t) => targets[t])
+        .reverse()
         .map(
           (t) =>
             `<div class="tov-row tov-goal${MEDAL_ORDER.indexOf(t) <= earnedRank ? ' won' : ''}">` +
@@ -116,7 +134,7 @@ function ladderHtml(
       `<span class="tov-name">${escapeHtml(trainer!.name)}</span>` +
       `<span class="tov-time">${formatMs(trainer!.timeMs)}</span></div>`
     : '';
-  return `<div class="tov-ladder${footer ? ' tov-footer' : ''}">${gate}${goals}${note}</div>`;
+  return `<div class="tov-ladder${footer ? ' tov-footer' : ''}">${goals}${gate}${note}</div>`;
 }
 
 // Top 10, and - when the player ranks below it - a gap then their own gold row.
@@ -125,14 +143,24 @@ function ladderHtml(
 function rowsHtml(
   rows: LeaderboardEntry[],
   mine: { rank: number; timeMs: number; name: string } | null,
-  ladder: string
+  ladder: string,
+  targets: MedalTargets | null
 ): string {
   if (rows.length === 0) return ladder;
   const me = currentUserId();
   const inTop = rows.some((r) => r.userId === me);
-  let html = rows.map((r, i) => rowHtml(i + 1, r.name, r.timeMs, r.userId === me)).join('');
+  // The ladder is right under this list, so the colour has its key on screen.
+  const tierFor = (ms: number) => (targets ? medalFor(ms, targets) : null);
+  let html = rows
+    .map((r, i) => {
+      const isMe = r.userId === me;
+      return rowHtml(i + 1, r.name, r.timeMs, isMe, isMe ? tierFor(r.timeMs) : null);
+    })
+    .join('');
   if (!inTop && mine) {
-    html += '<div class="tov-gap">···</div>' + rowHtml(mine.rank, mine.name, mine.timeMs, true);
+    html +=
+      '<div class="tov-gap">···</div>' +
+      rowHtml(mine.rank, mine.name, mine.timeMs, true, tierFor(mine.timeMs));
   }
   return html + ladder;
 }
@@ -144,6 +172,11 @@ function escapeHtml(s: string): string {
 }
 
 export function renderHome(tracks: TrackDef[]): void {
+  // The touch controls are appended to <body> by input.ts at import time, which
+  // runs BEFORE this does - so the `.home ~ .brake-pad` sibling rule that used to
+  // hide them never matched, and the REVERSE pad sat on the menu. A body class
+  // doesn't care what order anything was appended in.
+  document.body.classList.add('on-home');
   // Full-page 3D flythrough of the hovered track, behind the menu.
   const menuBg = createMenuBackground();
   // Looping menu theme (autostarts where allowed, else on first interaction).
@@ -170,10 +203,11 @@ export function renderHome(tracks: TrackDef[]): void {
   title.textContent = 'formula ice';
   home.appendChild(title);
 
-  // No PLAY button and no name field. First-time visitors are sent straight to a
-  // track and never see this page, so everyone here is a returning player: the
-  // tiles already carry their PB, rank and medals, which beats a button that
-  // opens the same track with less information. The name lives in the pause menu.
+  // No PLAY button and no name field: a tile carries its own PB, rank and medals,
+  // which beats a button that opens one of them with less information, and the
+  // name lives in the pause menu. Worth revisiting now that first-time visitors
+  // land here too - to them every tile reads the same, with no PB to tell them
+  // apart and no ranks earned yet.
   const subtitle = document.createElement('p');
   subtitle.className = 'home-subtitle';
   home.appendChild(subtitle);
@@ -229,7 +263,7 @@ export function renderHome(tracks: TrackDef[]): void {
         const ladder = ladderHtml(targets, record?.timeMs ?? null, trainer, status, rows.length > 0);
         lbEl.innerHTML =
           `<div class="tov-title">${escapeHtml(track.name)}</div>` +
-          `<div class="tov-rows${rows.length === 0 ? ' ladder' : ''}">${rowsHtml(rows, mine, ladder)}</div>`;
+          `<div class="tov-rows${rows.length === 0 ? ' ladder' : ''}">${rowsHtml(rows, mine, ladder, targets)}</div>`;
       })
       .catch(() => {});
   }
