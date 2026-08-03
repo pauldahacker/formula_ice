@@ -23,6 +23,11 @@
 
 :root {
   color-scheme: dark;
+  /* iPhone landscape puts the Dynamic Island on one SIDE, over the leftmost track
+     tile and the joystick's label. Zero everywhere else, so these are free. */
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
 }
 
 html,
@@ -941,7 +946,7 @@ body.is-paused .leaderboard {
 .top-bar {
   position: fixed;
   top: 16px;
-  left: 16px;
+  left: calc(16px + var(--safe-l));
   z-index: 50; /* above .home (40) so the buttons stay clickable on the menu */
   display: flex;
   gap: 8px;
@@ -2139,15 +2144,13 @@ body.photo-mode #loading {
     font-size: 11px;
   }
 
-  /* Right column, under the board and above the pad - NOT the timer's band, where
-     two instruments of different size and baseline read as one broken group.
-     It sat below the pause button on the left until the left half turned out to be
-     the steering thumb's: the ring floats to wherever the finger lands, so anything
-     parked there gets covered. The drift half spawns no widget, so nothing can. */
+  /* Under the pause button. Portrait only, in practice - the landscape block below
+     lifts it into the top band, which portrait cannot do because its timer is
+     centred on a 390px screen and reaches back to x114. */
   .speed {
     top: 82px;
-    right: 16px;
-    left: auto;
+    left: calc(16px + var(--safe-l));
+    right: auto;
     bottom: auto;
     margin-block: 0;
     /* The ring reaches 60px past the centre line, so on a narrow portrait phone the
@@ -2178,7 +2181,7 @@ body.photo-mode #loading {
   body.pre-race .leaderboard {
     display: flex;
     top: 10px;
-    right: 8px;
+    right: calc(8px + var(--safe-r));
     width: min(184px, 52vw);
     padding: 6px;
     font-size: 11px;
@@ -2187,8 +2190,8 @@ body.photo-mode #loading {
   /* The minimap 46vh was dodging is hidden on touch, so the pad's line is the only
      real limit - and vh counts toolbars that the pad's bottom offset does not. */
   .leaderboard.full {
-    max-height: min(360px, calc(100vh - 126px));
-    max-height: min(360px, calc(100dvh - 126px));
+    max-height: min(360px, calc(100vh - 116px));
+    max-height: min(360px, calc(100dvh - 116px - var(--safe-b)));
   }
 
   /* Two wrapped lines of button ate as much height as the rows did on a short screen. */
@@ -2356,6 +2359,27 @@ body.photo-mode #loading {
     font-size: clamp(12px, min(2.6vh, 3.6vw), 18px);
   }
 
+  /* The touch hint is two bare spans, not .controls-groups - and .controls-hint
+     itself stays at true viewport coords so its half-and-half split line keeps
+     agreeing with input.ts's innerWidth / 2. Each label is placed on its own. */
+
+  /* Follows the ring, which parks at 96px PLUS the notch. */
+  .touch-steer {
+    left: calc(96px + var(--safe-l));
+  }
+
+  /* Centred in its half again, now that the dial has left this side. */
+  .touch-drift {
+    right: var(--safe-r);
+  }
+
+  /* Before the lights the board is the taller pick-a-rival panel, and it reaches
+     down past this label's line - so here it clears the board, not the dial:
+     184px of board, its 8px offset, and 8px of daylight. */
+  body.pre-race .touch-drift {
+    right: calc(200px + var(--safe-r));
+  }
+
   /* The drift half, shaded. A line between two labels says the screen is split;
      it doesn't say the right side is a button. Darkening the half you're being
      told to hold makes it read as a surface to press. Goes with the hint, so it
@@ -2403,23 +2427,21 @@ body.photo-mode #loading {
   .leaderboard {
     display: flex;
     top: 10px;
-    right: 10px;
+    right: calc(10px + var(--safe-r));
     width: min(240px, calc(50vw - 100px));
     padding: 6px;
     font-size: 12px;
   }
 
-  /* Right edge, top to bottom: board, gauge, brake - stacked on ONE centre line
-     and anchored to the bottom rather than to 50%. Centring the gauge on the
-     viewport put it a different distance from the brake at every screen height,
-     and at 320px tall the two actually overlapped. Same right offset for both:
-     the pad is content-box, so its 92px plus 2px borders renders at 96 - exactly
-     the gauge's width once it shrinks to 96 to clear the board. */
-  /* Smaller in landscape, where there are only 375px of height to share: at 112
-     the dial's lower edge came within 25px of the parked joystick's ring and read
-     as touching it. At 96 that gap is 41px. */
+  /* Top band, immediately right of the pause button. It spent a while in the right
+     column instead, to stay clear of the steering ring - but the drift thumb RESTS
+     on that half, so the dial was under a finger exactly while being read. One that
+     is occasionally covered beats one that is covered by default; and the top band
+     is the least reachable strip of this half, since a thumb rests low. */
   .speed {
     transform: none;
+    top: 16px;
+    left: calc(80px + var(--safe-l));
     width: 96px;
     height: 96px;
   }
@@ -2437,8 +2459,8 @@ body.photo-mode #loading {
     /* Top-anchored, so the height of the message can't push it back up into the
        timer the way centring on a percentage did. */
     transform: translateX(-50%);
-    /* 100vw - 280px keeps 140px of daylight either side, which clears the gauge
-       column now sitting 112px in from the right, at any phone width. */
+    /* The gauge is up in the top band now, so this clears it by hanging BELOW it
+       rather than by narrowing; 100vw - 280px is just the board on the right. */
     max-width: min(78vw, 288px, calc(100vw - 280px));
   }
 
@@ -2457,8 +2479,8 @@ body.photo-mode #loading {
   .brake-pad {
     width: 62px;
     height: 62px;
-    right: 24px;
-    bottom: 30px;
+    right: calc(24px + var(--safe-r));
+    bottom: calc(24px + var(--safe-b));
     font-size: 10px;
   }
 
@@ -2640,13 +2662,13 @@ body.photo-mode #loading {
    at all (see below). That alone is worth ~30px of tile, and the privacy link in
    the corner is worth another 14. 123px cubes at 844x390 become 138px. */
 @media (orientation: landscape) and (max-height: 480px) {
-  /* No clearance above the title, and 30px kept at the foot for the privacy link,
-     which sits out of flow in the corner (22px of link, 4px below it, 6px of
+  /* No clearance above the title, and 32px kept at the foot for the privacy link,
+     which sits out of flow below the grid (22px of link, 4px below it, 6px of
      daylight): in flow it would cost the same height AND a gap. The strip has to
      stay - on a 667x375 phone the grid is wider than the gap to the link, so it is
      the only thing keeping the two apart. */
   .home {
-    padding: 6px 12px 32px;
+    padding: 6px calc(12px + var(--safe-r)) calc(32px + var(--safe-b)) calc(12px + var(--safe-l));
     gap: 4px;
   }
 
@@ -2657,7 +2679,7 @@ body.photo-mode #loading {
     position: fixed;
     left: 50%;
     transform: translateX(-50%);
-    bottom: 4px;
+    bottom: calc(4px + var(--safe-b));
   }
 
   /* The title shares the top band with the settings button now, so it is kept
@@ -2691,8 +2713,11 @@ body.photo-mode #loading {
    e.g. 667x375) keep the 3x2 above - there, five across only makes the cubes
    smaller. */
 @media (orientation: landscape) and (max-height: 430px) and (min-aspect-ratio: 2/1) {
+  /* Same footer strip as the 3x2 block, plus the notch: this is the aspect ratio a
+     modern iPhone lands on in landscape, so the Dynamic Island is over the first
+     tile unless the row is inset out of its way. */
   .home {
-    padding: 6px 12px 30px;
+    padding: 6px calc(12px + var(--safe-r)) calc(30px + var(--safe-b)) calc(12px + var(--safe-l));
     gap: 16px;
   }
 

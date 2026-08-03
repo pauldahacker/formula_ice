@@ -165,8 +165,10 @@ function ensureJoystickElements() {
 
 function parkJoystick() {
   if (!joystickEl) return;
-  joystickEl.style.left = `${JOYSTICK_HOME_X - JOYSTICK_RADIUS}px`;
-  joystickEl.style.top = `${globalThis.innerHeight - JOYSTICK_HOME_Y - JOYSTICK_RADIUS}px`;
+  // env(), not a measured number: on an iPhone in landscape the notch sits over
+  // this corner, and the parked ring has to clear it. Zero on every other device.
+  joystickEl.style.left = `calc(${JOYSTICK_HOME_X - JOYSTICK_RADIUS}px + env(safe-area-inset-left, 0px))`;
+  joystickEl.style.top = `calc(${globalThis.innerHeight - JOYSTICK_HOME_Y - JOYSTICK_RADIUS}px - env(safe-area-inset-bottom, 0px))`;
   joystickEl.classList.add('idle');
   joystickEl.classList.remove('coasting');
   moveKnob(0);

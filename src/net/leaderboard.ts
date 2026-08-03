@@ -4,6 +4,7 @@
 import type { GhostRecording } from '../ghost';
 import { encodeGhost, decodeGhost } from './ghostcodec';
 import { authFields, currentUserId } from './identity';
+import { PHYSICS_TIMESTEP } from '../constants';
 
 const BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 // Publishable key (legacy name: anon key). Public on purpose - RLS gates it.
@@ -114,6 +115,16 @@ export async function fetchMyBest(
 // Any player's stored lap on a track, to watch from the pre-race board. Same
 // row fetchMyBest reads, just someone else's - the ghost is already keyed by
 // (track, version, user) because racing the rival needs exactly that.
+// A ghost is one frame per physics step of the lap it belongs to, so its length
+// and its time have to agree. One stored recording covers 0.5s of an 11.5s lap -
+// raced, it vanished a blink after the lights, which reads as "no ghost at all"
+// rather than as a bug. Half the expected length is far below any real lap and
+// far above this, so a truncated recording counts as no recording.
+function ghostMatchesLap(ghost: GhostRecording, timeMs: number): boolean {
+  const expectedSteps = timeMs / 1000 / PHYSICS_TIMESTEP;
+  return ghost.frames.length >= expectedSteps * 0.5;
+}
+
 export async function fetchGhostFor(
   mapUrl: string,
   trackVersion: number,
@@ -121,16 +132,18 @@ export async function fetchGhostFor(
 ): Promise<GhostRecording | null> {
   if (!leaderboardEnabled()) return null;
   const q = new URLSearchParams({
-    select: 'ghosts(blob)',
+    select: 'time_ms,ghosts(blob)',
     track_slug: `eq.${trackSlug(mapUrl)}`,
     track_version: `eq.${trackVersion}`,
     user_id: `eq.${userId}`,
     limit: '1',
   });
-  const blob = (await restGet(`scores?${q}`))[0]?.ghosts?.blob;
+  const row = (await restGet(`scores?${q}`))[0];
+  const blob = row?.ghosts?.blob;
   if (!blob) return null;
   const ghost = decodeGhost(blob);
-  return ghost.frames.length > 0 ? ghost : null;
+  if (ghost.frames.length === 0 || !ghostMatchesLap(ghost, row.time_ms)) return null;
+  return ghost;
 }
 
 // This player's standing on a track for the home page: their rank (how many
@@ -193,20 +206,26 @@ export async function fetchRival(
     track_slug: `eq.${trackSlug(mapUrl)}`,
     track_version: `eq.${trackVersion}`,
     order: 'time_ms.desc',
-    limit: '1',
+    // Was 1. A truncated recording used to cost the player their rival entirely;
+    // now the search falls through to the next faster lap that has a usable one.
+    limit: '5',
   });
   // With a time: the player just above (immediately faster). Without one (no PB
   // yet): the slowest player on the board, so a newcomer always has a target.
   // time_ms is an integer column, so round - PostgREST rejects a decimal (400).
   if (myTimeMs !== null) q.set('time_ms', `lt.${Math.round(myTimeMs)}`);
   const rows = await restGet(`scores?${q}`);
-  const r = rows[0];
-  const blob = r?.ghosts?.blob;
-  if (!blob) return null;
-  return {
-    entry: { userId: r.user_id, name: playerNameOf(r), timeMs: r.time_ms, verified: r.verified },
-    ghost: decodeGhost(blob),
-  };
+  for (const r of rows) {
+    const blob = r?.ghosts?.blob;
+    if (!blob) continue;
+    const ghost = decodeGhost(blob);
+    if (!ghostMatchesLap(ghost, r.time_ms)) continue;
+    return {
+      entry: { userId: r.user_id, name: playerNameOf(r), timeMs: r.time_ms, verified: r.verified },
+      ghost,
+    };
+  }
+  return null;
 }
 
 // The whole board, for browsing on the pause screen. With a trainer, the board
