@@ -23,8 +23,9 @@ export type GameUI = {
   setPreRaceBoard(rows: LeaderboardRow[], onPick: (row: LeaderboardRow) => void): void;
   // Hand the corner back to the two-row HUD (the race has started).
   endPreRaceBoard(): void;
-  // The full, scrollable board shown while paused (empty array hides it).
-  setPauseLeaderboard(rows: LeaderboardRow[]): void;
+  // The full, scrollable board shown while paused (empty array hides it). Rows
+  // carrying a stored lap are clickable when onPick is given, same as pre-race.
+  setPauseLeaderboard(rows: LeaderboardRow[], onPick?: (row: LeaderboardRow) => void): void;
   // Medal ladder above the pause board; null targets hide the strip entirely.
   setPauseMedals(targets: MedalTargets | null, bestMs: number | null): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
@@ -72,6 +73,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // name from playerName() at render time rather than from the stored row.
   let lastRows: LeaderboardRow[] = [];
   let pauseRows: LeaderboardRow[] = [];
+  let pausePick: ((row: LeaderboardRow) => void) | null = null;
   // Medal targets for this track, handed over with the pause medal strip. Kept so
   // the pause board can colour the player's own time by the tier it earned.
   let pauseTargets: MedalTargets | null = null;
@@ -110,7 +112,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // The HUD board is a two-row glance mid-corner, and the pre-race one is for
   // picking a rival - neither is asking what a lap was worth.
   function pauseRowsHtml(rows: LeaderboardRow[]): string {
-    return rowsHtml(rows, false, false, true);
+    return rowsHtml(rows, false, !!pausePick, true);
   }
 
   function renderLeaderboard() {
@@ -323,6 +325,16 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   pauseNav.append(jumpTopBtn, jumpMeBtn);
   // No heading: it would push the rows down and make pausing look like the
   // standings jumped. The rows must land exactly where the HUD's were.
+  // Same gesture as the pre-race board: a row with a stored lap becomes the pink
+  // ghost. The jump buttons live in pauseNav, so they never reach this.
+  pauseBoardRows.addEventListener('click', (e) => {
+    if (!pausePick) return;
+    const rowEl = (e.target as HTMLElement).closest('.lb-row') as HTMLElement | null;
+    if (!rowEl) return;
+    const row = pauseRows[Number(rowEl.dataset.i)];
+    if (row?.userId && row.timeMs !== null) pausePick(row);
+  });
+
   pauseBoard.append(pauseBoardRows, pauseNav);
   pauseEl.appendChild(pauseBoard);
 
@@ -544,8 +556,9 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // row field is aliens; the rank above you is a race.
       jumpToOwnRow();
     },
-    setPauseLeaderboard(rows: LeaderboardRow[]) {
+    setPauseLeaderboard(rows: LeaderboardRow[], onPick?: (row: LeaderboardRow) => void) {
       pauseRows = rows;
+      pausePick = onPick ?? null;
       pauseBoard.classList.toggle('hidden', rows.length === 0);
       if (rows.length === 0) return;
       pauseBoardRows.innerHTML = pauseRowsHtml(rows);
@@ -607,6 +620,18 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     flashChase(text: string, kind: 'rival' | 'own') {
       chaseEl.textContent = text;
       chaseEl.className = `chase-hint ${kind}`;
+      // Picking a rival fires this line while the keyboard hint is still up, and
+      // that hint is an opaque-enough plate later in the DOM - centred, the line
+      // was simply painted over. It hangs below the plate instead, measured
+      // rather than guessed at a breakpoint because the panel's height comes from
+      // its own content. Touch has no plate (bare labels down by the joystick),
+      // and there its box spans the whole viewport, so it keeps the centred row.
+      const hintBottom =
+        isTouch || controlsEl.classList.contains('hidden')
+          ? 0
+          : controlsEl.getBoundingClientRect().bottom;
+      chaseEl.classList.toggle('under-hint', hintBottom > 0);
+      chaseEl.style.top = hintBottom > 0 ? `${hintBottom + 16}px` : '';
       // Shorter on touch: it's second in a queue there, so its dwell is time the
       // name prompt behind it is still waiting to be seen.
       flashCallout(chaseEl, isTouch ? 2800 : 3500);

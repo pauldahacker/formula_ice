@@ -36,7 +36,7 @@ body {
   padding: 0;
   height: 100%;
   overflow: hidden;
-  font-family: 'Stalinist One', system-ui, sans-serif;
+  font-family: 'Rubik Dirt', system-ui, sans-serif;
   /* CrazyGames mobile requirement: never let a drag select page text/UI. */
   -webkit-user-select: none;
   -moz-user-select: none;
@@ -180,8 +180,9 @@ textarea {
   border-radius: 0;
   image-rendering: pixelated;
   box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.55);
-  /* Rubik Dirt, not the UI's Stalinist One: names and times are dense tabular
-     data, and a display face runs so wide it ellipsised "Guest-61832". */
+  /* Kept explicit even though the body carries Rubik Dirt now: names and times
+     are dense tabular data, so the monospace fallbacks behind it matter here in
+     a way they don't for the rest of the UI. */
   font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
@@ -391,6 +392,13 @@ textarea {
 
 .chase-hint.show {
   opacity: 1;
+}
+
+/* Set by ui.ts when the line has to clear the controls plate: it hangs from a
+   measured pixel top then, so the vertical half it is centred on would put it
+   back under the panel it just cleared. */
+.chase-hint.under-hint {
+  transform: translateX(-50%);
 }
 
 .chase-hint.rival {
@@ -946,7 +954,9 @@ body.is-paused .leaderboard {
 .top-bar {
   position: fixed;
   top: 16px;
-  left: calc(16px + var(--safe-l));
+  /* Not inset for the notch: measured on an iPhone, the corner above the Dynamic
+     Island is clear, and the inset only pushed the button off the corner. */
+  left: 16px;
   z-index: 50; /* above .home (40) so the buttons stay clickable on the menu */
   display: flex;
   gap: 8px;
@@ -1402,6 +1412,9 @@ body.photo-mode #loading {
 /* Wraps rather than ellipsising: .tov-rows scrolls now, so a two-line title on
    an unusually long name costs a row of scroll instead of clipping the name. */
 .tov-title {
+  /* The one line here that names a place rather than reporting a number, so it
+     keeps the display face while the rows below stay in the body's Rubik Dirt. */
+  font-family: 'Stalinist One', system-ui, sans-serif;
   font-size: 16px;
   margin-bottom: 6px;
   color: #cfe8ff;
@@ -1649,8 +1662,12 @@ body.photo-mode #loading {
 /* Two lines are always reserved, whether the name needs them or not: a name that
    wraps (Try Not To Drift) would otherwise be a whole line taller than the rest
    and push its own medals off the bottom of the square. */
+/* Sized for Rubik Dirt, which is a rough display face: its distressed edges eat
+   the small sizes the old UI font read fine at, so the whole label stack is a
+   few px up from where it sat. The drawing yields the difference (.track-thumb
+   flexes), which is the same trade the reserved lines already make. */
 .track-name {
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.15;
   min-height: 2.3em;
   /* The map yields, never the name: squeezed below its reserved line the text
@@ -1669,7 +1686,7 @@ body.photo-mode #loading {
   /* Same as .track-name: the drawing is what gives ground on a short tile. */
   flex-shrink: 0;
   gap: 2px;
-  font-size: 12px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: #17546b;
 }
@@ -1769,19 +1786,25 @@ body.photo-mode #loading {
    rank, medals) that does not shrink with the tile, so on a phone it ate the map
    drawing the tile exists to show. Below this size the labels give ground first. */
 @media (max-width: 640px), (max-height: 700px) {
+  /* A smaller step up than the desktop tile takes: at ~120px square the label
+     stack is already most of the tile, and every px it gains comes straight off
+     the drawing - which at this size is down to a smudge as it is. */
   .track-name {
-    font-size: 12px;
+    font-size: 13px;
     /* One line reserved instead of two - a wrapped name costs a little height
        here rather than a fixed tax on every tile. */
     min-height: 1.2em;
   }
 
   .track-best {
-    font-size: 11px;
+    font-size: 12px;
+    /* Pinned rather than left to Rubik Dirt's ~1.7em line box, which was
+       charging the map half a line of empty air per size step. */
+    line-height: 1.25;
   }
 
   .track-rank {
-    font-size: 9px;
+    font-size: 10px;
     height: 1.2em;
   }
 
@@ -1799,14 +1822,16 @@ body.photo-mode #loading {
 /* Deliberately quiet: the map and the name lead, the PB follows, and the rank is
    detail you look for rather than something competing for the glance. */
 .track-rank {
-  font-size: 10px;
+  font-size: 12px;
   /* Fixed, not a minimum: an empty row honours min-height but a filled one draws
      taller, which left the ranked tile's map 3px shorter than the others. */
   height: 1.5em;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   color: #2a6b85;
-  opacity: 0.7;
+  /* Quiet by colour alone now - at 0.7 the rough face was greying itself out on
+     top of a colour already chosen to sit back. */
+  opacity: 0.85;
 }
 
 .music {
@@ -2441,7 +2466,8 @@ body.photo-mode #loading {
   .speed {
     transform: none;
     top: 16px;
-    left: calc(80px + var(--safe-l));
+    /* Pinned to the button beside it, so it tracks that one's offset, not the notch. */
+    left: 80px;
     width: 96px;
     height: 96px;
   }
@@ -2556,9 +2582,8 @@ body.photo-mode #loading {
     gap: 3px;
   }
 
-
   .track-best {
-    font-size: 11px;
+    font-size: 12px;
   }
 
   /* Compact top-10 so the panel keeps fitting beside the tiles instead of

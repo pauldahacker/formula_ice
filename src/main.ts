@@ -159,6 +159,8 @@ async function init() {
   let pinnedRival: LeaderboardRow | null = null;
   // The rows currently on the pre-race board, so picking one can re-mark them.
   let preRaceBoardRows: LeaderboardRow[] = [];
+  // Ditto for the pause board, which is pickable too.
+  let pauseBoardRows: LeaderboardRow[] = [];
   // Name over the pink cube: what showGhosts actually put there, which differs
   // from rivalName on lap 1 (Professor Ice paces it regardless of who the rival is).
   let shownRivalName: string | null = null;
@@ -258,8 +260,9 @@ async function init() {
 
   // Shared by the pause bar's restart icon and the result screen's button.
   // A function declaration so the top bar (built earlier) can reference it.
+  // No gameplayStop here: a restart puts the cube back on the same line of the
+  // same track, which is still gameplay. Only leaving for the menu ends it.
   function restartRace() {
-    if (raceState === 'running') cgGameplayStop();
     resetPlayer(player, playerState, mapData.start, camera);
     mapSystem.reset();
     settleCube();
@@ -344,11 +347,16 @@ async function init() {
   // Pinned, because refreshRival re-picks the player one rank above on every new
   // PB - without this, choosing an opponent would silently undo itself the moment
   // the player improved.
+  // Pickable from the start line and from the pause board mid-lap. Both ghosts
+  // replay against elapsed lap time, so a swap mid-run just moves the pink cube
+  // to where the new opponent was at this point in THEIR lap.
+  const canPickRival = () => raceState === 'idle' || paused;
+
   async function raceAgainst(row: LeaderboardRow) {
-    if (raceState !== 'idle' || !row.userId) return;
+    if (!canPickRival() || !row.userId) return;
     const who = row.isUser ? playerName() : row.name;
     const recording = await fetchGhostFor(MAP_URL, TRACK_VERSION, row.userId);
-    if (raceState !== 'idle') return; // they started driving while it loaded
+    if (!canPickRival()) return; // they started driving while it loaded
     // A row can carry a time and no ghost: scores predate ghost storage, and a
     // blocked network answers the same way. SAY so - silently doing nothing is
     // indistinguishable from a dead button, which is exactly how it read.
@@ -361,9 +369,14 @@ async function init() {
     racingTrainer = false;
     setRival(recording, who);
     ui.flashChase(`racing ${who}`, 'rival');
-    // Re-mark the board so exactly one row is pink, and it is this one.
-    preRaceBoardRows = withPinnedRival(preRaceBoardRows);
-    ui.setPreRaceBoard(preRaceBoardRows, raceAgainst);
+    // Re-mark whichever board is open so exactly one row is pink, and it is this
+    // one. Paused, the pre-race board is long gone and its board is the live one.
+    if (paused) {
+      ui.setPauseLeaderboard(withPinnedRival(pauseBoardRows), raceAgainst);
+    } else {
+      preRaceBoardRows = withPinnedRival(preRaceBoardRows);
+      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst);
+    }
   }
 
   // The pink ghost is the trainer until the player beats its flying lap, then the
@@ -462,16 +475,19 @@ async function init() {
   // Professor Ice. Runs on load and after each new best.
   // The pink row has to name the pink cube. With a chosen opponent that isn't
   // whoever sits one rank above any more, so the automatic mark is stripped and
-  // moved onto the pick - inserting their row when the fetch didn't include it,
-  // which it won't whenever they aren't adjacent to us in the standings.
-  function withPinnedRival(rows: LeaderboardRow[]): LeaderboardRow[] {
+  // moved onto the pick - marked in place, at the rank they actually hold.
+  // `insertIfMissing` is only for the two-row touch HUD, which is a "you and your
+  // target" pair rather than a board: with no ranking around it there is no
+  // position to preserve, and without the row it would show one lonely line. On a
+  // real board an injected row is a duplicate sitting at the wrong rank.
+  function withPinnedRival(rows: LeaderboardRow[], insertIfMissing = false): LeaderboardRow[] {
     if (!pinnedRival) return rows;
     const out = rows.map((r) =>
       r.userId && r.userId === pinnedRival!.userId
         ? { ...r, isRival: true }
         : { ...r, isRival: false }
     );
-    if (!out.some((r) => r.isRival)) {
+    if (insertIfMissing && !out.some((r) => r.isRival)) {
       out.push({ ...pinnedRival, isRival: true });
       // Faster times first, so the board still reads top-down like a board.
       out.sort((a, b) => (a.timeMs ?? Infinity) - (b.timeMs ?? Infinity));
@@ -479,9 +495,14 @@ async function init() {
     return out;
   }
 
+  // Touch keeps the two-row HUD (you + rival) - a phone has no room beside the
+  // timer for ten names. Everywhere else the full window comes back: the nine
+  // ranked above you plus your own row, backfilled from below near the top.
   function refreshLeaderboard() {
     void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
-      ui.setLeaderboard(withPinnedRival(rows).filter((r) => r.isUser || r.isRival));
+      const compact = window.matchMedia('(pointer: coarse)').matches;
+      const marked = withPinnedRival(rows, compact);
+      ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked);
     });
   }
 
@@ -525,8 +546,10 @@ async function init() {
 
   function togglePause() {
     paused = !paused;
-    // Only report a gameplay break while a run is actually in progress.
-    if (raceState === 'running') (paused ? cgGameplayStop : cgGameplayStart)();
+    // Every pause is a gameplay break now, lap in progress or not: gameplay runs
+    // from the moment the track is up, so pausing at the start screen is as much
+    // an interruption as pausing mid-lap.
+    (paused ? cgGameplayStop : cgGameplayStart)();
     music.setPaused(paused);
     sfx.setPaused(paused);
     topBar.setPaused(paused);
@@ -537,9 +560,10 @@ async function init() {
       ui.setPauseMedals(medalTargets, bestMs);
       // Fetched per pause so it reflects any run finished since the last one.
       // Same correction as the HUD: the pink row follows the chosen opponent.
-      void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) =>
-        ui.setPauseLeaderboard(withPinnedRival(rows))
-      );
+      void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
+        pauseBoardRows = rows;
+        ui.setPauseLeaderboard(withPinnedRival(rows), raceAgainst);
+      });
     } else {
       ui.hidePause();
     }
@@ -598,7 +622,6 @@ async function init() {
         refreshLeaderboard();
         showGhosts();
         trackEvent('race_start', trackSlug(MAP_URL));
-        cgGameplayStart();
         // Name the goal out loud - new players otherwise never learn the pink
         // cube is their target.
         announceGoal();
@@ -761,6 +784,13 @@ async function init() {
   // the tab is hidden, so a backgrounded load reported minutes of "loading" to
   // CrazyGames instead of the second or so it actually takes.
   cgLoadingStop();
+  // Gameplay starts HERE, at the parked cube, not at the first input that drops
+  // the lights: the track is built, the controls are live, and from CrazyGames'
+  // side the player is in the game. Their loader takes the first gameplayStart as
+  // the end of the initial download it measures against the 50MB cap, and it has
+  // no way to press a key - gated behind input, the event simply never fired for
+  // them ("first gameplay start: no" in the portal's checks).
+  cgGameplayStart();
 
   requestAnimationFrame(() => {
     updateSize();
