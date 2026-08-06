@@ -28,7 +28,10 @@ export const DEFAULT_BINDINGS: KeyBindings = {
   back: 'KeyS',
   left: 'KeyA',
   right: 'KeyD',
-  drift: 'ShiftLeft',
+  // Space, not Shift: it's the handbrake every driving game trains you to reach
+  // for, it's the one key the thumb has free while the left hand holds WASD, and
+  // repeated taps on it can't trip Windows' Sticky Keys the way Shift can.
+  drift: 'Space',
 };
 const BINDINGS_KEY = 'webcube.keyBindings';
 
@@ -74,6 +77,7 @@ export function keyLabel(code: string): string {
     AltRight: 'Alt',
     Space: 'Space',
     Enter: 'Enter',
+    Escape: 'Esc',
   };
   return named[code] ?? code;
 }

@@ -324,7 +324,11 @@ export async function fetchLeaderboardAround(
   if (!leaderboardEnabled()) return [];
   const base = `${BASE}/rest/v1/scores`;
   const auth = { apikey: KEY!, authorization: `Bearer ${KEY}` };
-  const select = 'time_ms,players(display_name)';
+  // user_id comes along so main.ts can recognise a CHOSEN rival in this window:
+  // without it every row here was anonymous, the pinned-rival match never hit,
+  // and picking someone off the pre-race board lost its pink row the moment the
+  // in-race HUD took the corner back.
+  const select = 'user_id,time_ms,players(display_name)';
   try {
     // Exclude our own server row: we inject the canonical own-row below, so a
     // stale copy (e.g. the just-beaten PB before its upsert lands) can't double up.
@@ -345,7 +349,13 @@ export async function fetchLeaderboardAround(
       const total = parseCount(res.headers.get('content-range')) ?? slowestFirst.length;
       // slowestFirst[0] is last place (rank = total); reverse to display ascending.
       const rows: LeaderboardRow[] = slowestFirst
-        .map((r, i) => ({ rank: total - i, name: playerNameOf(r), timeMs: r.time_ms, isUser: false }))
+        .map((r, i) => ({
+          rank: total - i,
+          name: playerNameOf(r),
+          timeMs: r.time_ms,
+          isUser: false,
+          userId: r.user_id,
+        }))
         .reverse();
       rows.push({ rank: null, name: myName, timeMs: null, isUser: true });
       markRival(rows);
@@ -365,7 +375,13 @@ export async function fetchLeaderboardAround(
     const myRank = totalAbove + 1;
 
     const rows: LeaderboardRow[] = aboveRaw
-      .map((r, i) => ({ rank: totalAbove - i, name: playerNameOf(r), timeMs: r.time_ms, isUser: false }))
+      .map((r, i) => ({
+        rank: totalAbove - i,
+        name: playerNameOf(r),
+        timeMs: r.time_ms,
+        isUser: false,
+        userId: r.user_id,
+      }))
       .reverse();
     rows.push({ rank: myRank, name: myName, timeMs: t, isUser: true });
 
@@ -379,7 +395,9 @@ export async function fetchLeaderboardAround(
       { headers: auth }
     );
     const tieRaw = tieRes.ok ? ((await tieRes.json()) as any[]) : [];
-    tieRaw.forEach((r) => rows.push({ rank: myRank, name: playerNameOf(r), timeMs: t, isUser: false }));
+    tieRaw.forEach((r) =>
+      rows.push({ rank: myRank, name: playerNameOf(r), timeMs: t, isUser: false, userId: r.user_id })
+    );
 
     // Too few above to fill the window? Backfill with the players just below.
     // Their rank counts everyone faster-or-tied above them (us + any siblings).
@@ -393,7 +411,13 @@ export async function fetchLeaderboardAround(
         const belowRaw = (await belowRes.json()) as any[];
         const belowBase = myRank + tieRaw.length + 1; // rank of the first row below
         belowRaw.forEach((r, j) => {
-          rows.push({ rank: belowBase + j, name: playerNameOf(r), timeMs: r.time_ms, isUser: false });
+          rows.push({
+            rank: belowBase + j,
+            name: playerNameOf(r),
+            timeMs: r.time_ms,
+            isUser: false,
+            userId: r.user_id,
+          });
         });
       }
     }

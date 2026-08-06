@@ -218,11 +218,15 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       `<div class="controls-group">` +
       `<span class="controls-label">to drift</span>` +
       `<div class="controls-row">` +
-      `${keyHtml(kb.drift)}<span class="controls-label">/</span>${keyHtml('Enter')}</div>` +
+      // The bound key (Space by default) then Shift, which is the one players
+      // arrive with from other racers. Enter drifts too but stays unadvertised:
+      // three glyphs made this row wider than the WASD block beside it.
+      `${keyHtml(kb.drift)}<span class="controls-label">/</span>${keyHtml('ShiftLeft')}</div>` +
       `</div>` +
       `</div>` +
       `<div class="controls-row controls-pause">` +
-      `${keyHtml('Space')}<span class="controls-label">to pause</span></div>`;
+      `${keyHtml('Escape')}<span class="controls-label">/</span>${keyHtml('KeyP')}` +
+      `<span class="controls-label">to pause</span></div>`;
   // PC only: with auto-accelerate enabled (home settings), the forward key
   // above is optional and the hint should say why.
   const autoNoteEl = document.createElement('span');

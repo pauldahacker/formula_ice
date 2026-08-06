@@ -354,8 +354,8 @@ export function renderHome(tracks: TrackDef[]): void {
 // In-game top-left controls. While driving only the pause button is up; pausing
 // slides out the rest (restart, settings, home) so a lap is never framed by a
 // row of icons. The mutes live in the settings panel now - paused, the choice is
-// between three actions, not five toggles. Returns a handle so Space (which also
-// toggles pause) can keep the icon in sync.
+// between three actions, not five toggles. Returns a handle so the pause KEYS
+// (Esc / P) can keep the icon in sync.
 export type TopBarHandlers = {
   onPause: () => void;
   onRestart: () => void;
@@ -370,7 +370,8 @@ export function createTopBar(h: TopBarHandlers): TopBar {
   const bar = document.createElement('div');
   bar.className = 'top-bar';
 
-  // `.blur()` after each click so Space (pause) doesn't re-trigger it while driving.
+  // `.blur()` after each click so Space or Enter (both drift keys) don't re-fire
+  // the button they left focused the moment the player reaches for a handbrake.
   // `icon` is trusted inline SVG from icons.ts, never user input.
   function makeButton(className: string, icon: string, onClick: () => void): HTMLButtonElement {
     const btn = document.createElement('button');

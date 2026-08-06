@@ -7,6 +7,10 @@ const CONTACT = 'paul2mascarel@gmail.com';
 
 const UPDATED = 'August 2026';
 
+// False in the Y8 build, which ships without the CrazyGames SDK (vite.config.ts).
+// A privacy notice describing an SDK that isn't in the build would simply be wrong.
+declare const __CG_SDK__: boolean;
+
 const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'What is stored on your device',
@@ -25,12 +29,16 @@ const SECTIONS: { heading: string; body: string[] }[] = [
       'You are never asked for your email, your location, or any account details, and none are stored. Like every web server, ours receives your IP address with each request; it is not used to identify you.',
     ],
   },
-  {
-    heading: 'Playing on CrazyGames',
-    body: [
-      'On CrazyGames, their SDK runs inside the game and is told when a lap starts and stops and how long the game took to load. Their own privacy policy applies there as well as this one.',
-    ],
-  },
+  ...(__CG_SDK__
+    ? [
+        {
+          heading: 'Playing on CrazyGames',
+          body: [
+            'On CrazyGames, their SDK runs inside the game and is told when a lap starts and stops and how long the game took to load. Their own privacy policy applies there as well as this one.',
+          ],
+        },
+      ]
+    : []),
   {
     heading: 'What is not implemented',
     body: [

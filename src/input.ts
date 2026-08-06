@@ -19,17 +19,20 @@ let KEY_FORWARD = ['KeyW', 'ArrowUp', 'ch:w'];
 let KEY_BACK = ['KeyS', 'ArrowDown', 'ch:s'];
 let KEY_LEFT = ['KeyA', 'ArrowLeft', 'ch:a'];
 let KEY_RIGHT = ['KeyD', 'ArrowRight', 'ch:d'];
-let KEY_DRIFT = ['ShiftLeft', 'ShiftRight', 'Enter'];
+// Space drifts, it does not pause: players kept reaching for it mid-corner as
+// the handbrake every other driving game puts there. Pause moved to Esc/P.
+let KEY_DRIFT = ['Space', 'ShiftLeft', 'ShiftRight', 'Enter'];
 let DRIVING_KEYS = [...KEY_FORWARD, ...KEY_BACK, ...KEY_LEFT, ...KEY_RIGHT, ...KEY_DRIFT];
 
-// The first code of each list is the rebindable one (settings on the home
-// page); arrows, labeled letters, right Shift and Enter stay fixed alternates.
+// The first code of each list is the rebindable one (settings on the home page);
+// arrows, labeled letters, both Shifts and Enter stay fixed alternates - so a
+// player who rebinds drift off Space still has the Shift they may have learned.
 export function applyKeyBindings(b: KeyBindings): void {
   KEY_FORWARD = [b.forward, 'ArrowUp', 'ch:w'];
   KEY_BACK = [b.back, 'ArrowDown', 'ch:s'];
   KEY_LEFT = [b.left, 'ArrowLeft', 'ch:a'];
   KEY_RIGHT = [b.right, 'ArrowRight', 'ch:d'];
-  KEY_DRIFT = [b.drift, 'ShiftRight', 'Enter'];
+  KEY_DRIFT = [b.drift, 'ShiftLeft', 'ShiftRight', 'Enter'];
   DRIVING_KEYS = [...KEY_FORWARD, ...KEY_BACK, ...KEY_LEFT, ...KEY_RIGHT, ...KEY_DRIFT];
 }
 applyKeyBindings(keyBindingsPref.get());

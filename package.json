@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "build:y8": "tsc && PLATFORM=y8 vite build",
+    "preview": "vite preview",
+    "preview:y8": "vite preview --outDir dist-y8"
   },
   "devDependencies": {
     "@types/three": "^0.185.0",

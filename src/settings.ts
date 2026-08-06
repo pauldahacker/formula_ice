@@ -193,14 +193,17 @@ export function createSettings(hooks: SettingsHooks): Settings {
     controls.appendChild(resetRow);
   }
 
-  // Escape closes; Space is swallowed so the panel opened from the pause bar
-  // can't un-pause the game behind it. Capture phase, ahead of main.ts's window
+  // Escape closes the panel and stops there - it is the pause key now, so left
+  // to propagate it would un-pause the game the panel was opened from. Space is
+  // swallowed too: it drifts, and a held drift behind a settings panel is not
+  // something the player asked for. Capture phase, ahead of main.ts's window
   // handler. Both listeners sit on window, so stopPropagation here never hides a
   // keypress from a rebinding capture - only the panel-level reaction changes.
   function onKeyDown(e: KeyboardEvent) {
     if (e.code === 'Escape') {
       if (listening) return; // the rebind capture cancels itself on Escape
       e.preventDefault();
+      e.stopPropagation();
       close();
     } else if (e.code === 'Space') {
       e.preventDefault();

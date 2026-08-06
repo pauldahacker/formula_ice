@@ -11,7 +11,14 @@ type CgGame = {
 type CgSettings = { muteAudio?: boolean };
 type CgSdk = { init(): Promise<void>; game: CgGame };
 
+// Replaced at build time (vite.config.ts): false in the Y8 build, which drops the
+// SDK script tag. Constant-folding it here takes the CrazyGames lookup out of the
+// bundle entirely, so a build shipped to a rival portal carries no trace of the
+// SDK it was rejected for - not even a string to grep for.
+declare const __CG_SDK__: boolean;
+
 function sdk(): CgSdk | null {
+  if (!__CG_SDK__) return null;
   return (globalThis as any).CrazyGames?.SDK ?? null;
 }
 

@@ -8,8 +8,9 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <title>Formula Ice</title>
-    <!-- CrazyGames SDK. Absent everywhere else (itch, local dev); src/net/crazygames.ts
-         no-ops when it hasn't loaded, so the game never depends on it.
+    <!-- CrazyGames SDK. Absent everywhere else (itch, and the Y8 build, which
+         strips this line - see vite.config.ts); src/net/crazygames.ts no-ops when
+         it hasn't loaded, so the game never depends on it.
          defer, or it blocks the parser on a third-party host before the bundle has
          even started downloading; deferred classics still run before the module. -->
     <script defer src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>

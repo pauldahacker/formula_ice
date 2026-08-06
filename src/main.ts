@@ -501,7 +501,11 @@ async function init() {
   function refreshLeaderboard() {
     void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
       const compact = window.matchMedia('(pointer: coarse)').matches;
-      const marked = withPinnedRival(rows, compact);
+      // Insert on desktop too, not just in the two-row phone HUD: a rival picked
+      // off the pre-race board can sit anywhere in the field, and a board that
+      // silently drops them says you are chasing nobody. The row is the answer to
+      // "who am I racing", which outranks keeping the window a clean rank slice.
+      const marked = withPinnedRival(rows, true);
       ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked);
     });
   }
@@ -570,10 +574,14 @@ async function init() {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space' && !e.repeat) {
+    // Esc or P, the two keys players actually try. Space used to pause and that
+    // was the wrong instinct to fight: it's the handbrake everywhere else, so it
+    // drifts now (input.ts) and only has to be stopped from scrolling the page.
+    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
       e.preventDefault();
       togglePause();
     }
+    if (e.code === 'Space') e.preventDefault();
     // Debug: press L to log where the cube is, in both world and track terms.
     // Dev-only - tree-shaken out of the production build we ship to CrazyGames.
     if (import.meta.env.DEV && e.code === 'KeyL' && !e.repeat) {
