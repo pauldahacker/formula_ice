@@ -574,6 +574,12 @@ async function init() {
   }
 
   window.addEventListener('keydown', (e) => {
+    // Hands off while the player is typing: the pause panel carries the nickname
+    // field, and a game that swallows Space there refuses to let anyone be called
+    // "Ice Cube". P would have been eaten the same way; Escape doing nothing mid-
+    // word beats it closing the panel out from under the name being entered.
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
     // Esc or P, the two keys players actually try. Space used to pause and that
     // was the wrong instinct to fight: it's the handbrake everywhere else, so it
     // drifts now (input.ts) and only has to be stopped from scrolling the page.
