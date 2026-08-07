@@ -16,24 +16,45 @@ export type GameUI = {
   hideResult(): void;
   showPause(): void;
   hidePause(): void;
-  setLeaderboard(rows: LeaderboardRow[]): void;
+  // `locked` greys the field the same way the pre-race board does, for a player
+  // who hasn't cleared the gate yet.
+  setLeaderboard(rows: LeaderboardRow[], locked?: boolean): void;
   // The whole field, in the HUD board's own corner, while the cube waits at the
   // line. Rows carrying a stored lap are clickable - picking one makes that
   // player the pink ghost. Cleared by setLeaderboard, which the first input calls.
-  setPreRaceBoard(rows: LeaderboardRow[], onPick: (row: LeaderboardRow) => void): void;
+  // `locked` greys the field for a player who hasn't cleared the gate: they can
+  // see who they'd be joining, but the rows don't respond and the line above them
+  // names the goal instead of the gesture.
+  // `keepScroll` for a redraw the player caused themselves (picking a rival):
+  // the board stays where they had scrolled to instead of snapping to their row.
+  setPreRaceBoard(
+    rows: LeaderboardRow[],
+    onPick: (row: LeaderboardRow) => void,
+    locked?: boolean,
+    keepScroll?: boolean
+  ): void;
   // Hand the corner back to the two-row HUD (the race has started).
   endPreRaceBoard(): void;
   // The full, scrollable board shown while paused (empty array hides it). Rows
   // carrying a stored lap are clickable when onPick is given, same as pre-race.
-  setPauseLeaderboard(rows: LeaderboardRow[], onPick?: (row: LeaderboardRow) => void): void;
+  setPauseLeaderboard(
+    rows: LeaderboardRow[],
+    onPick?: (row: LeaderboardRow) => void,
+    keepScroll?: boolean
+  ): void;
   // Medal ladder above the pause board; null targets hide the strip entirely.
   setPauseMedals(targets: MedalTargets | null, bestMs: number | null): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
   hideGhostTag(which: GhostTagId): void;
   flashLapDelta(deltaMs: number | null, medal?: MedalTier | null): void;
   flashChase(text: string, kind: 'rival' | 'own'): void;
+  // The way on to another track, in the pause panel. Named rather than "menu":
+  // the board above it is what makes a player wonder where else they'd rank.
+  setNextTrack(name: string, onGo: () => void): void;
   // One-shot after the first PB; silent once shown or once a name is chosen.
   promptName(): void;
+  // One-shot invitation to the next track, queued behind the other callouts.
+  promptNextTrack(name: string, onGo: () => void): void;
   setSpeed(unitsPerSecond: number): void;
   showControls(): void;
   hideControls(): void;
@@ -115,12 +136,28 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     return rowsHtml(rows, false, !!pausePick, true);
   }
 
+  // True while the player hasn't cleared the gate, so the HUD greys its field the
+  // same way the pre-race board does rather than looking like a different board.
+  let lockedBoard = false;
+
+  // The corner board's line, mid-lap. Never an instruction: the rows aren't
+  // clickable while driving, so it names the target instead - the goal before the
+  // gate, the rival after it. Silent with no rival to name, and on touch, where
+  // the two-row HUD has no height to spare beside the timer.
+  function hudNote(): string {
+    if (isTouch) return '';
+    if (lockedBoard) return `<div class="lb-note">Beat Professor Ice to enter</div>`;
+    const rival = lastRows.find((r) => r.isRival);
+    return rival ? `<div class="lb-note">Try to beat ${escapeHtml(rival.name)}</div>` : '';
+  }
+
   function renderLeaderboard() {
     if (lastRows.length === 0) {
       leaderboardEl.classList.add('hidden');
       return;
     }
-    leaderboardEl.innerHTML = rowsHtml(lastRows, true);
+    leaderboardEl.innerHTML = hudNote() + rowsHtml(lastRows, true);
+    leaderboardEl.classList.toggle('locked', lockedBoard);
     leaderboardEl.classList.remove('hidden');
   }
 
@@ -342,6 +379,13 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   pauseBoard.append(pauseBoardRows, pauseNav);
   pauseEl.appendChild(pauseBoard);
 
+  // Last in the panel on purpose: you read where you stand, and the way out is
+  // underneath it. Above the board it would compete with the name field, and at
+  // the top it would read as "leave" rather than "what next".
+  const nextTrackBtn = document.createElement('button');
+  nextTrackBtn.className = 'ice-btn pause-next-track hidden';
+  pauseEl.appendChild(nextTrackBtn);
+
   // A ten-position window over the whole field, which scrolls behind it.
   const VISIBLE_ROWS = 10;
   const ownRow = () => pauseBoardRows.querySelector('.lb-row.me') as HTMLElement | null;
@@ -378,7 +422,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     const first = pauseBoardRows.querySelector('.lb-row') as HTMLElement | null;
     const h = first?.getBoundingClientRect().height ?? 0;
     if (h <= 0) return;
-    const room = window.innerHeight - pauseChromeHeight();
+    // A gap at the bottom, so the last thing in the column - the next-track
+    // button - doesn't end flush against the edge of a short embed. Without it
+    // the sums balance exactly and the button looks half cut off.
+    const room = window.innerHeight - pauseChromeHeight() - 16;
     // Floored at two rows: below that the board says nothing, and .pause scrolls.
     pauseBoardRows.style.maxHeight = `${Math.max(h * 2, Math.min(h * VISIBLE_ROWS, room))}px`;
   }
@@ -411,8 +458,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   namePromptEl.className = isTouch ? 'name-prompt touch-note' : 'name-prompt';
   const namePromptText = document.createElement('span');
   namePromptText.textContent = isTouch
-    ? 'your time is on the board - pause to name it'
-    : 'your time is on the board — name it?';
+    ? 'Your time is on the leaderboard!'
+    : "Your time is on the leaderboard!";
   namePromptEl.appendChild(namePromptText);
   if (!isTouch) {
     const namePromptBtn = document.createElement('button');
@@ -428,6 +475,21 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   root.appendChild(namePromptEl);
   let namePrompted = false;
 
+  // Same shape as the name prompt, for the same reason: it arrives mid-lap, so on
+  // touch it is a message pointing at the pause panel rather than a tap target in
+  // a thumb zone. Fired once, behind the leaderboard-entry line - 87% of players
+  // never opened a second track, and nothing in the game had ever mentioned one.
+  const nextPromptEl = document.createElement('div');
+  nextPromptEl.className = isTouch ? 'name-prompt touch-note' : 'name-prompt';
+  const nextPromptText = document.createElement('span');
+  nextPromptEl.appendChild(nextPromptText);
+  const nextPromptBtn = document.createElement('button');
+  nextPromptBtn.className = 'ice-btn pause-action';
+  nextPromptBtn.textContent = 'Play';
+  if (!isTouch) nextPromptEl.appendChild(nextPromptBtn);
+  root.appendChild(nextPromptEl);
+  let nextPrompted = false;
+
   // Callout scheduling. Crossing the line can fire four of these inside one
   // frame - the delta, a new medal, the next goal and the name prompt - and on a
   // phone that was three stacked panels covering the cube you were still
@@ -437,11 +499,15 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   const calloutQueue: { el: HTMLElement; ms: number }[] = [];
   let calloutShowing: HTMLElement | null = null;
   let queueTimer = 0;
+  // Desktop has no queue - messages overlap in their own rows - so a caller that
+  // genuinely has to come AFTER the others needs to know when the slot clears.
+  let calloutsClearAt = 0;
 
   function flashCallout(el: HTMLElement, ms: number) {
     if (!isTouch) {
       clearTimeout(calloutTimers.get(el));
       el.classList.add('show');
+      calloutsClearAt = Math.max(calloutsClearAt, Date.now() + ms);
       calloutTimers.set(el, window.setTimeout(() => el.classList.remove('show'), ms));
       return;
     }
@@ -505,8 +571,9 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     hidePause() {
       pauseEl.classList.add('hidden');
     },
-    setLeaderboard(rows: LeaderboardRow[]) {
+    setLeaderboard(rows: LeaderboardRow[], locked = false) {
       lastRows = rows;
+      lockedBoard = locked;
       // While the pre-race board is up, the two HUD rows are only being kept
       // current UNDERNEATH it. Rendering here would tear the board down, which
       // is what a background refresh (reconcileBest lands a round-trip after
@@ -518,10 +585,15 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       preRaceMode = false;
       pickHandler = null;
       preRaceRows = [];
-      leaderboardEl.classList.remove('full');
+      leaderboardEl.classList.remove('full', 'locked');
       renderLeaderboard();
     },
-    setPreRaceBoard(rows: LeaderboardRow[], onPick: (row: LeaderboardRow) => void) {
+    setPreRaceBoard(
+      rows: LeaderboardRow[],
+      onPick: (row: LeaderboardRow) => void,
+      locked = false,
+      keepScroll = false
+    ) {
       // Only grow if the corner is genuinely free. On a KEYBOARD screen the hint
       // is a centred ~600px panel, so on a narrow window a full-height board
       // lands straight on top of it - measured rather than guessed at a
@@ -546,29 +618,65 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       preRaceMode = true;
       preRaceRows = rows;
       pickHandler = onPick;
+      // Where the player had scrolled to, so a redraw doesn't yank them back.
+      // Picking the fastest name on a long board redraws it, and jumping to your
+      // own row afterwards hid the very row you just turned pink.
+      const wasAt = keepScroll
+        ? (leaderboardEl.querySelector('.lb-scroll') as HTMLElement | null)?.scrollTop ?? null
+        : null;
       leaderboardEl.classList.remove('hidden');
       leaderboardEl.classList.add('full');
+      leaderboardEl.classList.toggle('locked', locked);
       leaderboardEl.innerHTML =
-        `<div class="lb-scroll">${rowsHtml(rows, true, true)}</div>` +
+        // One line, and which line depends on where the player stands: the goal
+        // while the board is still closed to them, the gesture once it isn't.
+        // Teaching a control they don't have yet only reads as a broken one.
+        `<div class="lb-note">${
+          locked ? 'Beat Professor Ice to enter' : `${isTouch ? 'tap' : 'click'} any user to chase them`
+        }</div>` +
+        `<div class="lb-scroll">${rowsHtml(rows, true, !locked)}</div>` +
         `<div class="lb-nav">` +
         `<button class="ice-btn lb-jump" data-jump="top">⤒ Top</button>` +
         // Short form on touch: the board is 184px wide there, and "Your time" clipped.
         `<button class="ice-btn lb-jump" data-jump="me">⤓ ${isTouch ? 'You' : 'Your time'}</button>` +
         `</div>`;
-      // Opens on the player's own row sitting at the BOTTOM, so the nine names
-      // above it are the ones they can realistically take. The top of a hundred-
-      // row field is aliens; the rank above you is a race.
-      jumpToOwnRow();
+      // Exactly as many rows as the corner board it grows out of, so the lights
+      // going out doesn't swap one board for a differently-sized one. The whole
+      // field is still in there to scroll; only the window matches. Measured from
+      // a real row, and again once the webfonts land, since they grow every row.
+      const scroller = leaderboardEl.querySelector('.lb-scroll') as HTMLElement | null;
+      const sizeToHudRows = () => {
+        const first = scroller?.querySelector('.lb-row') as HTMLElement | null;
+        const h = first?.getBoundingClientRect().height ?? 0;
+        if (!scroller || h <= 0) return;
+        const want = h * Math.max(2, lastRows.length || VISIBLE_ROWS);
+        // Everything above and below the rows - the line, the jump buttons, the
+        // board's padding - measured rather than assumed, then whatever is left
+        // between the board's top and the bottom of the window. Floored at two
+        // rows: shorter than that the board says nothing at all.
+        const box = leaderboardEl.getBoundingClientRect();
+        const chrome = box.height - scroller.getBoundingClientRect().height;
+        const room = window.innerHeight - box.top - chrome - 16;
+        scroller.style.height = `${Math.max(h * 2, Math.min(want, room))}px`;
+      };
+      sizeToHudRows();
+      void document.fonts?.ready.then(sizeToHudRows);
+      if (wasAt !== null && scroller) scroller.scrollTop = wasAt;
+      else jumpToOwnRow();
     },
-    setPauseLeaderboard(rows: LeaderboardRow[], onPick?: (row: LeaderboardRow) => void) {
+    setPauseLeaderboard(rows: LeaderboardRow[], onPick?: (row: LeaderboardRow) => void, keepScroll = false) {
       pauseRows = rows;
       pausePick = onPick ?? null;
       pauseBoard.classList.toggle('hidden', rows.length === 0);
       if (rows.length === 0) return;
+      const wasAt = keepScroll ? pauseBoardRows.scrollTop : null;
       pauseBoardRows.innerHTML = pauseRowsHtml(rows);
       const settle = () => {
         sizeToVisibleRows();
-        scrollToOwnRow();
+        // Same rule as the pre-race board: opening lands on your row, a redraw
+        // leaves the player where they were.
+        if (wasAt !== null) pauseBoardRows.scrollTop = wasAt;
+        else scrollToOwnRow();
       };
       // Two frames to lay the rows out and resolve the window height, then again
       // once the webfonts land - they grow every row, which would otherwise size
@@ -645,12 +753,39 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       speedFill.style.strokeDasharray = `${frac * 100} 100`;
       speedValue.textContent = `${Math.round(unitsPerSecond)}`;
     },
+    setNextTrack(name: string, onGo: () => void) {
+      // "Next: X", not "Next track: X →": Stalinist One is a wide face, and the
+      // longest name (Try Not To Drift 2) wrapped the button onto two lines.
+      nextTrackBtn.textContent = `Next: ${name}`;
+      nextTrackBtn.onclick = onGo;
+      nextTrackBtn.classList.remove('hidden');
+    },
     promptName() {
       if (namePrompted || !isAutoGuestName(playerName())) return;
       namePrompted = true;
       // Touch waits its turn behind the lap delta and the goal line, so it can't
       // also sit there for eight seconds - by then the next lap is under way.
-      flashCallout(namePromptEl, isTouch ? 4500 : 8000);
+      flashCallout(namePromptEl, isTouch ? 3500 : 5000);
+    },
+    promptNextTrack(name: string, onGo: () => void) {
+      if (nextPrompted) return;
+      nextPrompted = true;
+      nextPromptText.textContent = isTouch
+        ? `Next track: ${name} - pause to switch`
+        : `Next track: ${name}`;
+      nextPromptBtn.onclick = () => {
+        dropCallout(nextPromptEl);
+        onGo();
+      };
+      // Shorter than the name prompt: it's an offer, and the player is mid-lap on
+      // a track they just unlocked something on.
+      const ms = isTouch ? 2500 : 4000;
+      // Touch queues on its own. Desktop overlaps by design, so this one waits
+      // for the entry line to finish - it reads as a follow-up, not as a second
+      // message shouting over the first.
+      const wait = isTouch ? 0 : Math.max(0, calloutsClearAt - Date.now() + 220);
+      if (wait === 0) flashCallout(nextPromptEl, ms);
+      else window.setTimeout(() => flashCallout(nextPromptEl, ms), wait);
     },
     showControls() {
       clearTimeout(driftHintTimer);

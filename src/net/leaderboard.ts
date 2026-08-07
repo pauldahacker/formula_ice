@@ -228,6 +228,33 @@ export async function fetchRival(
   return null;
 }
 
+// Every score that beat the trainer, fastest first. The cutoff is the query's
+// job, so the board's length is the size of the qualified field rather than
+// whatever slice happened to be fetched.
+async function fetchQualified(
+  mapUrl: string,
+  trackVersion: number,
+  trainerMs: number | null,
+  limit: number
+): Promise<LeaderboardEntry[]> {
+  const q = new URLSearchParams({
+    select: 'user_id,time_ms,verified,players(display_name)',
+    track_slug: `eq.${trackSlug(mapUrl)}`,
+    track_version: `eq.${trackVersion}`,
+    order: 'time_ms.asc',
+    limit: String(limit),
+  });
+  // Strictly faster, matching how everything else decides you've beaten it.
+  if (trainerMs !== null) q.set('time_ms', `lt.${Math.round(trainerMs)}`);
+  const rows = await restGet(`scores?${q}`);
+  return rows.map((r) => ({
+    userId: r.user_id,
+    name: playerNameOf(r),
+    timeMs: r.time_ms,
+    verified: r.verified,
+  }));
+}
+
 // The whole board, for browsing on the pause screen. With a trainer, the board
 // IS the set of times that beat it - so "beat Professor Ice to enter the
 // leaderboard" is literally what the board shows, rather than something the
@@ -244,15 +271,20 @@ export async function fetchFullLeaderboard(
   myName: string,
   myTimeMs: number | null,
   trainer?: TrainerRow | null,
-  limit = 100
+  // Everyone who cleared the gate, not a top slice of them. The cap is a runaway
+  // guard, not a design choice: at ~60 bytes a row even a thousand names is a
+  // 60KB response, and the boards scroll.
+  limit = 2000
 ): Promise<LeaderboardRow[]> {
-  const entries = await fetchLeaderboard(mapUrl, trackVersion, limit);
-  // Strictly faster, matching how everything else decides you've beaten it.
-  const qualified = trainer ? entries.filter((e) => e.timeMs < trainer.timeMs) : entries;
+  // Filtered server-side by the trainer time rather than fetched-then-trimmed:
+  // the old top-100-then-filter meant a player ranked past 100 was missing from
+  // their own board, appended unranked under Professor Ice as though they had
+  // never beaten him.
+  const entries = await fetchQualified(mapUrl, trackVersion, trainer?.timeMs ?? null, limit);
   // Nothing to show at all: no field and no gate to aim at.
-  if (qualified.length === 0 && !trainer) return [];
+  if (entries.length === 0 && !trainer) return [];
   const me = currentUserId();
-  const rows: LeaderboardRow[] = qualified.map((e, i) => ({
+  const rows: LeaderboardRow[] = entries.map((e, i) => ({
     rank: i + 1,
     name: e.name,
     timeMs: e.timeMs,
@@ -291,6 +323,45 @@ export type LeaderboardRow = {
 // the real leaderboard.
 export type TrainerRow = { name: string; timeMs: number };
 
+// The tail of the qualified field - the players just above the gate, who are the
+// only ones an unqualified player has any chance of catching. Absolute ranks come
+// from the total count, so row N of the board really is Nth on the track.
+// Returns nothing on a failed or disabled network, which keeps the pre-gate board
+// working offline as Professor Ice plus you.
+async function fetchSlowestQualified(
+  mapUrl: string,
+  trackVersion: number,
+  trainerMs: number,
+  limit: number
+): Promise<LeaderboardRow[]> {
+  if (!leaderboardEnabled()) return [];
+  const q =
+    `select=user_id,time_ms,players(display_name)` +
+    `&track_slug=eq.${trackSlug(mapUrl)}&track_version=eq.${trackVersion}` +
+    `&time_ms=lt.${Math.round(trainerMs)}&order=time_ms.desc&limit=${limit}`;
+  try {
+    const res = await fetch(`${BASE}/rest/v1/scores?${q}`, {
+      headers: { apikey: KEY!, authorization: `Bearer ${KEY}`, Prefer: 'count=exact' },
+    });
+    if (!res.ok) return [];
+    const slowestFirst = (await res.json()) as any[];
+    const total = parseCount(res.headers.get('content-range')) ?? slowestFirst.length;
+    // slowestFirst[0] is the last qualified player (rank = total); flip to read
+    // top-down like every other board.
+    return slowestFirst
+      .map((r, i) => ({
+        rank: total - i,
+        name: playerNameOf(r),
+        timeMs: r.time_ms,
+        isUser: false,
+        userId: r.user_id,
+      }))
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
 // The row directly above the user's is the rival (their pink ghost). Mark it.
 function markRival(rows: LeaderboardRow[]): void {
   const i = rows.findIndex((r) => r.isUser);
@@ -307,17 +378,20 @@ export async function fetchLeaderboardAround(
   myName: string,
   trainer?: TrainerRow | null
 ): Promise<LeaderboardRow[]> {
-  // Until you beat Professor Ice the board is just Professor Ice and you: one target, no ranking
-  // to read. Showing the field's slow tail taught a newcomer nothing except that
-  // a pile of junk times exists, and it left the pink row naming someone other
-  // than the pink cube (the rival floor already pins the ghost to Professor Ice here).
-  // "Beat Professor Ice to enter the leaderboard" is then literally true - the board
-  // appears the moment you do. Needs no network, so this works offline too.
+  // Before the gate: the last few players who DID clear it, then Professor Ice,
+  // then you. Shown greyed by the caller - the field is what the gate is for, and
+  // a board collapsed to two rows told a newcomer there was nothing to join.
+  // Ranks are absolute, counted from the size of the qualified field, so the
+  // names above the trainer are the ones a player could realistically catch.
   if (trainer && (myTimeMs === null || myTimeMs >= trainer.timeMs)) {
+    const gateRows = await fetchSlowestQualified(mapUrl, trackVersion, trainer.timeMs, 9);
     const rows: LeaderboardRow[] = [
+      ...gateRows,
       { rank: null, name: trainer.name, timeMs: trainer.timeMs, isUser: false, isTrainer: true },
       { rank: null, name: myName, timeMs: myTimeMs === null ? null : Math.round(myTimeMs), isUser: true },
     ];
+    // Still the trainer: it sits directly above the player, and it is the ghost
+    // they are actually racing until they clear it.
     markRival(rows);
     return rows;
   }

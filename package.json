@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "build:y8": "tsc && PLATFORM=y8 vite build",
+    "build:nosdk": "tsc && NO_CG_SDK=1 vite build",
+    "zip:nosdk": "npm run build:nosdk && rm -f formula-ice-nosdk.zip && cd dist-nosdk && zip -rq ../formula-ice-nosdk.zip .",
     "preview": "vite preview",
-    "preview:y8": "vite preview --outDir dist-y8"
+    "preview:nosdk": "vite preview --outDir dist-nosdk"
   },
   "devDependencies": {
     "@types/three": "^0.185.0",

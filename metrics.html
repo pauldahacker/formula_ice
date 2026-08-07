@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Formula Ice metrics</title>
+    <link rel="stylesheet" href="/src/metrics.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Formula Ice <span>metrics</span></h1>
+      <div class="controls">
+        <label>Since <input id="since" type="date" /></label>
+        <button id="reload">Reload</button>
+        <span id="stamp"></span>
+      </div>
+    </header>
+    <main id="app">
+      <p class="loading">Loading…</p>
+    </main>
+    <script type="module" src="/src/metrics.ts"></script>
+  </body>
+</html>

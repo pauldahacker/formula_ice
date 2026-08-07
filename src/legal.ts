@@ -25,7 +25,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
     heading: 'What leaves your device',
     body: [
       'When you set a lap time, your guest ID, display name, the track, and your lap time & ghost replay are sent to a leaderboard server hosted on Supabase.',
-      'The game also records anonymous gameplay events on that same server - opening the menu, opening a track, and starting or finishing a lap - tagged with your guest ID and a random ID for that visit. It is used only to see where players stop playing.',
+      'The game also records anonymous gameplay events on that same server - opening the menu, opening a track, and starting or finishing a lap - tagged with your guest ID and a random ID for that visit. Each event notes whether you are playing with a touchscreen or a mouse, your window size, and which site the game was loaded from, so the game can be fixed where it is actually breaking. It is used only to see where players stop playing.',
       'You are never asked for your email, your location, or any account details, and none are stored. Like every web server, ours receives your IP address with each request; it is not used to identify you.',
     ],
   },

@@ -1,0 +1,214 @@
+/* Dev-only metrics page (metrics.html). Same dark ice palette as the game's HUD,
+   but sized for reading a table rather than glancing mid-corner. */
+:root {
+  color-scheme: dark;
+  --bg: #070c1f;
+  --panel: rgba(0, 0, 0, 0.5);
+  --line: rgba(111, 191, 216, 0.35);
+  --text: #eaf2ff;
+  --dim: #8fa8c8;
+  --good: #6cff9e;
+  --bad: #ff6b6b;
+  --rival: #ff9ecb;
+  --ice: #6fbfd8;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+button {
+  cursor: pointer;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+h1 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 1px;
+}
+
+h1 span {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dim);
+}
+
+.controls label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#stamp {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+main {
+  padding: 20px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1180px;
+}
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 16px;
+}
+
+section > h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  letter-spacing: 0.5px;
+}
+
+section > p.note {
+  margin: 0 0 14px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+/* Headline numbers. Wraps rather than scrolls - this page is read on a laptop. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+
+.tile .value {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.tile .label {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.tile .sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: right;
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(111, 191, 216, 0.15);
+}
+
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+
+th {
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.good {
+  color: var(--good);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+.dim {
+  color: var(--dim);
+}
+
+/* Charts are hand-rolled SVG - bars and a histogram need no library, and the
+   game ships no third-party runtime code either. */
+svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+svg text {
+  fill: var(--text);
+  font-size: 11px;
+}
+
+svg text.axis {
+  fill: var(--dim);
+  font-size: 10px;
+}
+
+.missing {
+  color: var(--bad);
+  font-size: 12px;
+}
+
+.loading {
+  color: var(--dim);
+  padding: 24px;
+}
+
+.error {
+  margin: 24px;
+  padding: 16px;
+  border: 1px solid var(--bad);
+  border-radius: 6px;
+  color: var(--bad);
+  white-space: pre-wrap;
+}

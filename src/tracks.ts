@@ -70,6 +70,14 @@ export function defaultTrack(): TrackDef {
   return TRACKS.find((t) => t.url === url) ?? TRACKS[0];
 }
 
+// The track after this one, wrapping at the end. 87% of players only ever drive
+// the track they landed on, so "what's next" has to be a named place rather than
+// a trip back to a menu they have no reason to open.
+export function nextTrack(current: TrackDef): TrackDef {
+  const i = TRACKS.findIndex((t) => t.url === current.url);
+  return TRACKS[(i + 1) % TRACKS.length];
+}
+
 export function openTrack(url: string): void {
   try {
     localStorage.setItem(LAST_KEY, url);

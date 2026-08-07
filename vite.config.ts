@@ -2,11 +2,11 @@ import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
 
-// Y8 rejects a build that loads a competitor's SDK ("game using CG SDK. please
-// use Y8 SDK"), so `PLATFORM=y8` ships the same game with that one script tag
-// gone. Nothing else has to change: src/net/crazygames.ts no-ops when the SDK is
-// absent, which is the path itch already runs on.
-const isY8 = process.env.PLATFORM === 'y8';
+// Everywhere that isn't CrazyGames takes the same build: itch, and portals that
+// reject a competitor's SDK outright (Y8: "game using CG SDK. please use Y8
+// SDK"). `NO_CG_SDK=1` ships the game with that one script tag gone. Nothing
+// else has to change - src/net/crazygames.ts no-ops when the SDK is absent.
+const noCgSdk = process.env.NO_CG_SDK === '1';
 
 function dropCrazyGamesSdk(): Plugin {
   return {
@@ -29,14 +29,14 @@ export default defineConfig({
   // Relative asset URLs: CrazyGames serves the game from a subpath, so absolute
   // "/asset" paths would 404. Their docs require relative paths.
   base: './',
-  plugins: isY8 ? [dropCrazyGamesSdk()] : [],
+  plugins: noCgSdk ? [dropCrazyGamesSdk()] : [],
   // Folded into the bundle so the SDK lookup in src/net/crazygames.ts drops out
   // of the Y8 build along with the script tag above.
-  define: { __CG_SDK__: String(!isY8) },
+  define: { __CG_SDK__: String(!noCgSdk) },
   build: {
     // Its own folder, so the two uploads can never be confused for each other -
-    // and so a Y8 build doesn't quietly overwrite the one CrazyGames is reviewing.
-    outDir: isY8 ? 'dist-y8' : 'dist',
+    // and so a portal build doesn't quietly overwrite the CrazyGames one.
+    outDir: noCgSdk ? 'dist-nosdk' : 'dist',
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),

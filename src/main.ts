@@ -43,7 +43,7 @@ import { createSpray } from './spray';
 import { renderHome, createTopBar, goHome } from './menu';
 import { createSettings } from './settings';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { TRACKS, selectedTrack } from './tracks';
+import { TRACKS, selectedTrack, nextTrack, openTrack } from './tracks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -296,6 +296,15 @@ async function init() {
 
   const ui = createUI(restartRace, () => togglePause());
 
+  // The pause panel's way on to the next track. Tagged with where it goes, so
+  // "did the nudge work?" is a query rather than a guess.
+  const upNext = nextTrack(track);
+  ui.setNextTrack(upNext.name, () => {
+    trackEvent('next_track', trackSlug(upNext.url));
+    cgGameplayStop();
+    openTrack(upNext.url);
+  });
+
   // Professor Ice's standing lap is for someone who has never set a time here: on lap 1
   // a stored (flying) ghost would just vanish up the road, and a newcomer has
   // nothing else to chase. Anyone with a time already knows the track and would
@@ -323,23 +332,28 @@ async function init() {
     shownRivalName = rivalName;
   }
 
+  // Whether this player is on the board yet. One expression, because three call
+  // sites need it and a board that forgets it on a re-render (picking a rival
+  // redraws it) un-greys itself for someone who never cleared the gate.
+  const gateLocked = () => !!trainer && (bestMs === null || bestMs >= trainer.timeMs);
+
   // The board, in the HUD board's own corner, for as long as the cube is parked.
   // Rows with a stored lap can be clicked to watch it.
   function showPreRaceBoard() {
     if (raceState !== 'idle') return;
-    // Nothing to open until the player is actually ON the board. The game's own
-    // framing is "beat Professor Ice to enter the leaderboard" - the in-race HUD
-    // states it by collapsing to the two of them - so a full field here would be
-    // a list of strangers the newcomer has no standing among, on the first screen
-    // they ever see. Beating the trainer is what unlocks it.
-    if (trainer && (bestMs === null || bestMs >= trainer.timeMs)) {
-      ui.endPreRaceBoard();
-      return;
-    }
+    // Before the gate the board is shown LOCKED rather than hidden. Hiding it
+    // taught the 40%-odd who never beat Professor Ice that the game has no
+    // competitive half at all - they left believing they had seen it. Greyed out,
+    // the same field is an invitation. Picking stays open to everyone, matching
+    // the pause board, and chasing someone fast is how a newcomer gets past
+    // Professor Ice in the first place.
     void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
       if (raceState !== 'idle') return; // they started driving while it loaded
-      preRaceBoardRows = rows;
-      ui.setPreRaceBoard(rows, raceAgainst);
+      // Through withPinnedRival like every other board: a fresh fetch marks the
+      // rank above you, so after a restart this board named one opponent while
+      // the pink cube on track was still the one the player had chosen.
+      preRaceBoardRows = withPinnedRival(rows);
+      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst, gateLocked());
     });
   }
 
@@ -350,7 +364,10 @@ async function init() {
   // Pickable from the start line and from the pause board mid-lap. Both ghosts
   // replay against elapsed lap time, so a swap mid-run just moves the pink cube
   // to where the new opponent was at this point in THEIR lap.
-  const canPickRival = () => raceState === 'idle' || paused;
+  // Parked or paused, and on the board. Not mid-lap: the corner HUD names the
+  // rival rather than offering a new one, so a click while driving can't swap the
+  // cube you're chasing halfway round.
+  const canPickRival = () => (raceState === 'idle' || paused) && !gateLocked();
 
   async function raceAgainst(row: LeaderboardRow) {
     if (!canPickRival() || !row.userId) return;
@@ -371,12 +388,20 @@ async function init() {
     ui.flashChase(`racing ${who}`, 'rival');
     // Re-mark whichever board is open so exactly one row is pink, and it is this
     // one. Paused, the pre-race board is long gone and its board is the live one.
+    // keepScroll: the player is looking at the row they just picked, which is
+    // rarely their own - snapping back to their rank would hide it.
     if (paused) {
-      ui.setPauseLeaderboard(withPinnedRival(pauseBoardRows), raceAgainst);
+      ui.setPauseLeaderboard(withPinnedRival(pauseBoardRows), raceAgainst, true);
     } else {
       preRaceBoardRows = withPinnedRival(preRaceBoardRows);
-      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst);
+      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst, gateLocked(), true);
     }
+    // And the HUD board underneath, which neither branch above touches: picking
+    // from the pause board left the corner still naming the previous rival until
+    // the next lap finished, so the pink cube and the pink row disagreed for a
+    // whole lap. Skipped while the pre-race board owns the corner (setLeaderboard
+    // no-ops there anyway) - the race start refreshes it.
+    refreshLeaderboard();
   }
 
   // The pink ghost is the trainer until the player beats its flying lap, then the
@@ -506,7 +531,7 @@ async function init() {
       // silently drops them says you are chasing nobody. The row is the answer to
       // "who am I racing", which outranks keeping the window a clean rank slice.
       const marked = withPinnedRival(rows, true);
-      ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked);
+      ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked, gateLocked());
     });
   }
 
@@ -566,7 +591,9 @@ async function init() {
       // Same correction as the HUD: the pink row follows the chosen opponent.
       void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
         pauseBoardRows = rows;
-        ui.setPauseLeaderboard(withPinnedRival(rows), raceAgainst);
+        // No pick handler before the gate, so the rows don't look clickable here
+        // while the pre-race board says they aren't.
+        ui.setPauseLeaderboard(withPinnedRival(rows), gateLocked() ? undefined : raceAgainst);
       });
     } else {
       ui.hidePause();
@@ -720,6 +747,27 @@ async function init() {
               // has just settled racingTrainer, and while it's true the board is
               // still only Professor Ice and you, so there'd be no time there to name.
               if (!racingTrainer) ui.promptName();
+              // The lap that clears Professor Ice is the one moment the game opens
+              // up - board, rivals, the pick list - and a player who had already
+              // named themselves was told none of it, because the only message here
+              // was the name prompt and that one stays silent once you have a name.
+              // Times either side of the trainer, not the board's state: reliable
+              // the instant the lap lands, and it can only ever fire once.
+              const clearedGate =
+                !!trainer && lapMs < trainer.timeMs && (prevBest === null || prevBest >= trainer.timeMs);
+              if (clearedGate && !isAutoGuestName(playerName())) {
+                ui.flashChase(`${playerName()} is on the leaderboard`, 'own');
+              }
+              // Straight after the line above (desktop waits for the slot to
+              // clear, touch queues): the other four tracks exist, and this is
+              // the moment the player has just proved they can drive.
+              if (clearedGate) {
+                ui.promptNextTrack(upNext.name, () => {
+                  trackEvent('next_track', trackSlug(upNext.url));
+                  cgGameplayStop();
+                  openTrack(upNext.url);
+                });
+              }
             }
             elapsedMs = carryMs;
             // Next lap starts immediately: restart recording and replay the

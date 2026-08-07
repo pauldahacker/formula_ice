@@ -7,14 +7,38 @@ import { currentUserId, guestId, uuid } from './identity';
 const BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 
-// One id per page load, so funnels can group a visit's events together.
-const sessionId = uuid();
+// One id per VISIT, not per page load. Picking a track navigates to ?track=<url>,
+// so a page-load id put the menu and the track the player chose in two different
+// sessions - which made every menu visit look like a bounce and the funnel
+// between them impossible to measure. sessionStorage survives same-tab
+// navigation and dies with the tab, which is exactly a visit.
+const sessionId = (() => {
+  try {
+    const stored = sessionStorage.getItem('webcube.visit');
+    if (stored) return stored;
+    const fresh = uuid();
+    sessionStorage.setItem('webcube.visit', fresh);
+    return fresh;
+  } catch {
+    return uuid(); // private mode: back to per-load ids rather than no analytics
+  }
+})();
+
+// The same split the game itself branches on for controls and layout, so the
+// numbers line up with what a player actually got. Read per event rather than
+// once: a phone that rotates changes the viewport the layout had to survive.
+const deviceKind = (): string =>
+  matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
 
 export function trackEvent(event: string, trackSlug?: string, timeMs?: number): void {
   if (!BASE || !KEY) return;
   try {
     void fetch(`${BASE}/rest/v1/events`, {
       method: 'POST',
+      // Survives the page going away, which is the whole point of the visit-end
+      // event below: an ordinary request is cancelled on unload. Not sendBeacon,
+      // which can't set the apikey and authorization headers PostgREST needs.
+      keepalive: true,
       headers: {
         'content-type': 'application/json',
         apikey: KEY,
@@ -27,9 +51,30 @@ export function trackEvent(event: string, trackSlug?: string, timeMs?: number): 
         event,
         track_slug: trackSlug ?? null,
         time_ms: timeMs ?? null,
+        // Which build this came from: without it a lap on CrazyGames, a lap on
+        // itch and a lap on localhost during development are the same row, and
+        // every funnel silently averages players together with the developer.
+        host: location.hostname || null,
+        // No user agent on purpose: input kind and window size are what the game
+        // adapts to, and they say what a UA string would without fingerprinting.
+        device: deviceKind(),
+        viewport_w: window.innerWidth || null,
+        viewport_h: window.innerHeight || null,
       }),
     }).catch(() => {});
   } catch {
     // analytics must never interrupt play
   }
 }
+
+// Without this the last event of a visit is the last lap someone finished, so
+// every minute spent reading the board, retuning, or deciding whether to go
+// again is invisible - which is why measured playtime is a floor rather than a
+// number. Fired on every hide rather than once: durations are max - min, so a
+// player who tabs away and comes back simply extends their own visit.
+const endVisit = () => trackEvent('session_end');
+addEventListener('pagehide', endVisit);
+// pagehide is unreliable on mobile, where switching apps only hides the page.
+addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') endVisit();
+});
