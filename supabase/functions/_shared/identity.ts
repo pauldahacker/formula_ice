@@ -2,6 +2,7 @@
 // a CrazyGames JWT. Both return the same shape, so nothing downstream changes -
 // only which branch runs. Drop-in: the game just starts sending a Bearer token.
 import { importSPKI, jwtVerify } from 'https://deno.land/x/jose@v5.9.6/index.ts';
+import { sanitizeName } from './names.ts';
 
 export type Identity = { userId: string; displayName: string; verified: boolean };
 
@@ -22,7 +23,10 @@ async function crazyGamesKey(): Promise<CryptoKey> {
 }
 
 const GUEST_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const cleanName = (n: unknown) => (String(n ?? '').trim().slice(0, 24) || 'Player');
+// Trims, caps at 24, and refuses slurs (names.ts). Applied to the CrazyGames
+// username too, not just the guest-typed one: it arrives from their account and
+// still lands on our public board.
+const cleanName = (n: unknown) => sanitizeName(n);
 
 // Full Launch path: verified CrazyGames token wins when present.
 // Basic Launch path: fall back to the guest id carried in the body.

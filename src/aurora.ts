@@ -20,6 +20,7 @@ const FRAGMENT_SHADER = `
   uniform float uTime;
   uniform vec3 uHorizon;
   uniform vec3 uZenith;
+  uniform float uBoost;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
   float noise(vec2 p) {
@@ -59,7 +60,7 @@ const FRAGMENT_SHADER = `
     vec3 aurora = mix(vec3(0.15, 1.0, 0.5), vec3(0.2, 0.8, 1.0), smoothstep(0.0, 0.5, hue));
     aurora = mix(aurora, vec3(0.7, 0.3, 1.0), smoothstep(0.5, 1.0, hue));
 
-    gl_FragColor = vec4(sky + aurora * curtain * 1.5, 1.0);
+    gl_FragColor = vec4(sky + aurora * curtain * 1.5 * uBoost, 1.0);
   }
 `;
 
@@ -67,12 +68,20 @@ const FRAGMENT_SHADER = `
 // into the sky with no seam.
 // Zenith is deep but no longer near-black: straight up used to read as a hole
 // in the scene rather than a night sky.
-export function createAurora(scene: THREE.Scene, horizon = 0x2a0b4d, zenith = 0x0b0d22) {
+// Returns the dome so callers can retune it (the cover renderer freezes uTime
+// on a good-looking curtain and pushes uBoost past the in-game level).
+export function createAurora(
+  scene: THREE.Scene,
+  horizon = 0x2a0b4d,
+  zenith = 0x0b0d22,
+  boost = 1
+): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uHorizon: { value: new THREE.Color(horizon) },
       uZenith: { value: new THREE.Color(zenith) },
+      uBoost: { value: boost },
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -91,4 +100,5 @@ export function createAurora(scene: THREE.Scene, horizon = 0x2a0b4d, zenith = 0x
     material.uniforms.uTime.value = (performance.now() - start) / 1000;
   };
   scene.add(dome);
+  return dome;
 }

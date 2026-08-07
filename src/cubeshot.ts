@@ -11,6 +11,13 @@ import { PLAYER_SIZE } from './constants';
 //   ?cube=1&w=1920&h=1080         landscape cover
 //   ?cube=1&w=800&h=1200          portrait cover
 //   ?cube=1&bg=0a0716             solid background instead of transparent
+//   &sky=1                        the game's own aurora dome as the background
+//   &skyT=8&skyRot=40             which curtain frame / which way it faces
+//   &skyPitch=16                  how far down the frame the horizon sits
+//   &skyBoost=2&skyH=&skyZ=       curtain brightness, horizon/zenith hex
+//   &lookY=1.4                    raise the camera target: horizon drops, so
+//                                 more aurora fills the frame
+//   &scrim=0.5                    dark wash under the title, for readability
 //   &yaw=25&pitch=12&roll=-8      angle it; &zoom=1.2 fills more of the frame
 //   &title=FORMULA ICE            big glowing title in the game's own font
 //   &titleSize=0.1&titleY=0.16    title size (xwidth) and position (fractions)
@@ -246,6 +253,32 @@ export function renderCubeShot(params: URLSearchParams): void {
   scene.environment = pmrem.fromScene(skyScene, 0, 0.1, 1000).texture;
   pmrem.dispose();
 
+  // sky=1 keeps that same sky on screen instead of a flat background: colour
+  // behind the cube is what separates the tile from CrazyGames' near-black page.
+  // It gets its OWN scene and render pass, so the composite can wash the sky
+  // down for contrast without dimming the cube standing in front of it.
+  const backdrop = params.get('sky') === '1' ? new THREE.Scene() : null;
+  if (backdrop) {
+    const dome = createAurora(backdrop, 0, 0, Number(params.get('skyBoost') ?? 3));
+    const material = dome.material as THREE.ShaderMaterial;
+    // The dome's raw shader writes its uniforms straight to the framebuffer with
+    // no sRGB encode, so a color converted to linear on the way in comes out far
+    // darker than its hex. Setting them as linear makes skyH/skyZ mean the hex.
+    material.uniforms.uHorizon.value.setHex(
+      Number.parseInt(params.get('skyH') ?? '2b0f5c', 16), THREE.LinearSRGBColorSpace);
+    material.uniforms.uZenith.value.setHex(
+      Number.parseInt(params.get('skyZ') ?? '1d1150', 16), THREE.LinearSRGBColorSpace);
+    dome.rotation.y = (Number(params.get('skyRot') ?? 0) * Math.PI) / 180;
+    // The cover camera looks slightly DOWN, so the horizon would sit near the top
+    // edge and the curtains never make the frame. Pitching the whole dome drops
+    // the horizon back down without touching how the cube is framed.
+    dome.rotation.x = (-Number(params.get('skyPitch') ?? 30) * Math.PI) / 180;
+    // A still frame, not whatever second the page happened to load on.
+    dome.onBeforeRender = () => {
+      material.uniforms.uTime.value = Number(params.get('skyT') ?? 25);
+    };
+  }
+
   // Same lighting as the track world, so the cube reads identically.
   scene.add(new THREE.AmbientLight(0xffffff, 0.5));
   const light = new THREE.DirectionalLight(0xffffff, 1);
@@ -263,14 +296,17 @@ export function renderCubeShot(params: URLSearchParams): void {
   scene.add(cube);
 
   // Frame the cube to fill the shorter side of the image.
-  const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 100);
+  // Far plane clears the 500-unit sky dome.
+  const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 2000);
   const fitDistance = 1 / (2 * Math.tan((35 * Math.PI) / 360));
   const aspectPad = width < height ? height / width : 1;
   const distance = (fitDistance * 2.6 * aspectPad) / zoom;
   // Low: we face the cube head-on rather than looking down on it, so it reads as
   // rushing at the viewer. Just high enough for the drift arc to still show.
   camera.position.set(0, Number(params.get('camY') ?? 1.5), distance);
-  camera.lookAt(0, 0, 0);
+  // Aiming above the cube pitches the camera up, which drops the horizon down
+  // the frame and lets the curtains fill the space the title sits in.
+  camera.lookAt(0, Number(params.get('lookY') ?? 0), 0);
   // Shift the whole scene toward the bottom-right (fractions of the frame,
   // negative flips) so the stacked title owns the upper-left diagonal.
   const shiftX = Number(params.get('shiftX') ?? 0.14);
@@ -283,6 +319,21 @@ export function renderCubeShot(params: URLSearchParams): void {
   // Spray is opt-in: covers usually read cleaner without it.
   if (params.get('spray') === '1') scene.add(buildSprayBurst(driftCurve, height));
 
+  // Sky first, kept aside: the shared GL canvas is about to be overwritten.
+  let skyFrame: HTMLCanvasElement | null = null;
+  if (backdrop) {
+    // Its own wide lens. The cube's 35mm-ish framing magnifies one small patch
+    // of dome into soft blobs; opening the sky up to a near-fisheye brings whole
+    // curtains into frame, and nobody reads perspective off a sky.
+    const skyCam = camera.clone();
+    skyCam.fov = Number(params.get('skyFov') ?? 90);
+    skyCam.updateProjectionMatrix();
+    renderer.render(backdrop, skyCam);
+    skyFrame = document.createElement('canvas');
+    skyFrame.width = width;
+    skyFrame.height = height;
+    skyFrame.getContext('2d')!.drawImage(renderer.domElement, 0, 0);
+  }
   renderer.render(scene, camera);
 
   // Composite canvas: the WebGL frame plus an optional big glowing title in the
@@ -292,6 +343,22 @@ export function renderCubeShot(params: URLSearchParams): void {
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
   const titleText = params.get('title');
+  // Glowing pale text over a bright curtain is unreadable at thumbnail size, so
+  // a wash sinks the top of the sky back down. On by default with sky=1.
+  const scrim = Number(params.get('scrim') ?? (params.get('sky') === '1' ? 0.15 : 0));
+  // The mirror wash at the bottom. A lit sky edge-to-edge leaves the pale cube
+  // with nothing to stand against, so the ground it sits on sinks toward black.
+  const floor = Number(params.get('floor') ?? (params.get('sky') === '1' ? 0.85 : 0));
+  // A band of near-black fading out over `span` pixels from the frame edge at `from`.
+  function paintWash(from: number, span: number, alpha: number): void {
+    if (alpha <= 0) return;
+    const to = from === 0 ? span : from - span;
+    const wash = ctx.createLinearGradient(0, from, 0, to);
+    wash.addColorStop(0, `rgba(5, 3, 15, ${alpha})`);
+    wash.addColorStop(1, 'rgba(5, 3, 15, 0)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, Math.min(from, to), width, span);
+  }
   function drawComposite(): void {
     ctx.clearRect(0, 0, width, height);
     if (bgGrad) {
@@ -304,6 +371,12 @@ export function renderCubeShot(params: URLSearchParams): void {
       grad.addColorStop(1, `#${outer ?? '05030f'}`);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
+    }
+    if (skyFrame) {
+      ctx.drawImage(skyFrame, 0, 0);
+      // Both washes bite into the sky only - the cube is drawn after them.
+      paintWash(0, height * 0.62, scrim);
+      paintWash(height, height * 0.44, floor);
     }
     ctx.drawImage(renderer.domElement, 0, 0);
     if (!titleText) return;

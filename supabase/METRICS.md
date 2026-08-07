@@ -12,8 +12,8 @@ supabase db push
 
 Applies `0007_metrics_views.sql`, `0008_track_targets.sql`,
 `0009_events_host.sql`, `0010_events_device.sql`, `0011_trainer_gate_v2.sql`,
-`0012_top_players.sql` and `0013_funnel_by_player.sql`. Or paste each file into
-the SQL editor, oldest first.
+`0012_top_players.sql`, `0013_funnel_by_player.sql` and `0014_events_clean.sql`.
+Or paste each file into the SQL editor, oldest first.
 
 **0009 and 0010 must land before you ship a build that sends the new fields** —
 PostgREST rejects an insert naming an unknown column (`400 PGRST204`), and
@@ -21,6 +21,18 @@ analytics is fire-and-forget, so the game would record nothing at all until the
 migrations ran. Migrations first, then upload the build.
 
 ---
+
+# 0. How much noise was dropped?
+
+```sql
+select * from v_noise_daily;
+```
+
+Since 0014 the funnel views read `v_events_clean`, which drops rows carrying no
+`host` from after the moment clients started sending one — a crawler or a script
+posting at the table looks exactly like that, and 702 such rows in 22 minutes on
+7 August took a day's funnel from ~89% to 34.7%. This view is what they were.
+Empty is the normal answer; a day with thousands is worth a support ticket.
 
 # 1. Is anything being recorded?
 
