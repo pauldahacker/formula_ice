@@ -1,5 +1,4 @@
 import { loadRecord } from './records';
-import { loadMap, buildMap } from './map';
 import { playerName, currentUserId } from './net/identity';
 import { fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
@@ -10,7 +9,8 @@ import type { LeaderboardEntry } from './net/leaderboard';
 import { playSound, setSfxMuted } from './sfx';
 import { createSettings } from './settings';
 import { iconPause, iconPlay, iconRestart, iconHome, iconSettings } from './icons';
-import { createMenuBackground } from './menubg';
+import type { MenuBackground } from './menubg';
+import { afterLoad } from './afterload';
 import { createMenuMusic } from './menumusic';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
 import { crazyGamesMuted, watchCrazyGamesAudio } from './net/crazygames';
@@ -50,6 +50,10 @@ function trainerFor(url: string): Promise<Trainer | null> {
 async function getPreview(url: string): Promise<{ proj: TrackProjection; start: { x: number; z: number } }> {
   const cached = previewCache.get(url);
   if (cached) return cached;
+  // Imported here rather than at the top: buildMap reaches three.js through
+  // track.ts, and that is ~150 kB gzipped the landing page must not download just
+  // to draw five SVG thumbnails. Already async, so nothing else has to change.
+  const { loadMap, buildMap } = await import('./map');
   const map = await loadMap(url);
   // fitBox: every tile draws into the same square viewBox, so the maps come out
   // the same size instead of each one letterboxing by its own aspect ratio.
@@ -179,8 +183,22 @@ export function renderHome(tracks: TrackDef[]): void {
   // hide them never matched, and the REVERSE pad sat on the menu. A body class
   // doesn't care what order anything was appended in.
   document.body.classList.add('on-home');
-  // Full-page 3D flythrough of the hovered track, behind the menu.
-  const menuBg = createMenuBackground();
+  // Full-page 3D flythrough of the hovered track, behind the menu. Decoration, so
+  // it loads after the page does - the tiles are clickable without a renderer.
+  // Whatever track was hovered while it was still arriving is applied on landing.
+  let menuBg: MenuBackground | null = null;
+  let pendingBgTrack: string | null = null;
+  const showBgTrack = (url: string) => {
+    if (menuBg) menuBg.showTrack(url);
+    else pendingBgTrack = url;
+  };
+  void afterLoad()
+    .then(() => import('./menubg'))
+    .then(({ createMenuBackground }) => {
+      menuBg = createMenuBackground();
+      if (pendingBgTrack) menuBg.showTrack(pendingBgTrack);
+    })
+    .catch(() => {}); // no background is survivable; a broken menu is not
   // Looping menu theme (autostarts where allowed, else on first interaction).
   const menuMusic = createMenuMusic();
 
@@ -242,7 +260,7 @@ export function renderHome(tracks: TrackDef[]): void {
   let hoverToken = 0;
   function showOverlay(track: TrackDef) {
     const token = ++hoverToken;
-    menuBg.showTrack(track.url); // swap the 3D background to this track
+    showBgTrack(track.url); // swap the 3D background to this track
 
     lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div><div class="tov-empty">Loading…</div>`;
     // A top ten, and the player's own row under it if they rank below it. Fifty
@@ -289,7 +307,10 @@ export function renderHome(tracks: TrackDef[]): void {
     const mapEl = document.createElement('div');
     mapEl.className = 'track-thumb';
     item.appendChild(mapEl);
-    void getPreview(track.url)
+    // After load, like the background: the thumbnail is what pulls three.js in,
+    // and a tile is clickable by its name long before its shape is drawn.
+    void afterLoad()
+      .then(() => getPreview(track.url))
       .then((pv) => (mapEl.innerHTML = previewSvg(pv.proj, pv.start)))
       .catch(() => {});
     const name = document.createElement('span');

@@ -1,23 +1,7 @@
 import './style.css';
-import * as THREE from 'three';
-import {
-  createPlayerObject,
-  createPlayerState,
-  stepPlayer,
-  syncPlayerObject,
-  snapPlayerPrev,
-  updateCamera,
-  resetPlayer,
-} from './player';
 import { moveInput, resetAutoDrive, setKeyAutoAccel } from './input';
 import { autoAccelPref } from './controlprefs';
-import { createWorld } from './world';
-import { createAurora } from './aurora';
-import { createCubeEffects } from './effects';
-import { createGhost, createGhostRecorder } from './ghost';
 import type { GhostRecording } from './ghost';
-import { createMapSystem, loadMap } from './map';
-import { createMinimap } from './minimap';
 import { loadRecord, saveRecord } from './records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
 import type { LeaderboardRow } from './net/leaderboard';
@@ -34,20 +18,12 @@ import {
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
 import type { MedalTargets, MedalTier } from './medals';
 import { loadTrainer, exportTrainer } from './trainer';
-import { createQualityMonitor, MAX_TIER } from './quality';
 import { playerName, isAutoGuestName } from './net/identity';
-import { createUI } from './ui';
-import { createMusicPlayer } from './music';
 import { createSfx, installEventSfx, playSound, setSfxMuted } from './sfx';
-import { createSpray } from './spray';
 import { renderHome, createTopBar, goHome } from './menu';
 import { createSettings } from './settings';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
 import { TRACKS, selectedTrack, nextTrack, openTrack } from './tracks';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 async function init() {
@@ -90,6 +66,54 @@ async function init() {
     trackEvent('ready');
     return;
   }
+  // Everything below is the 3D game, and none of it exists until a track is
+  // picked. CrazyGames scores gameplay conversion on the landing page, where
+  // three.js is ~150 kB gzipped a player looking at five tiles should never
+  // download - let alone parse, which is the slower half of it on a phone.
+  const [
+    THREE,
+    {
+      createPlayerObject,
+      createPlayerState,
+      stepPlayer,
+      syncPlayerObject,
+      snapPlayerPrev,
+      updateCamera,
+      resetPlayer,
+    },
+    { createWorld },
+    { createAurora },
+    { createCubeEffects },
+    { createGhost, createGhostRecorder },
+    { createMapSystem, loadMap },
+    { createMinimap },
+    { createQualityMonitor, MAX_TIER },
+    { createUI },
+    { createMusicPlayer },
+    { createSpray },
+    { EffectComposer },
+    { RenderPass },
+    { UnrealBloomPass },
+    { OutputPass },
+  ] = await Promise.all([
+    import('three'),
+    import('./player'),
+    import('./world'),
+    import('./aurora'),
+    import('./effects'),
+    import('./ghost'),
+    import('./map'),
+    import('./minimap'),
+    import('./quality'),
+    import('./ui'),
+    import('./music'),
+    import('./spray'),
+    import('three/addons/postprocessing/EffectComposer.js'),
+    import('three/addons/postprocessing/RenderPass.js'),
+    import('three/addons/postprocessing/UnrealBloomPass.js'),
+    import('three/addons/postprocessing/OutputPass.js'),
+  ]);
+
   // The start screen carries only the controls; timer, board and gauges appear
   // on the first input. Removed at race start, re-added by restartRace.
   document.body.classList.add('pre-race');
