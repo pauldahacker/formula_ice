@@ -260,7 +260,43 @@ By cohort day: new players, how many returned the next day, and the percentage.
 CrazyGames considers 10–15% strong. Today's row is always 0 — its D1 window
 hasn't happened yet.
 
-# 14. How long is a session, really?
+# 14. How long do they actually play? (the CrazyGames number)
+
+```sql
+select * from v_playtime_daily;
+```
+
+`avg_s` is the only figure here comparable to CrazyGames' **"average time played
+per play, excluding time away from the game"**, the one their best games hold
+around 10 minutes. The client clock runs only between `gameplayStart` and
+`gameplayStop` — the same pair the SDK is told about — and stops whenever the
+page is hidden. Menu time, pauses and tabbed-away minutes are all out.
+
+`active_ms` is cumulative and rides on every event, so a page reports its total
+even when `session_end` never fires.
+
+A play is a VISIT, not a page. Opening a track navigates, and the clock lives in
+memory, so it restarts at 0 on each load - since 0019 `v_plays` segments a session
+wherever the counter drops and sums the pages. `avg_pages` is how many loads a
+typical visit takes; before that fix the daily average read a third short.
+
+Since 0018 there are two clocks, because "excluding time away from the game" is
+ambiguous and a player reading the track list has not gone anywhere:
+
+| column | counts | ignores |
+|---|---|---|
+| `avg_s` | driving only | menu, pauses, loading, tabbed-away |
+| `avg_visible_s` | every visible second | tabbed-away only |
+
+CrazyGames' published figure should sit between them. Whichever it tracks, the
+gap between the two is how much of a visit is spent not driving - which is its own
+answer to "is the menu costing me playtime?". `avg_s_all_plays` is the strict
+clock over every play including menu bounces, kept as the honest denominator.
+
+Do not aim at `avg_driving_session_s` (§15) — it is first-event-to-last-event and
+counts every idle minute, so it flatters this number badly.
+
+# 15. How long is a session, really?
 
 ```sql
 select date(started_at) as day,
@@ -274,7 +310,7 @@ from v_sessions where races_started > 0 group by 1 order by 1 desc limit 14;
 Median matters more than average here — one long session skews the mean badly at
 these volumes.
 
-# 15. Look at a single session
+# 16. Look at a single session
 
 ```sql
 select * from v_sessions order by started_at desc limit 20;
@@ -294,14 +330,19 @@ things no aggregate shows.
 
 # What these numbers cannot tell you
 
-- **No session-end event, no heartbeat.** Duration is first-event-to-last-event.
-  Five minutes of driving then ten idle minutes reads as five.
+- **`v_sessions` duration is first-event-to-last-event**, so five minutes of
+  driving then ten idle ones reads as five. Since 0016, `v_playtime_daily`
+  measures the real thing; the session views are kept for visit-shaped questions.
 - **Sessions before the visit-id fix are page loads, not visits.** Picking a track
   navigates, and the old per-load id split one visit into two sessions. Anything
   session-shaped from those days undercounts visits and overcounts bounces; the
   player-keyed views (`v_funnel_users_daily`, `v_trainer_gate`, `v_top_players`)
   were never affected.
-- **Dates are UTC.** A late-evening session lands on the next day.
+- **Day buckets are UTC; the dashboard's clock times are Paris.** Every `day` /
+  `cohort_day` here comes from `created_at::date`, so a session between midnight
+  and 02:00 Paris counts against the previous day. metrics.html renders individual
+  timestamps in `Europe/Paris`, so a row can read `01:30` while sitting in the
+  previous day's bucket. About 3.8% of events fall in that window.
 - **Rows before 0009 have no `host`**, and rows before 0010 no `device` or
   viewport. Those days mix dev reloads with players and can't be split by device.
 - **Inserts are fire-and-forget** and ad blockers eat some. Totals are a floor;

@@ -20,22 +20,17 @@ export type TrackDef = {
 // Every ladder is authored so bronze sits a beat harder than that track's Professor Ice
 // (15.158 / 15.383 / 34.217) - earning any medal always means you already beat
 // the trainer. Ice needs an author time, so only track2 has one for now.
+// Order is the menu AND the nextTrack chain, so it decides where a player who
+// just finished their first lap is sent. Ranked by the share of starters who
+// finish a lap: 80.8 / 80.5 / 68.3 / 62.0 / 58.4. Icy Corners used to be second
+// and lost ~38% of its starters before a lap; Cold Cuts is a 36s lap and belongs
+// last, whatever else changes.
 export const TRACKS: TrackDef[] = [
   {
     name: 'Try Not To Drift',
     url: 'maps/track2.json',
     authorTimeMs: 12000,
     medals: { bronze: 14000, silver: 13250, gold: 12500, ice: 11750 },
-  },
-  {
-    name: 'Icy Corners',
-    url: 'maps/firstreal.json',
-    medals: { bronze: 14500, silver: 13750, gold: 13000, ice: 12250 },
-  },
-  {
-    name: 'Cold Cuts',
-    url: 'maps/track3.json',
-    medals: { bronze: 31000, silver: 29500, gold: 28000, ice: 26500},
   },
   {
     name: 'Try Not To Drift 2',
@@ -46,6 +41,16 @@ export const TRACKS: TrackDef[] = [
     name: 'Bumpy Slide',
     url: 'maps/bumpyride.json',
     medals: { bronze: 17000, silver: 16250, gold: 15500, ice: 14750 },
+  },
+  {
+    name: 'Icy Corners',
+    url: 'maps/firstreal.json',
+    medals: { bronze: 14500, silver: 13750, gold: 13000, ice: 12250 },
+  },
+  {
+    name: 'Cold Cuts',
+    url: 'maps/track3.json',
+    medals: { bronze: 31000, silver: 29500, gold: 28000, ice: 26500},
   },
 ];
 

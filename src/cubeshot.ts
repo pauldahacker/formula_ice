@@ -280,8 +280,12 @@ export function renderCubeShot(params: URLSearchParams): void {
   }
 
   // Same lighting as the track world, so the cube reads identically.
-  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
-  const light = new THREE.DirectionalLight(0xffffff, 1);
+  // Light the cube harder than the game does when the cover needs it: a
+  // translucent pale cube on a lit aurora loses every contrast fight it is in,
+  // and a glowing title beside it wins by default.
+  //   amb=0.5  fill light      key=1  the sun that makes the edges shine
+  scene.add(new THREE.AmbientLight(0xffffff, Number(params.get('amb') ?? 0.5)));
+  const light = new THREE.DirectionalLight(0xffffff, Number(params.get('key') ?? 1));
   light.position.set(5, 10, 5);
   scene.add(light);
 
@@ -291,8 +295,15 @@ export function renderCubeShot(params: URLSearchParams): void {
   // Cover-only ice look: glassier and shinier than in-game (cubeO 0..1).
   const shell = body.material as THREE.MeshStandardMaterial;
   shell.opacity = Number(params.get('cubeO') ?? 0.9);
-  shell.roughness = 0.85;
-  shell.envMapIntensity = 2.2;
+  // Frost, not chrome. A low roughness gives a hard specular edge that wins any
+  // contrast fight and looks like polished plastic - ice scatters light, so it
+  // stays matte and earns its contrast from a DARKER BACKGROUND instead.
+  //   cubeR=0.95  frosted (in-game value) .. 0.4 glassy
+  //   cubeE=2.2   how much of the aurora it reflects
+  //   cubeC=      tint hex, no '#'; the baked crystal blues multiply through it
+  shell.roughness = Number(params.get('cubeR') ?? 0.9);
+  shell.envMapIntensity = Number(params.get('cubeE') ?? 2.2);
+  if (params.get('cubeC')) shell.color = new THREE.Color(`#${params.get('cubeC')}`);
   scene.add(cube);
 
   // Frame the cube to fill the shorter side of the image.
@@ -359,6 +370,91 @@ export function renderCubeShot(params: URLSearchParams): void {
     ctx.fillStyle = wash;
     ctx.fillRect(0, Math.min(from, to), width, span);
   }
+  // Speed lines: air tearing past, drawn between the sky and the cube so the cube
+  // stays crisp in front of them. This is how a STILL says "fast" - a real motion
+  // blur needs a smear, and ghosted copies of a translucent cube read as double
+  // vision instead.
+  //
+  // They follow the SAME curve as the drift trail, projected into screen space:
+  // it is the same air the cube just tore through, so straight streaks cutting
+  // across a curving trail look like two unrelated pictures.
+  //   wind=30        how many streaks (0 = off)
+  //   windA=0.9      overall opacity
+  //   windW=3        base stroke px at an 800px-tall frame
+  //   windSpread=0.5 how far they fan out from the trail, in frame heights
+  //   windC=dff2ff   colour, hex without '#'
+  //   windSeed=7     re-roll the layout; the same seed always draws the same one
+  function paintWindLines(): void {
+    const count = Number(params.get('wind') ?? 0);
+    if (count <= 0) return;
+    const alpha = Number(params.get('windA') ?? 0.9);
+    const spread = Number(params.get('windSpread') ?? 0.5) * height;
+    const color = params.get('windC') ?? 'dff2ff';
+    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i - 1, i + 1), 16));
+    // Deterministic, so a re-render of the same URL is the same picture.
+    let seed = Number(params.get('windSeed') ?? 7) * 2654435761;
+    const rand = () => {
+      seed = (seed ^ (seed << 13)) >>> 0;
+      seed = (seed ^ (seed >>> 17)) >>> 0;
+      seed = (seed ^ (seed << 5)) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // The trail's own path in pixels. Projecting through the same camera means
+    // the streaks share its perspective: they converge as they run away.
+    const SAMPLES = 90;
+    const point = new THREE.Vector3();
+    const path: { x: number; y: number }[] = [];
+    for (let i = 0; i <= SAMPLES; i++) {
+      point.copy(driftCurve.getPoint(i / SAMPLES)).project(camera);
+      path.push({ x: (point.x * 0.5 + 0.5) * width, y: (-point.y * 0.5 + 0.5) * height });
+    }
+    // Screen-space normal at each sample, for offsetting a streak off the line.
+    const normals = path.map((_, i) => {
+      const q = path[Math.min(i + 1, SAMPLES)];
+      const r = path[Math.max(i - 1, 0)];
+      const tx = q.x - r.x;
+      const ty = q.y - r.y;
+      const len = Math.hypot(tx, ty) || 1;
+      return { x: -ty / len, y: tx / len };
+    });
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let s = 0; s < count; s++) {
+      // A slice of the curve, not all of it: streaks of differing length reading
+      // at differing depths is what makes it air rather than a fan of ribbons.
+      const from = rand() * 0.65;
+      const to = Math.min(1, from + 0.25 + rand() * 0.5);
+      const i0 = Math.round(from * SAMPLES);
+      const i1 = Math.round(to * SAMPLES);
+      if (i1 - i0 < 3) continue;
+      // Fanned out either side of the trail, thinning with distance from it.
+      const bias = rand() * 2 - 1;
+      const offset = bias * spread;
+      const closeness = 1 - Math.abs(bias);
+      const a = alpha * (0.3 + 0.7 * closeness) * (0.35 + rand() * 0.65);
+      ctx.lineWidth = Math.max(1, (height / 800) * Number(params.get('windW') ?? 3) * (0.45 + rand() * 1.4));
+      const head = { x: path[i0].x + normals[i0].x * offset, y: path[i0].y + normals[i0].y * offset };
+      const tail = { x: path[i1].x + normals[i1].x * offset, y: path[i1].y + normals[i1].y * offset };
+      // Transparent at both tips, so a streak passes through the frame rather
+      // than starting and stopping in mid-air.
+      const grad = ctx.createLinearGradient(head.x, head.y, tail.x, tail.y);
+      grad.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`);
+      grad.addColorStop(0.35, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`);
+      grad.addColorStop(0.75, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a * 0.75})`);
+      grad.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`);
+      ctx.strokeStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(head.x, head.y);
+      for (let i = i0 + 1; i <= i1; i++) {
+        ctx.lineTo(path[i].x + normals[i].x * offset, path[i].y + normals[i].y * offset);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawComposite(): void {
     ctx.clearRect(0, 0, width, height);
     if (bgGrad) {
@@ -378,6 +474,8 @@ export function renderCubeShot(params: URLSearchParams): void {
       paintWash(0, height * 0.62, scrim);
       paintWash(height, height * 0.44, floor);
     }
+    // Behind the cube: air moves past it, not over it.
+    paintWindLines();
     ctx.drawImage(renderer.domElement, 0, 0);
     if (!titleText) return;
     // '|' stacks lines ("formula|ice"), left-aligned, one size for all lines.
@@ -388,12 +486,23 @@ export function renderCubeShot(params: URLSearchParams): void {
     const tilt = (Number(params.get('titleTilt') ?? -5) * Math.PI) / 180;
     const yTop = Number(params.get('titleY') ?? 0.07) * height;
     const lineStep = size * 1.04;
-    const cy = yTop + (lines.length * lineStep) / 2;
+    const cy = yTop + (lines.length * lineStep) / 2; // refined below once sized
     // Lines stay LEFT-ALIGNED to each other (same block as before); titleX
     // places the block's centre in the frame (0.5 = middle).
     ctx.font = `bold ${Math.round(size)}px 'Rubik Maps', system-ui, sans-serif`;
     
-    const blockW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    // titleFit=1 scales each line so they all end up the SAME width - the
+    // stacked-logo lockup. Two words of very different length ("FORMULA" over
+    // "ICE") look ragged at one size; matched widths read as one solid mark.
+    // Capped, or a one-letter line would grow to absurdity.
+    const fit = params.get('titleFit') === '1';
+    const naturalW = lines.map((l) => ctx.measureText(l).width);
+    const target = Math.max(...naturalW);
+    const lineSizes = lines.map((_, i) =>
+      fit ? size * Math.min(Number(params.get('titleFitMax') ?? 2.2), target / naturalW[i]) : size
+    );
+    const lineWidths = lines.map((_, i) => (naturalW[i] * lineSizes[i]) / size);
+    const blockW = Math.max(...lineWidths);
     const xLeft = Number(params.get('titleX') ?? 0.5) * width - blockW / 2;
     const cx = xLeft + blockW / 2;
     // Exactly the home-screen title look (.home-title): pale ice-blue fill with
@@ -408,7 +517,10 @@ export function renderCubeShot(params: URLSearchParams): void {
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     const xRel = xLeft - cx; // shared left edge, relative to the tilt pivot
-    const blockH = lines.length * lineStep;
+    // Each line owns its height when fitted, so the stack is the sum, not a
+    // multiple - otherwise a grown line overlaps the one under it.
+    const lineSteps = lineSizes.map((s2) => s2 * 1.04);
+    const blockH = lineSteps.reduce((a, b) => a + b, 0);
 
     // Wind streaks: air swiping through the title, in the SAME tilted space so
     // they share its angle. Fixed layout (y/from/len in block fractions, w in
@@ -445,18 +557,31 @@ export function renderCubeShot(params: URLSearchParams): void {
     }
 
     drawWind(windSpecs.filter((s) => !s.front));
+    // titleAlign=right flushes the lines' RIGHT edges instead of their left.
+    // Sitting on the left of a frame whose subject is on the right, a flush right
+    // edge points the block at the cube; the ragged edge then falls on the frame
+    // edge, where nothing has to line up with it.
+    const alignRight = params.get('titleAlign') === 'right';
+    let yRun = -blockH / 2; // stack from the block's top, in tilted space
     for (let i = 0; i < lines.length; i++) {
-      const y = yTop + i * lineStep + size * 0.5 - cy; // relative to block centre
+      ctx.font = `bold ${Math.round(lineSizes[i])}px 'Rubik Maps', system-ui, sans-serif`;
+      const y = yRun + lineSteps[i] / 2;
+      yRun += lineSteps[i];
+      const x = alignRight ? xRel + (blockW - lineWidths[i]) : xRel;
       ctx.shadowColor = 'rgba(120, 200, 255, 0.7)';
-      ctx.shadowBlur = size * 0.15;
+      ctx.shadowBlur = lineSizes[i] * 0.15;
       if (outlineHex) {
         ctx.strokeStyle = `#${outlineHex}`;
-        ctx.lineWidth = size * 0.09;
-        ctx.strokeText(lines[i], xRel, y);
+        ctx.lineWidth = lineSizes[i] * 0.09;
+        ctx.strokeText(lines[i], x, y);
       }
+      // titleA dims the whole block. The subject has to out-shout its own label,
+      // and at full strength this glowing near-white beats a translucent cube.
+      ctx.globalAlpha = Number(params.get('titleA') ?? 1);
       ctx.fillStyle = '#cfe8ff';
-      ctx.fillText(lines[i], xRel, y);
-      ctx.fillText(lines[i], xRel, y); // second pass deepens the glow, like the CSS shadow
+      ctx.fillText(lines[i], x, y);
+      ctx.fillText(lines[i], x, y); // second pass deepens the glow, like the CSS shadow
+      ctx.globalAlpha = 1;
     }
     drawWind(windSpecs.filter((s) => s.front));
     ctx.restore();

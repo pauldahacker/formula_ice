@@ -5,10 +5,11 @@
 // the home page reload on track-select tears it down.
 
 import { musicMutedPref } from './audioprefs';
+import { audioUrl } from './audiofmt';
 
 export type MenuMusic = { setMuted(on: boolean): void; dispose(): void };
 
-export function createMenuMusic(url = 'music/1st-menu.mp3', volume = 0.5): MenuMusic {
+export function createMenuMusic(base = 'music/1st-menu', volume = 0.5): MenuMusic {
   const ctx = new AudioContext();
   const gain = ctx.createGain();
   gain.gain.value = musicMutedPref.get() ? 0 : volume;
@@ -17,8 +18,19 @@ export function createMenuMusic(url = 'music/1st-menu.mp3', volume = 0.5): MenuM
   let source: AudioBufferSourceNode | null = null;
   let started = false;
 
-  // Decode up front so playback can begin the instant the user first interacts.
-  const bufferPromise = fetch(url)
+  // Decode up front so playback can begin the instant the user first interacts -
+  // but only after the menu has painted, and at low priority. This is over a
+  // megabyte arriving on a page the player is still deciding about, and it used
+  // to start ~89ms in, competing with the bundle and the fonts for a phone's
+  // bandwidth. A frame's delay costs nothing; autoplay still needs no gesture.
+  // The window load event, not a frame callback: rAF runs before its own paint and
+  // requestIdleCallback is missing on older Safari - the exact phones this is for.
+  const afterLoad = new Promise<void>((r) => {
+    if (document.readyState === 'complete') setTimeout(r, 0);
+    else addEventListener('load', () => setTimeout(r, 0), { once: true });
+  });
+  const bufferPromise = afterLoad
+    .then(() => fetch(audioUrl(base), { priority: 'low' } as RequestInit))
     .then((r) => r.arrayBuffer())
     .then((b) => ctx.decodeAudioData(b));
 

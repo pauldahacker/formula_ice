@@ -1,5 +1,7 @@
 // CrazyGames SDK v3 seam. Every call is a no-op when the SDK is absent (local
 // dev, itch, or a blocked script tag), so the game can never break on it.
+import { setGameplay } from './playtime';
+
 type CgGame = {
   loadingStart(): void;
   loadingStop(): void;
@@ -79,5 +81,13 @@ function call(fn: CgEvent): void {
 
 export const cgLoadingStart = () => call('loadingStart');
 export const cgLoadingStop = () => call('loadingStop');
-export const cgGameplayStart = () => call('gameplayStart');
-export const cgGameplayStop = () => call('gameplayStop');
+// Wrapped rather than called separately, so our own playtime clock can never
+// drift from the start/stop pairs CrazyGames is measuring.
+export const cgGameplayStart = () => {
+  setGameplay(true);
+  call('gameplayStart');
+};
+export const cgGameplayStop = () => {
+  setGameplay(false);
+  call('gameplayStop');
+};

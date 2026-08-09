@@ -44,6 +44,39 @@ const secs = (s: number | null | undefined): string => {
   return m > 0 ? `${m}m${String(Math.round(n % 60)).padStart(2, '0')}s` : `${Math.round(n)}s`;
 };
 
+// Postgres hands these back in UTC. Rendered in Paris time instead, pinned to the
+// zone rather than the machine's, so a timestamp on this page always means the
+// same clock the game was actually played on.
+const PARIS = 'Europe/Paris';
+
+function parisParts(iso: unknown): Record<string, string> | null {
+  if (iso === null || iso === undefined || iso === '') return null;
+  const d = new Date(String(iso));
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: PARIS,
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+    .formatToParts(d)
+    .reduce<Record<string, string>>((a, p) => ((a[p.type] = p.value), a), {});
+}
+
+// "08-06 14:23" - the engaged list spans days, so a bare clock would be unreadable.
+const when = (iso: unknown): string => {
+  const p = parisParts(iso);
+  return p ? `${p.month}-${p.day} ${p.hour}:${p.minute}` : '–';
+};
+
+// "14:23" - the recent list is all from the last few hours.
+const clock = (iso: unknown): string => {
+  const p = parisParts(iso);
+  return p ? `${p.hour}:${p.minute}` : '–';
+};
+
 const ms = (v: number | null | undefined): string =>
   v === null || v === undefined ? '–' : `${(v / 1000).toFixed(3)}s`;
 
@@ -109,6 +142,72 @@ function histogram(items: { label: string; value: number }[], color = 'var(--ice
   return `<svg viewBox="0 0 ${Math.max(320, items.length * barW)} ${h}" role="img">${bars}</svg>`;
 }
 
+// One bar per day, oldest first. Its own helper rather than histogram(): that one
+// caps bar width, which leaves a chart of three days sitting in its left third.
+function daysBars(items: { label: string; value: number }[]): string {
+  const w = 860;
+  const h = 210;
+  const pad = 20;
+  const max = Math.max(1, ...items.map((i) => i.value));
+  const slot = (w - pad * 2) / Math.max(1, items.length);
+  const barW = Math.min(96, slot * 0.68);
+  const bars = items
+    .map((it, i) => {
+      const barH = (it.value / max) * (h - 62);
+      const cx = pad + slot * i + slot / 2;
+      return (
+        `<rect x="${cx - barW / 2}" y="${h - 32 - barH}" width="${barW}" height="${Math.max(1, barH)}"
+           rx="3" fill="var(--ice)" opacity="0.85"/>` +
+        `<text x="${cx}" y="${h - 38 - barH}" text-anchor="middle">${num(it.value)}</text>` +
+        `<text class="axis" x="${cx}" y="${h - 10}" text-anchor="middle">${esc(it.label)}</text>`
+      );
+    })
+    .join('');
+  return `<svg viewBox="0 0 ${w} ${h}" role="img">${bars}</svg>`;
+}
+
+// Collapses the cohort-dated gate (0020) back to one row per track for the range
+// on screen. Counts sum; the median can't, so it comes from the player rows.
+function aggregateGate(daily: Row[], progress: Row[] | null): Row[] {
+  const byTrack = new Map<string, Row>();
+  for (const r of daily) {
+    const e = byTrack.get(r.track_slug) ?? {
+      track_slug: r.track_slug,
+      display_name: r.display_name,
+      trainer_ms: r.trainer_ms,
+      players_started: 0,
+      players_finished_a_lap: 0,
+      beat_trainer: 0,
+      earned_a_medal: 0,
+    };
+    e.players_started += Number(r.players_started ?? 0);
+    e.players_finished_a_lap += Number(r.players_finished_a_lap ?? 0);
+    e.beat_trainer += Number(r.beat_trainer ?? 0);
+    e.earned_a_medal += Number(r.earned_a_medal ?? 0);
+    byTrack.set(r.track_slug, e);
+  }
+  const bests = new Map<string, number[]>();
+  for (const r of progress ?? []) {
+    if (r.best_ms === null || r.best_ms === undefined) continue;
+    const a = bests.get(r.track_slug) ?? [];
+    a.push(Number(r.best_ms));
+    bests.set(r.track_slug, a);
+  }
+  const share = (n: number, d: number): number | null => (d ? Math.round((1000 * n) / d) / 10 : null);
+  return [...byTrack.values()]
+    .map((e): Row => {
+      const arr = (bests.get(e.track_slug) ?? []).sort((a, b) => a - b);
+      return {
+        ...e,
+        pct_finished_a_lap: share(e.players_finished_a_lap, e.players_started),
+        pct_of_starters_beat_trainer: share(e.beat_trainer, e.players_started),
+        pct_of_finishers_beat_trainer: share(e.beat_trainer, e.players_finished_a_lap),
+        median_best_ms: arr.length ? arr[Math.floor(arr.length / 2)] : null,
+      };
+    })
+    .sort((a, b) => b.players_started - a.players_started);
+}
+
 function table(headers: string[], rows: string[][]): string {
   return (
     `<table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>` +
@@ -133,17 +232,29 @@ async function render() {
   // The player-keyed funnel, not the session one: picking a track used to be a
   // page load with a fresh session id, so session percentages compared menu loads
   // against track loads rather than measuring anyone's journey.
-  const [funnel, visits, gate, progress, top, devices, sources] = await Promise.all([
-    view('v_funnel_users_daily', `&day=gte.${since}&order=day.desc`),
-    // Durations still come from the session view: how long a VISIT lasted is a
-    // session question, and the player-keyed funnel has no clock in it.
-    view('v_funnel_daily', `&day=gte.${since}&order=day.desc`),
-    view('v_trainer_gate'),
-    view('v_player_progress', `&first_lap_at=gte.${since}`),
-    view('v_top_players', `&last_seen=gte.${since}&order=last_seen.desc&limit=25`),
+  const [
+    funnel, visits, gate, gateDaily, progress, top, engaged, playtime, retention,
+    load, abandon, devices, sources,
+  ] = await Promise.all([
+      view('v_funnel_users_daily', `&day=gte.${since}&order=day.desc`),
+      // Durations still come from the session view: how long a VISIT lasted is a
+      // session question, and the player-keyed funnel has no clock in it.
+      view('v_funnel_daily', `&day=gte.${since}&order=day.desc`),
+      view('v_trainer_gate'),
+    // Cohort-dated (0020), so the gate can follow the Since box instead of pooling
+    // every wave of arrivals into one all-time number.
+    view('v_trainer_gate_daily', `&cohort_day=gte.${since}`),
+      view('v_player_progress', `&first_lap_at=gte.${since}`),
+      view('v_top_players', `&last_seen=gte.${since}&order=last_seen.desc&limit=25`),
+      // Same view, the other reading: who drove the most rather than who drove last.
+      view('v_top_players', `&last_seen=gte.${since}&order=laps.desc&limit=25`),
+      view('v_playtime_daily', `&day=gte.${since}&order=day.desc`),
+      view('v_retention_d1', `&cohort_day=gte.${since}&order=cohort_day.desc`),
+      view('v_load_daily', `&day=gte.${since}&order=day.desc`),
+    view('v_load_abandon_daily', `&day=gte.${since}&order=day.desc`),
     view('v_devices_daily', `&day=gte.${since}`),
-    view('v_sessions_by_source', `&day=gte.${since}`),
-  ]);
+      view('v_sessions_by_source', `&day=gte.${since}`),
+    ]);
 
   const parts: string[] = [];
 
@@ -176,11 +287,69 @@ async function render() {
           ${tile(share(opened), 'opened a track', `${num(opened)} players`)}
           ${tile(share(started), 'started a race', `${num(started)} players`)}
           ${tile(share(finished), 'finished a lap', `${num(finished)} players`)}
-          ${tile(secs(avgDrive), 'avg driving visit', 'first event to last, CG benchmark 10m')}
+          ${tile(secs(avgDrive), 'avg driving visit', 'first event to last - not the CG number')}
           ${tile(num(avgLaps, 1), 'laps per driving visit')}
         </div>`
       )
     );
+
+    // --- Playtime, measured the way CrazyGames measures it --------------------
+    if (playtime && playtime.length) {
+      // Weighted by plays, so a quiet day can't drag the average around.
+      const played = playtime.reduce((a, r) => a + Number(r.played ?? 0), 0);
+      const avg = played
+        ? playtime.reduce((a, r) => a + Number(r.avg_s ?? 0) * Number(r.played ?? 0), 0) / played
+        : null;
+      // Visible time weighs every play, including the ones that never drove.
+      const plays = playtime.reduce((a, r) => a + Number(r.plays ?? 0), 0);
+      const avgVisible = plays
+        ? playtime.reduce((a, r) => a + Number(r.avg_visible_s ?? 0) * Number(r.plays ?? 0), 0) / plays
+        : null;
+      parts.push(
+        section(
+          'Playtime, the CrazyGames way',
+          'Clock runs only between gameplayStart and gameplayStop, and only while the page is visible. ' +
+            'Menu time, pauses and tabbed-away minutes are excluded - this is the number to hold against their 10m benchmark.',
+          `<div class="tiles">
+            ${tile(secs(avg), 'avg driving time per play', `${num(played)} plays that reached gameplay`)}
+            ${tile(secs(avgVisible), 'avg visible time per play', 'menu and loading included')}
+            ${tile(secs(playtime[0]?.median_s), 'median driving, latest day')}
+            ${tile(secs(playtime[0]?.longest_s), 'longest play, latest day')}
+          </div>` +
+            table(
+              [
+                'day', 'plays', 'reached gameplay', 'driving avg', 'driving median',
+                'visible avg', 'visible median', 'driving avg incl. bounces', 'longest', 'laps', 'pages',
+              ],
+              playtime.map((r) => [
+                esc(r.day),
+                num(r.plays),
+                num(r.played),
+                secs(r.avg_s),
+                secs(r.median_s),
+                secs(r.avg_visible_s),
+                secs(r.median_visible_s),
+                secs(r.avg_s_all_plays),
+                secs(r.longest_s),
+                num(r.avg_laps, 1),
+                num(r.avg_pages, 1),
+              ])
+            )
+        )
+      );
+    } else {
+      // Empty is not the same as absent here: the view lands with db push, but
+      // stays empty until a deployed build starts sending active_ms.
+      parts.push(
+        section(
+          'Playtime, the CrazyGames way',
+          'The only figure comparable to their "average time played per play".',
+          playtime
+            ? `<p class="missing">View is live but no play has reported active_ms yet - upload a build that sends it.</p>`
+            : missing('0016_playtime.sql')
+        )
+      );
+    }
 
     // --- Funnel ---------------------------------------------------------------
     parts.push(
@@ -193,6 +362,16 @@ async function render() {
           { label: 'started a race', value: started, sub: share(started), color: 'var(--good)' },
           { label: 'finished a lap', value: finished, sub: share(finished), color: 'var(--good)' },
         ])
+      )
+    );
+
+    // Oldest first: the funnel rows arrive newest-first for the table below.
+    const chronological = [...funnel].reverse();
+    parts.push(
+      section(
+        'Players per day',
+        `One bar per day since ${since}, counting distinct guest ids that showed up. Follows the Since box above.`,
+        daysBars(chronological.map((r) => ({ label: String(r.day).slice(5), value: Number(r.players ?? 0) })))
       )
     );
 
@@ -223,6 +402,35 @@ async function render() {
     );
   } else {
     parts.push(section('Funnel', '', missing('0013_funnel_by_player.sql')));
+  }
+
+  // --- D1 retention ---------------------------------------------------------
+  if (retention) {
+    // Today's cohort has no D1 window yet, so its 0 is arithmetic, not a result.
+    const today = new Date().toISOString().slice(0, 10);
+    parts.push(
+      section(
+        'Do they come back?',
+        'Share of each day\'s new players who fired any event the next day. CrazyGames considers 10-15% strong. ' +
+          'Since 0017 the denominator is the clean event stream, so crawlers no longer pad a cohort.',
+        table(
+          ['cohort', 'new players', 'came back', 'D1'],
+          retention.map((r) => {
+            const p = Number(r.pct_d1 ?? 0);
+            const pending = String(r.cohort_day) >= today;
+            const cls = pending ? 'dim' : p >= 10 ? 'good' : 'bad';
+            return [
+              esc(r.cohort_day),
+              num(r.new_players),
+              num(r.returned_d1),
+              `<span class="${cls}">${pending ? 'window still open' : pct(r.pct_d1)}</span>`,
+            ];
+          })
+        )
+      )
+    );
+  } else {
+    parts.push(section('Do they come back?', '', missing('0007_metrics_views.sql')));
   }
 
   // --- Per-player distributions --------------------------------------------
@@ -262,7 +470,9 @@ async function render() {
     parts.push(
       section(
         'Tracks per player',
-        `${onePct}% never open a second track — with ${maxTracks} tracks built, that is the cheapest playtime left on the table.`,
+        `${onePct}% ever finish a lap on only one track — with ${maxTracks} tracks built, that is the cheapest playtime ` +
+          `left on the table. Counts tracks with a COMPLETED LAP, not tracks opened: v_player_progress has no row until a ` +
+          `lap lands, so someone who opens a second track and bounces off it still counts as one here.`,
         histogram(trackBuckets, 'var(--rival)')
       )
     );
@@ -272,16 +482,23 @@ async function render() {
 
   // --- The trainer gate -----------------------------------------------------
   if (gate) {
-    const v2 = gate.length > 0 && 'players_started' in gate[0];
+    // Cohort-dated when 0020 is applied, all-time otherwise. The difference
+    // matters: pooled over every wave, the median tracks arrivals, not the game.
+    const dated = Boolean(gateDaily && gateDaily.length);
+    const gateRows = dated ? aggregateGate(gateDaily!, progress) : gate;
+    const v2 = gateRows.length > 0 && 'players_started' in gateRows[0];
     parts.push(
       section(
         'The Professor Ice gate',
-        'Everything competitive (leaderboard, rivals, pre-race board) is locked behind the trainer time. A median best slower than the trainer is marked red: the typical player never gets through.',
+        'Everything competitive (leaderboard, rivals, pre-race board) is locked behind the trainer time. A median best slower than the trainer is marked red: the typical player never gets through. ' +
+          (dated
+            ? `Cohorts since ${since} only — set Since to the day a trainer was re-recorded to read the gate under that trainer alone.`
+            : 'All-time: apply 0020 to make this follow the Since box.'),
         table(
           v2
             ? ['track', 'started', 'finished a lap', 'beat trainer', '% of starters', '% of finishers', 'medals', 'median best', 'trainer']
             : ['track', 'finished a lap', 'beat trainer', '%', 'medals', 'median', 'trainer'],
-          gate.map((r) => {
+          gateRows.map((r) => {
             const median = Number(r.median_best_ms ?? r.median_lap_ms);
             const slow = Number.isFinite(median) && median > Number(r.trainer_ms);
             const medianCell = `<span class="${slow ? 'bad' : 'good'}">${ms(median)}</span>`;
@@ -349,6 +566,90 @@ async function render() {
     section('Who is playing, and from where', 'Touch vs mouse is the same split the game uses to pick its controls.', splitBody.join(''))
   );
 
+  // --- How long the wait is -------------------------------------------------
+  const loadBody: string[] = [];
+  if (load && load.length) {
+    loadBody.push(
+      table(
+        ['day', 'device', 'page', 'stage', 'loads', 'median', 'p90', 'over 5s', 'over 10s'],
+        load.map((r) => [
+          esc(r.day),
+          esc(r.device),
+          esc(r.page),
+          esc(r.stage),
+          num(r.loads),
+          `${num(r.median_s, 2)}s`,
+          `<span class="${Number(r.p90_s) > 10 ? 'bad' : Number(r.p90_s) > 5 ? '' : 'good'}">${num(r.p90_s, 2)}s</span>`,
+          num(r.over_5s),
+          num(r.over_10s),
+        ])
+      )
+    );
+  } else {
+    loadBody.push(
+      load
+        ? `<p class="missing">View is live but nothing has reported load_ms yet - upload a build that sends it.</p>`
+        : missing('0021_load_time.sql')
+    );
+  }
+  if (abandon && abandon.length) {
+    loadBody.push(
+      table(
+        ['day', 'device', 'pages started', 'reached usable', 'left during load'],
+        abandon.map((r) => [
+          esc(r.day),
+          esc(r.device),
+          num(r.pages_started),
+          num(r.pages_ready),
+          `<span class="${Number(r.pct_left_during_load) > 20 ? 'bad' : 'good'}">${pct(r.pct_left_during_load)}</span>`,
+        ])
+      )
+    );
+  }
+  parts.push(
+    section(
+      'How long is the wait?',
+      'Milliseconds from navigation start. "bundle" is the JS downloaded and running, "usable" is the menu drawn or the ' +
+        'track playable. Players who leave mid-load never report at all, so these are the times of the ones who stayed - ' +
+        'read them as a floor. CrazyGames scores mobile gameplay conversion at 37% against desktop 71%, while touch ' +
+        'outperforms mouse on every step we can see, so the loss is here.',
+      loadBody.join('')
+    )
+  );
+
+  // --- Most engaged players -------------------------------------------------
+  if (engaged) {
+    const rows = engaged.filter((r) => Number(r.laps ?? 0) > 0);
+    parts.push(
+      section(
+        'Most engaged players',
+        'Ordered by laps driven, among players active since the date above. Laps are all-time per player, ' +
+          'so someone who came back after a long break carries their old total in.',
+        barsH(
+          rows.slice(0, 10).map((r) => ({
+            label: String(r.player),
+            value: Number(r.laps ?? 0),
+            sub: `${num(r.tracks_played)} tracks`,
+          }))
+        ) +
+          table(
+            ['player', 'laps', 'tracks', 'cleared', 'medals', 'first seen', 'last seen'],
+            rows.map((r) => [
+              esc(r.player),
+              num(r.laps),
+              num(r.tracks_played),
+              num(r.tracks_cleared),
+              num(r.tracks_with_a_medal),
+              esc(when(r.first_seen)),
+              esc(when(r.last_seen)),
+            ])
+          )
+      )
+    );
+  } else {
+    parts.push(section('Most engaged players', '', missing('0012_top_players.sql')));
+  }
+
   // --- Recent players -------------------------------------------------------
   if (top) {
     parts.push(
@@ -363,8 +664,8 @@ async function render() {
             num(r.tracks_played),
             num(r.tracks_cleared),
             num(r.tracks_with_a_medal),
-            esc(String(r.first_seen).slice(11, 16)),
-            esc(String(r.last_seen).slice(11, 16)),
+            clock(r.first_seen),
+            clock(r.last_seen),
           ])
         )
       )
@@ -374,7 +675,7 @@ async function render() {
   }
 
   app.innerHTML = parts.join('');
-  stamp.textContent = `updated ${new Date().toLocaleTimeString()}`;
+  stamp.textContent = `updated ${new Date().toLocaleTimeString('en-GB', { timeZone: PARIS })} Paris`;
 }
 
 document.getElementById('reload')!.addEventListener('click', () => void render());

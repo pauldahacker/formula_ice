@@ -3,6 +3,8 @@
 // <audio> element which stutters at the seam). No visible UI - the top-bar Music
 // button mutes/unmutes it; playback begins when the race starts (main.ts).
 
+import { audioUrl } from './audiofmt';
+
 export type MusicPlayer = {
   start(): void; // begin playback (called at race start); resumes if it was paused
   setPaused(paused: boolean): void;
@@ -96,7 +98,7 @@ export function createMusicPlayer(volume = 2.5): MusicPlayer {
   }
 
   // Built-in default track: queued but not played until the race starts.
-  playlist.push({ name: 'telio1', load: () => fetch('music/telio1.mp3').then((r) => r.arrayBuffer()) });
+  playlist.push({ name: 'telio1', load: () => fetch(audioUrl('music/telio1')).then((r) => r.arrayBuffer()) });
   current = 0;
 
   return {

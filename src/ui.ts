@@ -146,7 +146,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // the two-row HUD has no height to spare beside the timer.
   function hudNote(): string {
     if (isTouch) return '';
-    if (lockedBoard) return `<div class="lb-note">Beat Professor Ice to enter</div>`;
+    if (lockedBoard) return `<div class="lb-note">Finish a lap to enter</div>`;
     const rival = lastRows.find((r) => r.isRival);
     return rival ? `<div class="lb-note">Try to beat ${escapeHtml(rival.name)}</div>` : '';
   }

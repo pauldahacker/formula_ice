@@ -85,6 +85,9 @@ async function init() {
     trackEvent('view_home');
     renderHome(TRACKS);
     hideLoading();
+    // Paired with view_home above: the gap between the two is the menu build,
+    // and the ratio of the two is who waited through it.
+    trackEvent('ready');
     return;
   }
   // The start screen carries only the controls; timer, board and gauges appear
@@ -337,6 +340,12 @@ async function init() {
   // redraws it) un-greys itself for someone who never cleared the gate.
   const gateLocked = () => !!trainer && (bestMs === null || bestMs >= trainer.timeMs);
 
+  // What the BOARD waits for, now just a finished lap. Measured: under half of
+  // the players who complete a lap ever beat the trainer, so tying the standings
+  // to it hid them from the majority - who are exactly the ones needing a reason
+  // to drive again. The trainer still gates rivals, which is a skill unlock.
+  const boardLocked = () => bestMs === null;
+
   // The board, in the HUD board's own corner, for as long as the cube is parked.
   // Rows with a stored lap can be clicked to watch it.
   function showPreRaceBoard() {
@@ -353,7 +362,7 @@ async function init() {
       // rank above you, so after a restart this board named one opponent while
       // the pink cube on track was still the one the player had chosen.
       preRaceBoardRows = withPinnedRival(rows);
-      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst, gateLocked());
+      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst, boardLocked());
     });
   }
 
@@ -394,7 +403,7 @@ async function init() {
       ui.setPauseLeaderboard(withPinnedRival(pauseBoardRows), raceAgainst, true);
     } else {
       preRaceBoardRows = withPinnedRival(preRaceBoardRows);
-      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst, gateLocked(), true);
+      ui.setPreRaceBoard(preRaceBoardRows, raceAgainst, boardLocked(), true);
     }
     // And the HUD board underneath, which neither branch above touches: picking
     // from the pause board left the corner still naming the previous rival until
@@ -531,7 +540,7 @@ async function init() {
       // silently drops them says you are chasing nobody. The row is the answer to
       // "who am I racing", which outranks keeping the window a clean rank slice.
       const marked = withPinnedRival(rows, true);
-      ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked, gateLocked());
+      ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked, boardLocked());
     });
   }
 
@@ -758,17 +767,18 @@ async function init() {
               if (clearedGate && !isAutoGuestName(playerName())) {
                 ui.flashChase(`${playerName()} is on the leaderboard`, 'own');
               }
-              // Straight after the line above (desktop waits for the slot to
-              // clear, touch queues): the other four tracks exist, and this is
-              // the moment the player has just proved they can drive.
-              if (clearedGate) {
-                ui.promptNextTrack(upNext.name, () => {
-                  trackEvent('next_track', trackSlug(upNext.url));
-                  cgGameplayStop();
-                  openTrack(upNext.url);
-                });
-              }
             }
+            // Every finished lap, not only the one that clears Professor Ice.
+            // This prompt was the single place the other four tracks were named,
+            // so the ~60% who never beat the trainer were never told they exist -
+            // and visits that open a second track drive four times longer.
+            // Queued last so it reads as a follow-up to the lap's own callouts;
+            // promptNextTrack keeps its own once-per-visit guard.
+            ui.promptNextTrack(upNext.name, () => {
+              trackEvent('next_track', trackSlug(upNext.url));
+              cgGameplayStop();
+              openTrack(upNext.url);
+            });
             elapsedMs = carryMs;
             // Next lap starts immediately: restart recording and replay the
             // (possibly just-updated) best run from its first frame. It also
@@ -846,6 +856,9 @@ async function init() {
   // the tab is hidden, so a backgrounded load reported minutes of "loading" to
   // CrazyGames instead of the second or so it actually takes.
   cgLoadingStop();
+  // The same moment CrazyGames is told loading ended, recorded on our side too -
+  // theirs is a dashboard average, this one splits by device and by track.
+  trackEvent('ready', trackSlug(MAP_URL));
   // Gameplay starts HERE, at the parked cube, not at the first input that drops
   // the lights: the track is built, the controls are live, and from CrazyGames'
   // side the player is in the game. Their loader takes the first gameplayStart as

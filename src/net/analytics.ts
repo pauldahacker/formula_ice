@@ -3,6 +3,7 @@
 // drop off?" - the question the itch launch couldn't. Never blocks or throws;
 // silently no-ops until the 0004_events migration is applied.
 import { currentUserId, guestId, uuid } from './identity';
+import { activeMs, visibleMs } from './playtime';
 
 const BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -29,6 +30,11 @@ const sessionId = (() => {
 // once: a phone that rotates changes the viewport the layout had to survive.
 const deviceKind = (): string =>
   matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
+
+// Only these carry load_ms. On view_home / view_track it is how long the bundle
+// took to download and run; on `ready` it is how long until the page was usable.
+// Elsewhere the same clock is just session age, which would make the column lie.
+const TIMED = new Set(['view_home', 'view_track', 'ready']);
 
 export function trackEvent(event: string, trackSlug?: string, timeMs?: number): void {
   if (!BASE || !KEY) return;
@@ -58,6 +64,14 @@ export function trackEvent(event: string, trackSlug?: string, timeMs?: number): 
         // No user agent on purpose: input kind and window size are what the game
         // adapts to, and they say what a UA string would without fingerprinting.
         device: deviceKind(),
+        // Gameplay-only, hidden-page-excluded clock: the one number comparable
+        // to the playtime CrazyGames reports. Cumulative, so max() per visit wins.
+        active_ms: activeMs(),
+        // Same clock without the gameplay gate - menu and loading time included.
+        visible_ms: visibleMs(),
+        // Since navigation start, so it measures the wait a player actually sat
+        // through - the part that happens before any of this code can report.
+        load_ms: TIMED.has(event) ? Math.round(performance.now()) : null,
         viewport_w: window.innerWidth || null,
         viewport_h: window.innerHeight || null,
       }),
