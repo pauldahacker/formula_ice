@@ -1,6 +1,6 @@
 import './style.css';
 import { moveInput, resetAutoDrive, setKeyAutoAccel } from './input';
-import { autoAccelPref, hasDriftedPref } from './controlprefs';
+import { autoAccelPref, hasDriftedPref, hasPausedPref, liftHintSeenPref } from './controlprefs';
 import type { GhostRecording } from './ghost';
 import { loadRecord, saveRecord } from './records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
@@ -43,6 +43,15 @@ async function init() {
   // in-game it leaves the bare 3D scene, on the home page the clean flythrough.
   if (params.has('photo')) {
     document.body.classList.add('photo-mode');
+  }
+
+  // ?hints=reset clears the "already learned" flags behind the in-game lessons.
+  // Dev-only, so it never ships. They are one-shot for life by design, which is
+  // right for a player and useless for testing: once you have drifted or paused
+  // once, on any track, no amount of replaying shows you the hint again, and the
+  // only way back was editing localStorage by hand.
+  if (import.meta.env.DEV && params.get('hints') === 'reset') {
+    for (const pref of [hasDriftedPref, hasPausedPref, liftHintSeenPref]) pref.set(false);
   }
 
   // Button-click and event sounds work on both the home page and in-game.
@@ -283,6 +292,21 @@ async function init() {
   let hintedLap = -1;
   // True while the touch drift hint is up and hasn't been acted on yet.
   let driftHintUp = false;
+  // Seconds of actual driving on this track page, in ms: it only advances while a
+  // lap is running, so a player reading the pre-race board or sitting in the pause
+  // menu never ages towards a lesson they aren't in a position to use. Deliberately
+  // NOT reset by restartRace - a player who restarts has still spent that time
+  // learning the game, and resetting would hand a crash-and-restart beginner an
+  // endlessly deferred hint, which is the exact failure lap counting had.
+  let drivingMs = 0;
+  // Where the two clock-driven lessons land. Measured against the playtime view:
+  // the median play reaches gameplay for ~94s and the mean ~159s, so both of these
+  // fall inside a typical session, and they clear the drift hint (gone by ~13.5s)
+  // and each other with room to spare.
+  const LIFT_HINT_AT_MS = 25_000;
+  const PAUSE_HINT_AT_MS = 50_000;
+  let liftHinted = false;
+  let pauseHinted = false;
   let elapsedMs = 0;
   let paused = false;
   let bestMs: number | null = null;
@@ -329,7 +353,7 @@ async function init() {
     showPreRaceBoard();
   }
 
-  const ui = createUI(restartRace, () => togglePause());
+  const ui = createUI(restartRace);
 
   // The pause panel's way on to the next track. Tagged with where it goes, so
   // "did the nudge work?" is a query rather than a guess.
@@ -635,6 +659,13 @@ async function init() {
 
   function togglePause() {
     paused = !paused;
+    if (paused) {
+      // Found it - the key, or the top bar button. Nothing pauses on the player's
+      // behalf any more (the name prompt was the last thing that did), so every
+      // pause that reaches here is one they reached for. The lesson is over.
+      hasPausedPref.set(true);
+      ui.dismissHint('pause');
+    }
     // Every pause is a gameplay break now, lap in progress or not: gameplay runs
     // from the moment the track is up, so pausing at the start screen is as much
     // an interruption as pausing mid-lap.
@@ -739,7 +770,25 @@ async function init() {
         driftHintUp = false;
         // Remembered across sessions, so the lesson is taught once and then stops.
         hasDriftedPref.set(true);
-        ui.hideControls();
+        ui.dismissHint('drift');
+      }
+
+      // The remaining lessons go by the clock, not by lap count. Lap boundaries
+      // were the wrong trigger and backwards for the people they were written
+      // for: a beginner spends most of a session on lap 1, crashing and
+      // recovering, so gating on "finished two laps" meant the players who most
+      // needed to hear about lifting off and pausing were the ones who never got
+      // there. Time reaches everyone at the same point in their session.
+      if (raceState === 'running') {
+        drivingMs += delta * 1000;
+        if (!liftHinted && drivingMs >= LIFT_HINT_AT_MS) {
+          liftHinted = true;
+          ui.flashLiftHint();
+        }
+        if (!pauseHinted && drivingMs >= PAUSE_HINT_AT_MS) {
+          pauseHinted = true;
+          ui.flashPauseHint();
+        }
       }
 
       // Physics only runs during a lap - while idle the cube stays exactly
@@ -833,31 +882,16 @@ async function init() {
                 if (rankBefore !== null && rankAfter < rankBefore) ui.flashRankGain(rankBefore, rankAfter);
                 else if (isFirstLap) ui.flashRankGain(null, rankAfter);
               });
-              // The run is on the board the moment it lands, so there is always a
-              // time there worth putting a name against. Used to wait for the
-              // trainer to be beaten, which meant the majority were never asked.
-              ui.promptName();
-              // The first finished lap is the moment the game opens up - board,
-              // rivals, the pick list - and a player who had already named
-              // themselves was told none of it, because the only message here was
-              // the name prompt and that one stays silent once you have a name.
+              // Only for a player who already carries a name: an unnamed one has
+              // nothing to put in the sentence. They are not left with a silent
+              // first lap either - the rank line above places them on the board,
+              // which is the same news in the form that needs no name.
               // prevBest, not the board's state: reliable the instant the lap
               // lands, and it can only ever fire once.
               if (prevBest === null && !isAutoGuestName(playerName())) {
                 ui.flashChase(`${playerName()} is on the leaderboard`, 'own');
               }
             }
-            // Every finished lap, not only the one that clears Professor Ice.
-            // This prompt was the single place the other four tracks were named,
-            // so the ~60% who never beat the trainer were never told they exist -
-            // and visits that open a second track drive four times longer.
-            // Queued last so it reads as a follow-up to the lap's own callouts;
-            // promptNextTrack keeps its own once-per-visit guard.
-            ui.promptNextTrack(upNext.name, () => {
-              trackEvent('next_track', trackSlug(upNext.url));
-              cgGameplayStop();
-              openTrack(upNext.url);
-            });
             elapsedMs = carryMs;
             // Next lap starts immediately: restart recording and replay the
             // (possibly just-updated) best run from its first frame. It also

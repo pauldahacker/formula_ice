@@ -689,7 +689,42 @@ textarea {
   display: none;
 }
 
-.controls-hint.phase-drift {
+/* Same treatment for the pause lesson, the other way round: the key groups go and
+   the pause row is all that's left. */
+.controls-hint.phase-pause .controls-groups {
+  display: none;
+}
+
+/* That row is normally the footer of the plate, ruled off from the columns above
+   it. On its own there is nothing to be separated from, and the border read as a
+   line hanging over the row for no reason. */
+.controls-hint.phase-pause .controls-pause {
+  padding-top: 0;
+  border-top: none;
+}
+
+/* The lift-off row is authored into the plate but belongs to no phase except its
+   own - the start screen teaches controls, and this is a technique.
+   Qualified by .controls-hint on purpose: the row is also a .controls-row, and
+   that rule (display: flex) sits further down the sheet, so an unqualified
+   .controls-lift ties on specificity and loses on order - which put the lift row
+   on the start screen and inside both other hint phases. */
+.controls-hint .controls-lift {
+  display: none;
+}
+
+.controls-hint.phase-lift .controls-groups,
+.controls-hint.phase-lift .controls-pause {
+  display: none;
+}
+
+.controls-hint.phase-lift .controls-lift {
+  display: flex;
+}
+
+.controls-hint.phase-drift,
+.controls-hint.phase-pause,
+.controls-hint.phase-lift {
   width: auto;
   min-width: 0;
 }
@@ -697,7 +732,9 @@ textarea {
 /* Off with the move block it annotates. The auto-chip carries the same state
    persistently, so nothing is lost by dropping it from the mid-lap plate. */
 .auto-note.hidden,
-.controls-hint.phase-drift .auto-note {
+.controls-hint.phase-drift .auto-note,
+.controls-hint.phase-pause .auto-note,
+.controls-hint.phase-lift .auto-note {
   display: none;
 }
 
@@ -1026,41 +1063,9 @@ body.is-paused .leaderboard {
   background: #e5faff;
 }
 
-/* One-shot "name your time" invitation after the first PB. Sits low and out of
-   the racing line of sight; hidden until .show. */
-.name-prompt {
-  position: absolute;
-  left: 50%;
-  bottom: 12%;
-  transform: translateX(-50%);
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  background: rgba(0, 0, 0, 0.72);
-  border: 2px solid rgba(111, 191, 216, 0.55);
-  color: #dceefb;
-  font-size: 13px;
-  text-align: center;
-  /* The panel must NOT be interactive: on touch the whole screen is a control
-     surface, so an `auto` box here ate steering and drift touches for the full
-     eight seconds it was up. Only the button itself takes input. */
-  pointer-events: none;
-}
 
-.name-prompt .pause-action {
-  pointer-events: auto;
-}
 
-.name-prompt.show {
-  display: flex;
-}
 
-.name-prompt .pause-action {
-  width: auto;
-  padding: 8px 20px;
-}
 
 /* Pause overlay actions: Resume / Restart / Menu, stacked and identical size. */
 .pause-action {
@@ -2411,26 +2416,7 @@ body.photo-mode #loading {
     display: none;
   }
 
-  /* Button-less on touch, so it can live in the lap-message slot and read like
-     the other callouts. It shares that slot with the delta and the goal line
-     rather than taking a row of its own: three rows meant a finished lap could
-     paint most of a phone screen at once, and at 52% this one sat squarely on
-     the cube. ui.ts queues them so only one is ever up. */
-  .name-prompt {
-    left: 50%;
-    top: 21%;
-    bottom: auto;
-    transform: translate(-50%, -50%);
-    align-items: center;
-    text-align: center;
-    text-wrap: balance;
-    max-width: 78vw;
-    padding: 4px 10px;
-    font-size: 12px;
-    border: none;
-    background: rgba(0, 0, 0, 0.45);
-  }
-
+  
   body.is-paused .brake-pad,
   body.on-home .brake-pad {
     display: none;
@@ -2595,8 +2581,7 @@ body.photo-mode #loading {
    phone. Has to come after the touch block above, which sets the 21% row. */
 @media (pointer: coarse) and (orientation: portrait) {
   .lap-banner,
-  .chase-hint,
-  .name-prompt {
+  .chase-hint {
     top: 32%;
   }
 }
@@ -2641,15 +2626,6 @@ body.photo-mode #loading {
      message that grows a line grows DOWNWARDS into empty sky. */
   .lap-banner,
   .chase-hint,
-  .name-prompt {
-    top: 72px;
-    /* Top-anchored, so the height of the message can't push it back up into the
-       timer the way centring on a percentage did. */
-    transform: translateX(-50%);
-    /* The gauge is up in the top band now, so this clears it by hanging BELOW it
-       rather than by narrowing; 100vw - 280px is just the board on the right. */
-    max-width: min(78vw, 288px, calc(100vw - 280px));
-  }
 
   /* Before the lights the board is the taller pick-a-rival panel, and the line
      that answers a tap on it ("racing X") fires while that panel is still up.
@@ -2657,9 +2633,6 @@ body.photo-mode #loading {
      board and 8px of margin either side, plus the plate's own 20px of padding. */
   body.pre-race .lap-banner,
   body.pre-race .chase-hint,
-  body.pre-race .name-prompt {
-    max-width: min(78vw, 288px, calc(100vw - 420px));
-  }
 
   /* Lower and smaller than the portrait pad: landscape has ~300px of height to
      share, and every px it gives back is a row the pre-race board can show. */

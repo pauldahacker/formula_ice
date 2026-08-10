@@ -1,10 +1,15 @@
 import { MAX_SPEED } from './constants';
-import { autoAccelPref, hasDriftedPref, keyBindingsPref, keyLabel } from './controlprefs';
+import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from './controlprefs';
 import { MEDAL_ORDER, medalFor } from './medals';
 import type { MedalTargets, MedalTier } from './medals';
 import { submitName } from './net/leaderboard';
 import type { LeaderboardRow } from './net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from './net/identity';
+
+// The mid-lap lessons the controls plate can carry, one at a time. Named rather
+// than boolean so answering one can never cancel another - see dismissHint.
+export type HintName = 'drift' | 'pause' | 'lift';
+const HINT_PHASES = ['phase-drift', 'phase-pause', 'phase-lift'];
 
 // The two floating name tags: 'player' over the yellow (own-best) ghost,
 // 'rival' over the pink (leaderboard rival) ghost.
@@ -56,22 +61,29 @@ export type GameUI = {
   // The way on to another track, in the pause panel. Named rather than "menu":
   // the board above it is what makes a player wonder where else they'd rank.
   setNextTrack(name: string, onGo: () => void): void;
-  // One-shot after the first PB; silent once shown or once a name is chosen.
-  promptName(): void;
-  // One-shot invitation to the next track, queued behind the other callouts.
-  promptNextTrack(name: string, onGo: () => void): void;
   setSpeed(unitsPerSecond: number): void;
   showControls(): void;
   hideControls(): void;
-  // Touch only: swap the start screen's steering hint for the drift one, shaded
-  // half and all, for a few seconds after the lights go out. On a keyboard this
-  // is just hideControls - the key panel taught both halves at once.
+  // The drift lesson, once the lap is under way: touch shades and names the drift
+  // half immediately; PC cuts the plate down to the drift keys, on a delay, and
+  // only for a player who has never drifted.
   flashDriftHint(): void;
+  // The pause lesson, fired once the player has driven for a while. PC only, and
+  // one-shot for good: pause is where the full board, the rival picker and the way
+  // to another track live, so never finding it hides all three.
+  flashPauseHint(): void;
+  // The lift-off lesson: coasting turns the nose in harder. Shown once to every
+  // keyboard player - unlike drift, having done it by accident teaches nothing.
+  // Never under auto-accelerate, which puts the coast state out of reach entirely.
+  flashLiftHint(): void;
+  // Drop a mid-lap lesson because it was answered - and only that one. Answering
+  // a lesson that isn't live is a no-op. Leaves the start screen's plate alone.
+  dismissHint(which: HintName): void;
 };
 
-// `onTogglePause` is only for the name prompt, which has to pause before it can
-// hand the keyboard to a text field. Resume/restart/home are the top bar's now.
-export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
+// Resume/restart/home are the top bar's. Nothing outside the pause panel needs to
+// pause any more - the name prompt was the last caller that did.
+export function createUI(onRestart: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
 
@@ -365,7 +377,44 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // its lesson is WHERE the control is, and half the screen being a button is not
   // something a start screen can teach.
   const DRIFT_HINT_DELAY_MS = 4500;
-  let driftHintTimer = 0;
+  // The pause lesson, PC only - touch has a pause button in the top bar and no
+  // key to name, and its plate carries no pause row to show. Shorter than the
+  // drift cap: two keys with no timing to them, read in a glance, and unlike drift
+  // it is sitting over a road the player is already driving competently.
+  const PAUSE_HINT_MS = 7000;
+  // The lift-off lesson. Longest cap of the three: the other two name a control
+  // and are done, this one asks the player to change how they drive a corner, and
+  // it wants to still be there for the corner they try it on.
+  const LIFT_HINT_MS = 11000;
+  // One plate, so one timer: a phase starting always cancels whatever the last
+  // one had pending. Nothing can arrive over the top of another lesson.
+  let hintTimer = 0;
+  // WHICH lesson that timer belongs to, from the moment it is armed until it is
+  // hidden again. Without this the only question the code could answer was "is a
+  // hint pending", so answering one lesson silently cancelled another.
+  let liveHint: HintName | null = null;
+
+  // Arm a mid-lap lesson: hide the plate, wait out whatever else the moment is
+  // already saying, then show the plate cut down to this phase and take it away
+  // again after `capMs`. delayMs 0 shows it straight away (touch drift).
+  function armHint(phase: HintName, delayMs: number, capMs: number) {
+    clearTimeout(hintTimer);
+    liveHint = phase;
+    const show = () => {
+      controlsEl.classList.remove('hidden', 'phase-steer', ...HINT_PHASES);
+      controlsEl.classList.add(`phase-${phase}`);
+      hintTimer = window.setTimeout(() => {
+        controlsEl.classList.add('hidden');
+        liveHint = null;
+      }, capMs);
+    };
+    if (delayMs === 0) {
+      show();
+      return;
+    }
+    controlsEl.classList.add('hidden');
+    hintTimer = window.setTimeout(show, delayMs);
+  }
 
   // Controls hint - shown while idle, hidden once the player starts driving.
   // Touch devices get the thumb-zone hint; everyone else the keyboard keys.
@@ -403,7 +452,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       `</div>` +
       `<div class="controls-row controls-pause">` +
       `${keyHtml('Escape')}<span class="controls-label">/</span>${keyHtml('KeyP')}` +
-      `<span class="controls-label">to pause</span></div>`;
+      `<span class="controls-label">to pause</span></div>` +
+      // Never part of the start screen: it is a technique, not a control, and the
+      // plate is already teaching three of those. Hidden until phase-lift wants it.
+      `<div class="controls-row controls-lift">` +
+      `<span class="controls-label">release</span>${keyHtml(kb.forward)}` +
+      `<span class="controls-label">for more control</span></div>`;
   // PC only: with auto-accelerate enabled (home settings), the forward key
   // above is optional and the hint should say why.
   // Visibility by class, not by inline display: the mid-lap drift plate has to be
@@ -601,49 +655,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
 
   root.appendChild(pauseEl);
 
-  // One-shot invitation after the first PB. It never steals focus - typing into
-  // a field mid-lap would eat the driving keys - the button pauses first.
-  //
-  // On touch there is no button at all: every pixel of the screen is a control
-  // surface, so a tap target placed in a thumb zone is a mis-tap waiting to
-  // pause someone mid-lap. It becomes a plain message in the lap-message slot,
-  // pointing at the pause menu where the field already lives.
-  const namePromptEl = document.createElement('div');
-  namePromptEl.className = isTouch ? 'name-prompt touch-note' : 'name-prompt';
-  const namePromptText = document.createElement('span');
-  namePromptText.textContent = isTouch
-    ? 'Your time is on the leaderboard!'
-    : "Your time is on the leaderboard!";
-  namePromptEl.appendChild(namePromptText);
-  if (!isTouch) {
-    const namePromptBtn = document.createElement('button');
-    namePromptBtn.className = 'ice-btn pause-action';
-    namePromptBtn.textContent = 'Set name';
-    namePromptBtn.addEventListener('click', () => {
-      dropCallout(namePromptEl);
-      onTogglePause(); // we're running, so this pauses
-      nameInput.focus();
-    });
-    namePromptEl.appendChild(namePromptBtn);
-  }
-  root.appendChild(namePromptEl);
-  let namePrompted = false;
-
-  // Same shape as the name prompt, for the same reason: it arrives mid-lap, so on
-  // touch it is a message pointing at the pause panel rather than a tap target in
-  // a thumb zone. Fired once, behind the leaderboard-entry line - 87% of players
-  // never opened a second track, and nothing in the game had ever mentioned one.
-  const nextPromptEl = document.createElement('div');
-  nextPromptEl.className = isTouch ? 'name-prompt touch-note' : 'name-prompt';
-  const nextPromptText = document.createElement('span');
-  nextPromptEl.appendChild(nextPromptText);
-  const nextPromptBtn = document.createElement('button');
-  nextPromptBtn.className = 'ice-btn pause-action';
-  nextPromptBtn.textContent = 'Play';
-  if (!isTouch) nextPromptEl.appendChild(nextPromptBtn);
-  root.appendChild(nextPromptEl);
-  let nextPrompted = false;
-
+  // The mid-lap name and next-track prompts used to live here. Both are now the
+  // pause panel's job - it already carries the nickname field and the next-track
+  // button - and the pause hint is what points a player at it. Two fewer things
+  // competing for the lap boundary, which could fire four callouts in one frame.
   // Callout scheduling. Crossing the line can fire four of these inside one
   // frame - the delta, a new medal, the next goal and the name prompt - and on a
   // phone that was three stacked panels covering the cube you were still
@@ -653,15 +668,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   const calloutQueue: { el: HTMLElement; ms: number }[] = [];
   let calloutShowing: HTMLElement | null = null;
   let queueTimer = 0;
-  // Desktop has no queue - messages overlap in their own rows - so a caller that
-  // genuinely has to come AFTER the others needs to know when the slot clears.
-  let calloutsClearAt = 0;
-
   function flashCallout(el: HTMLElement, ms: number) {
     if (!isTouch) {
       clearTimeout(calloutTimers.get(el));
       el.classList.add('show');
-      calloutsClearAt = Math.max(calloutsClearAt, Date.now() + ms);
       calloutTimers.set(el, window.setTimeout(() => el.classList.remove('show'), ms));
       return;
     }
@@ -685,7 +695,6 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       return;
     }
     clearTimeout(calloutTimers.get(el));
-    calloutsClearAt = Math.max(calloutsClearAt, Date.now() + extraMs);
     calloutTimers.set(el, window.setTimeout(() => el.classList.remove('show'), extraMs));
   }
 
@@ -1015,63 +1024,73 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       nextTrackBtn.onclick = onGo;
       nextTrackBtn.classList.remove('hidden');
     },
-    promptName() {
-      if (namePrompted || !isAutoGuestName(playerName())) return;
-      namePrompted = true;
-      // Long, because of what it asks: read it, decide whether to be named on a
-      // public board, then find and hit the button - and it lands in the same
-      // breath as a finished lap, a time and a rank. At 5s desktop / 3.5s touch
-      // it was gone before most players had finished reading the row above it.
-      // Touch is still shorter: it queues behind the lap delta and the goal line
-      // rather than overlapping them, so its dwell is time the next lap is
-      // already eating into.
-      flashCallout(namePromptEl, isTouch ? 5500 : 8000);
-    },
-    promptNextTrack(name: string, onGo: () => void) {
-      if (nextPrompted) return;
-      nextPrompted = true;
-      nextPromptText.textContent = isTouch
-        ? `Next track: ${name} - pause to switch`
-        : `Next track: ${name}`;
-      nextPromptBtn.onclick = () => {
-        dropCallout(nextPromptEl);
-        onGo();
-      };
-      // Still shorter than the name prompt - it's an offer, not a request, and the
-      // player is mid-lap on a track they just landed something on. But it names a
-      // track and carries a button, and 4s desktop / 2.5s touch expired while that
-      // was being weighed: the whole point is that 87% of players never open the
-      // menu, so this is the only invitation to a second track they get.
-      const ms = isTouch ? 4000 : 6500;
-      // Touch queues on its own. Desktop overlaps by design, so this one waits
-      // for the entry line to finish - it reads as a follow-up, not as a second
-      // message shouting over the first.
-      const wait = isTouch ? 0 : Math.max(0, calloutsClearAt - Date.now() + 220);
-      if (wait === 0) flashCallout(nextPromptEl, ms);
-      else window.setTimeout(() => flashCallout(nextPromptEl, ms), wait);
-    },
     showControls() {
-      clearTimeout(driftHintTimer);
-      controlsEl.classList.remove('hidden', 'phase-drift');
+      clearTimeout(hintTimer);
+      liveHint = null;
+      controlsEl.classList.remove('hidden', ...HINT_PHASES);
       controlsEl.classList.add('phase-steer');
     },
     hideControls() {
-      clearTimeout(driftHintTimer);
+      clearTimeout(hintTimer);
+      liveHint = null;
       controlsEl.classList.add('hidden');
-      controlsEl.classList.remove('phase-steer', 'phase-drift');
+      controlsEl.classList.remove('phase-steer', ...HINT_PHASES);
+    },
+    // Pull a lesson because it was ANSWERED - and only that lesson. It used to
+    // clear the timer whatever was on it, which was quietly fatal: lift-off is
+    // detected on every frame the throttle is off, so the first time a player
+    // eased into a corner it cancelled whichever hint was still counting down.
+    // Both the lap-1 drift hint and the lap-2 pause hint arm on a 4.5s delay, and
+    // nobody drives 4.5s without lifting, so in practice neither ever appeared.
+    // Also deliberately not hideControls: that would blank the start screen's own
+    // plate for anyone who paused before setting off, and leave it blank on resume.
+    dismissHint(which: HintName) {
+      if (liveHint !== which) return;
+      clearTimeout(hintTimer);
+      liveHint = null;
+      controlsEl.classList.add('hidden');
+      controlsEl.classList.remove(...HINT_PHASES);
+    },
+    flashLiftHint() {
+      // Not on touch, per the ask - and it would be wrong there anyway: the stick
+      // has its own coast plateau and the labels sit on the controls, not on keys.
+      //
+      // Suppressed under auto-accelerate for a harder reason than clutter. With it
+      // on, input.ts forces forward to 1 whenever no key is held, so `forward <= 0`
+      // is unreachable and lifting off does literally nothing. The advice would be
+      // false, and the player would be told to try something that cannot work.
+      //
+      // Not gated on having lifted before, unlike the drift hint on drifting: a
+      // player who has drifted has plainly found drift, but coming off the
+      // throttle happens by accident constantly - braking, crashing, letting go -
+      // and none of it teaches that coasting turns the nose in. Everyone gets it
+      // once. Marked on arming rather than on showing: 4.5s later is soon enough
+      // that losing the lesson to a player who quits inside that window is a
+      // better trade than risking it twice.
+      if (isTouch || autoAccelPref.get() || liftHintSeenPref.get()) return;
+      liftHintSeenPref.set(true);
+      // No arming delay, unlike drift. Drift is armed by the lights, where the
+      // goal callout already owns the screen; these two are armed by a stopwatch
+      // that has no reason to coincide with anything, and the plate sits at the
+      // top of the screen while the lap banner sits at 40% - so there is nothing
+      // to wait out, and waiting would only push the lesson further from the
+      // moment it was timed for.
+      armHint('lift', 0, LIFT_HINT_MS);
+    },
+    flashPauseHint() {
+      // Touch has a pause button in the top bar, and its plate is two bare labels
+      // with no pause row to reveal - there is no key to name and nothing to show.
+      if (isTouch || hasPausedPref.get()) return;
+      armHint('pause', 0, PAUSE_HINT_MS);
     },
     flashDriftHint() {
-      clearTimeout(driftHintTimer);
-      const showDriftPhase = () => {
-        controlsEl.classList.remove('hidden', 'phase-steer');
-        controlsEl.classList.add('phase-drift');
-        driftHintTimer = window.setTimeout(() => controlsEl.classList.add('hidden'), DRIFT_HINT_MS);
-      };
+      clearTimeout(hintTimer);
+      liveHint = null;
       // Already knows the mechanic (any track, any session): nothing left to
       // teach, so the plate just goes rather than replaying the lesson.
       if (hasDriftedPref.get()) {
         controlsEl.classList.add('hidden');
-        controlsEl.classList.remove('phase-steer', 'phase-drift');
+        controlsEl.classList.remove('phase-steer', ...HINT_PHASES);
         return;
       }
       // PC used to get NOTHING here - the plate was hidden outright at the lights
@@ -1080,18 +1099,14 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // without it the cube understeers straight into the wall on the first real
       // corner, which reads as a game that doesn't turn rather than as a mechanic
       // not yet found. So keep the plate, cut down to the outstanding lesson, and
-      // arm it on a delay. main.ts calls hideControls the instant drift is held,
-      // which clears this timer - a player who finds it alone never sees it.
-      if (!isTouch) {
-        controlsEl.classList.add('hidden');
-        driftHintTimer = window.setTimeout(showDriftPhase, DRIFT_HINT_DELAY_MS);
-        return;
-      }
-      // Touch, second lesson once the first is being used: the steering label goes,
+      // arm it on a delay. Drifting cancels it, so a player who finds it alone
+      // never sees it.
+      //
+      // Touch shows the same lesson immediately (delay 0): the steering label goes,
       // the drift half darkens and names itself. Before the start that shading sat
       // over the leaderboard and made a scrollable, tappable board look like an
       // inert backdrop - so it only ever appears here, with the cube moving.
-      showDriftPhase();
+      armHint('drift', isTouch ? 0 : DRIFT_HINT_DELAY_MS, DRIFT_HINT_MS);
     },
   };
 }

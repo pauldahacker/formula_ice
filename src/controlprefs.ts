@@ -27,6 +27,28 @@ const DRIFTED_KEY = 'webcube.hasDrifted';
 
 export const hasDriftedPref = { get: () => read(DRIFTED_KEY), set: (on: boolean) => write(DRIFTED_KEY, on) };
 
+// Same discipline for pause. Pause is where the full board, the rival picker and
+// the way to another track all live, so a player who never finds it never finds
+// any of them - but it's a convenience, not a mechanic, so the hint waits until
+// they've settled in and then never asks twice.
+const PAUSED_KEY = 'webcube.hasPaused';
+
+export const hasPausedPref = { get: () => read(PAUSED_KEY), set: (on: boolean) => write(PAUSED_KEY, on) };
+
+// Whether the lift-off lesson has been shown. Note what this does NOT track:
+// whether the player has ever lifted. That was the first cut, and it was wrong -
+// almost everyone comes off the throttle by accident within a lap or two
+// (braking, a crash, simply letting go), and none of that teaches them that
+// coasting turns the nose in harder (COAST_ROTATION_MULTIPLIER, constants.ts).
+// Gating on it meant the lesson reached practically nobody. So the hint goes to
+// every keyboard player once, and this is only what stops it repeating.
+const LIFT_HINT_KEY = 'webcube.liftHintSeen';
+
+export const liftHintSeenPref = {
+  get: () => read(LIFT_HINT_KEY),
+  set: (on: boolean) => write(LIFT_HINT_KEY, on),
+};
+
 // Rebindable primary key per action, stored as KeyboardEvent.code (physical
 // position - layout-independent, so WASD is ZQSD on AZERTY automatically).
 // Arrows, right Shift and Enter stay fixed alternates in input.ts.
