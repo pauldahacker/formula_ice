@@ -22,13 +22,37 @@ sinceInput.value = localStorage.getItem('metrics.since') || LAUNCH_DAY;
 
 type Row = Record<string, any>;
 
-// PostgREST with the service key. Returns null (rather than throwing) when a view
-// is missing, so a page section can say "run migration NNNN" and the rest loads.
+// Why a view came back null, keyed by view name. A view that was never applied
+// and a view that is there and failing are different jobs - apply a migration, or
+// fix a query - and for a while both printed "apply migration NNNN", which sent
+// you looking for a file already sitting on disk. v_retention_d1 hit its
+// statement timeout for days behind that sentence.
+const failures = new Map<string, string>();
+
+// PostgREST with the service key. Returns null (rather than throwing) on any
+// failure, so one broken section can say what happened and the rest still loads.
 async function view(name: string, query = ''): Promise<Row[] | null> {
-  const res = await fetch(`${BASE}/rest/v1/${name}?select=*${query}`, {
-    headers: { apikey: KEY!, authorization: `Bearer ${KEY}` },
-  });
-  if (!res.ok) return null;
+  failures.delete(name);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/rest/v1/${name}?select=*${query}`, {
+      headers: { apikey: KEY!, authorization: `Bearer ${KEY}` },
+    });
+  } catch (e) {
+    failures.set(name, `Could not reach ${BASE} - ${(e as Error).message}`);
+    return null;
+  }
+  // 404 (PGRST205) is the only answer that means "not in the schema cache", i.e.
+  // the migration was never applied. Anything else is a view that exists and
+  // broke, and Postgres says why - so keep the message rather than a status code.
+  if (!res.ok) {
+    if (res.status !== 404) {
+      const body = (await res.json().catch(() => null)) as Row | null;
+      const code = body?.code ? `${body.code}` : `HTTP ${res.status}`;
+      failures.set(name, `${code}: ${body?.message ?? res.statusText}`);
+    }
+    return null;
+  }
   return (await res.json()) as Row[];
 }
 
@@ -93,8 +117,18 @@ function section(title: string, note: string, body: string): string {
   return `<section><h2>${title}</h2><p class="note">${note}</p>${body}</section>`;
 }
 
-function missing(migration: string): string {
-  return `<p class="missing">View not found - apply supabase/migrations/${migration}.</p>`;
+function missing(name: string, migration: string): string {
+  const failure = failures.get(name);
+  if (!failure) {
+    return `<p class="missing">${esc(name)} not found - apply supabase/migrations/${migration}.</p>`;
+  }
+  // 57014 is the statement timeout. Worth naming: it is the one failure that
+  // looks like an outage and isn't - the view is fine, it is just too slow to
+  // finish, which is a rewrite rather than anything to re-apply or retry.
+  const hint = failure.startsWith('57014')
+    ? ' The view is applied and too slow to finish - it needs rewriting, not re-applying.'
+    : '';
+  return `<p class="missing">${esc(name)} failed. ${esc(failure)}.${hint}</p>`;
 }
 
 // Horizontal bars, widest first. Used for the funnel, where the point is how much
@@ -217,10 +251,17 @@ function table(headers: string[], rows: string[][]): string {
 
 async function render() {
   if (!BASE || !KEY) {
+    // Name the one that is actually missing: a fresh checkout copies the service
+    // key over by hand and forgets VITE_SUPABASE_URL, which .env.example carries.
+    const lines = [
+      !BASE && `VITE_SUPABASE_URL=${esc('<https://your-project.supabase.co>')}`,
+      !KEY && `VITE_SUPABASE_SERVICE_KEY=${esc('<your service_role key>')}`,
+    ].filter(Boolean);
     app.innerHTML =
       `<div class="error">Missing credentials.\n\nAdd to .env.local:\n` +
-      `VITE_SUPABASE_SERVICE_KEY=${esc('<your service_role key>')}\n\n` +
-      `It is the "service_role" secret in Supabase → Project Settings → API. ` +
+      `${lines.join('\n')}\n\n` +
+      (BASE ? '' : 'The URL is in .env.example, ready to copy. ') +
+      (KEY ? '' : 'The key is the "service_role" secret in Supabase → Project Settings → API. ') +
       `.env.local is gitignored, and this page is never part of a build.</div>`;
     return;
   }
@@ -346,7 +387,7 @@ async function render() {
           'The only figure comparable to their "average time played per play".',
           playtime
             ? `<p class="missing">View is live but no play has reported active_ms yet - upload a build that sends it.</p>`
-            : missing('0016_playtime.sql')
+            : missing('v_playtime_daily', '0016_playtime.sql')
         )
       );
     }
@@ -401,7 +442,7 @@ async function render() {
       )
     );
   } else {
-    parts.push(section('Funnel', '', missing('0013_funnel_by_player.sql')));
+    parts.push(section('Funnel', '', missing('v_funnel_users_daily', '0013_funnel_by_player.sql')));
   }
 
   // --- D1 retention ---------------------------------------------------------
@@ -430,7 +471,7 @@ async function render() {
       )
     );
   } else {
-    parts.push(section('Do they come back?', '', missing('0007_metrics_views.sql')));
+    parts.push(section('Do they come back?', '', missing('v_retention_d1', '0007_metrics_views.sql')));
   }
 
   // --- Per-player distributions --------------------------------------------
@@ -477,7 +518,7 @@ async function render() {
       )
     );
   } else {
-    parts.push(section('Per-player', '', missing('0007_metrics_views.sql')));
+    parts.push(section('Per-player', '', missing('v_player_progress', '0007_metrics_views.sql')));
   }
 
   // --- The trainer gate -----------------------------------------------------
@@ -528,7 +569,7 @@ async function render() {
       )
     );
   } else {
-    parts.push(section('The Professor Ice gate', '', missing('0008_track_targets.sql')));
+    parts.push(section('The Professor Ice gate', '', missing('v_trainer_gate', '0008_track_targets.sql')));
   }
 
   // --- Device + source split ------------------------------------------------
@@ -553,7 +594,7 @@ async function render() {
       )
     );
   } else {
-    splitBody.push(missing('0010_events_device.sql (and ship a build that sends it)'));
+    splitBody.push(missing('v_devices_daily', '0010_events_device.sql (and ship a build that sends it)'));
   }
   if (sources && sources.length) {
     const bySource = new Map<string, number>();
@@ -589,7 +630,7 @@ async function render() {
     loadBody.push(
       load
         ? `<p class="missing">View is live but nothing has reported load_ms yet - upload a build that sends it.</p>`
-        : missing('0021_load_time.sql')
+        : missing('v_load_daily', '0021_load_time.sql')
     );
   }
   if (abandon && abandon.length) {
@@ -647,7 +688,7 @@ async function render() {
       )
     );
   } else {
-    parts.push(section('Most engaged players', '', missing('0012_top_players.sql')));
+    parts.push(section('Most engaged players', '', missing('v_top_players', '0012_top_players.sql')));
   }
 
   // --- Recent players -------------------------------------------------------
@@ -671,7 +712,7 @@ async function render() {
       )
     );
   } else {
-    parts.push(section('Recent players', '', missing('0012_top_players.sql')));
+    parts.push(section('Recent players', '', missing('v_top_players', '0012_top_players.sql')));
   }
 
   app.innerHTML = parts.join('');

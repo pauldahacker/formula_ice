@@ -19,6 +19,14 @@ function write(key: string, on: boolean): void {
 
 export const autoAccelPref = { get: () => read(AUTO_ACCEL_KEY), set: (on: boolean) => write(AUTO_ACCEL_KEY, on) };
 
+// Whether this player has ever drifted, on any track, in any session. The mid-lap
+// drift hint exists for someone who hasn't found the control yet; once they have,
+// replaying it every lap is noise over the road. Persisted rather than kept per
+// session so a player who learned it on Monday isn't taught it again on Tuesday.
+const DRIFTED_KEY = 'webcube.hasDrifted';
+
+export const hasDriftedPref = { get: () => read(DRIFTED_KEY), set: (on: boolean) => write(DRIFTED_KEY, on) };
+
 // Rebindable primary key per action, stored as KeyboardEvent.code (physical
 // position - layout-independent, so WASD is ZQSD on AZERTY automatically).
 // Arrows, right Shift and Enter stay fixed alternates in input.ts.

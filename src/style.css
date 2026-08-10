@@ -219,6 +219,14 @@ textarea {
   scrollbar-width: thin;
 }
 
+/* The scrolling boards carry the WHOLE field - Try Not To Drift is already past
+   2800 names - but only the rows near the viewport are ever in the DOM, so there
+   is no offscreen layout left to skip (createRowWindow in ui.ts). A
+   content-visibility pass lived here first and had to go with it: the row window
+   measures a real row to size itself, and a placeholder height reported for a
+   row that happens to sit outside the viewport would poison every offset it
+   derives from that number. */
+
 .lb-nav {
   flex: 0 0 auto;
   display: flex;
@@ -261,12 +269,24 @@ textarea {
 
 .lb-row {
   display: grid;
-  grid-template-columns: 26px 1fr auto;
+  /* --lb-rank-w is set per board from the widest rank actually on it (ui.ts).
+     The fallback is the old fixed width, which every breakpoint below still
+     overrides for boards that never get one. */
+  grid-template-columns: var(--lb-rank-w, 26px) 1fr auto;
   gap: 8px;
   padding: 3px 6px;
   border-radius: 0;
   border-left: 3px solid transparent;
   border-bottom: 1px solid rgba(111, 191, 216, 0.12);
+}
+
+/* Tabular digits are what make the ch-based rank column exact: every digit is
+   then one ch wide, so an N-digit rank is N ch and the column never has to
+   guess. Right-aligned so the ones and tens line up down the board rather than
+   drifting with the width of the number. */
+.lb-rank {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .lb-row:last-child {
@@ -307,6 +327,18 @@ textarea {
   line-height: 1.3;
   color: #ff9ecb;
   border-bottom: 1px solid rgba(111, 191, 216, 0.25);
+}
+
+/* The pause board only carries the line when its rows actually answer a click. */
+.lb-note.hidden {
+  display: none;
+}
+
+/* On the pause board it sits above a wider, larger-type field, so it takes that
+   board's scale rather than the corner HUD's 11px. */
+.pause-board .lb-note {
+  font-size: 13px;
+  margin-bottom: 6px;
 }
 
 
@@ -418,8 +450,8 @@ textarea {
   border-radius: 0;
   background: rgba(0, 0, 0, 0.55);
   font-size: 17px;
-  /* The trainer line ("beat Professor Ice to enter the leaderboard") is far longer than
-     the rival one, so it must wrap rather than run off both screen edges. */
+  /* The longest of these ("Warm-up: try to beat Professor Ice") runs well past the
+     rival line, so it must wrap rather than run off both screen edges. */
   max-width: min(90vw, 640px);
   text-align: center;
   text-wrap: balance;
@@ -642,6 +674,30 @@ textarea {
 }
 
 .controls-hint.phase-steer::before {
+  display: none;
+}
+
+/* PC, mid-lap: the same plate cut down to the one lesson still outstanding. The
+   move block has taught itself by now - the cube is moving, which is what armed
+   this - and the pause row is not what a player fighting their first corner is
+   reaching for. Width goes to content so what's left reads as a small tag rather
+   than a 600px box with one row rattling around in it.
+   Inert on touch: that markup is two bare spans with no groups and no pause row,
+   and the touch breakpoint already sets these same width rules on the plate. */
+.controls-hint.phase-drift .controls-group.move,
+.controls-hint.phase-drift .controls-pause {
+  display: none;
+}
+
+.controls-hint.phase-drift {
+  width: auto;
+  min-width: 0;
+}
+
+/* Off with the move block it annotates. The auto-chip carries the same state
+   persistently, so nothing is lost by dropping it from the mid-lap plate. */
+.auto-note.hidden,
+.controls-hint.phase-drift .auto-note {
   display: none;
 }
 
@@ -1485,7 +1541,10 @@ body.photo-mode #loading {
 
 .tov-row {
   display: grid;
-  grid-template-columns: 26px 1fr auto;
+  /* --lb-rank-w is set on .tov-rows from the widest rank the board will show
+     (menu.ts). The ladder under it has no ranks at all, so it keeps the
+     fallback. */
+  grid-template-columns: var(--lb-rank-w, 26px) 1fr auto;
   gap: 8px;
   align-content: center;
   font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
@@ -1798,6 +1857,45 @@ body.photo-mode #loading {
   text-transform: capitalize;
 }
 
+/* The places a PB was worth, appended under the time on the same banner. Its own
+   line, smaller than the time: the time is what the player drove, the rank is
+   what it bought - and the rank arrives a beat later, so it has to be able to
+   appear under a banner already being read without shifting it sideways. */
+.rank-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 2px;
+  font-size: 20px;
+}
+
+/* The climbing number. Tabular digits are the point here rather than a nicety:
+   it counts through every rank between the old one and the new one, and without
+   them the line would jitter on every frame of the count. */
+.rank-now {
+  font-variant-numeric: tabular-nums;
+  font-weight: inherit;
+  color: #eaf6ff;
+}
+
+/* Green whatever the banner is: places gained is always good news, even on the
+   red banner of a lap that was slower than the PB it still beat. */
+.rank-up {
+  font-style: normal;
+  font-size: 16px;
+  color: #7ef0a8;
+}
+
+/* A first lap that entered the field without passing anyone. Deliberately not
+   the green of .rank-up - nothing was gained, and colouring it as a win would
+   make the real climbs that follow read as the same event. Ice, not applause. */
+.rank-in {
+  font-style: normal;
+  font-size: 16px;
+  color: #9fc6dc;
+}
+
 .medal-line.bronze {
   color: #cd8a5a;
 }
@@ -2064,7 +2162,7 @@ body.photo-mode #loading {
   }
 
   .lb-row {
-    grid-template-columns: 18px 1fr auto;
+    grid-template-columns: var(--lb-rank-w, 18px) 1fr auto;
     gap: 5px;
     padding: 2px 4px;
     border-left-width: 2px;
@@ -2074,7 +2172,7 @@ body.photo-mode #loading {
      compact columns: an 18px rank against a 5px gap ran the position into the
      name and read as one word. */
   .pause-board .lb-row {
-    grid-template-columns: 34px 1fr auto;
+    grid-template-columns: var(--lb-rank-w, 34px) 1fr auto;
     gap: 12px;
     padding: 3px 8px;
   }
@@ -2593,7 +2691,7 @@ body.photo-mode #loading {
   /* Tighter than the 30px/10px rows, to leave the name column something usable
      once the board itself has shrunk to fit beside the timer. */
   .leaderboard .lb-row {
-    grid-template-columns: 22px 1fr auto;
+    grid-template-columns: var(--lb-rank-w, 22px) 1fr auto;
     gap: 7px;
     padding: 2px 5px;
     border-left-width: 3px;
@@ -2610,7 +2708,7 @@ body.photo-mode #loading {
   }
 
   .leaderboard .lb-row {
-    grid-template-columns: 34px 1fr auto;
+    grid-template-columns: var(--lb-rank-w, 34px) 1fr auto;
     gap: 12px;
     padding: 5px 9px;
   }
@@ -2669,7 +2767,7 @@ body.photo-mode #loading {
   .tov-row {
     font-size: 12px;
     gap: 6px;
-    grid-template-columns: 22px 1fr auto;
+    grid-template-columns: var(--lb-rank-w, 22px) 1fr auto;
     padding: 2px 4px;
   }
 }

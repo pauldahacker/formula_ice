@@ -17,9 +17,27 @@ export type TrackDef = {
   medals?: { bronze: number; silver: number; gold: number; ice?: number };
 };
 
-// Every ladder is authored so bronze sits a beat harder than that track's Professor Ice
-// (15.158 / 15.383 / 34.217) - earning any medal always means you already beat
-// the trainer. Ice needs an author time, so only track2 has one for now.
+// BRONZE IS THE TRAINER TIME. Beating Professor Ice is the first medal, exactly,
+// on every track - so the ghost you race from your first lap is also the first
+// thing you win. The ladder used to run the other way: bronze was authored 1.3s
+// to 5.2s FASTER than that track's trainer, so every medal sat above a bar two
+// thirds of finishers never cleared. Measured 2026-08-10, that ladder paid out
+// to 11-17% of the players who set a time, and its top tier to 0.7-2.3%.
+//
+// Silver/gold/ice are placed at shares of each track's real distribution rather
+// than by a flat multiplier, because the tracks don't spread the same way - Icy
+// Corners loses 1.9s between bronze and silver where Bumpy Slide loses 0.65s.
+// Targets, and what each earned on the board the day they were set:
+//   bronze = the trainer      29-46%
+//   silver ~ top 18%          16-20%
+//   gold   ~ top 7%           6-8%
+//   ice    ~ top 2%, or the author's own best where there is one    1-2%
+// Re-derive them (scripts read scores directly) whenever a trainer is re-recorded
+// or a map's shape changes - a stale bronze here silently re-locks the ladder.
+// medalFor compares with <=, so a lap that ties the trainer takes bronze; the
+// leaderboard's "beat the trainer" is strictly faster. A 1ms disagreement, left
+// alone because the generous side of it is the right one for a first medal.
+//
 // Order is the menu AND the nextTrack chain, so it decides where a player who
 // just finished their first lap is sent. Ranked by the share of starters who
 // finish a lap: 80.8 / 80.5 / 68.3 / 62.0 / 58.4. Icy Corners used to be second
@@ -30,27 +48,34 @@ export const TRACKS: TrackDef[] = [
     name: 'Try Not To Drift',
     url: 'maps/track2.json',
     authorTimeMs: 12000,
-    medals: { bronze: 14000, silver: 13250, gold: 12500, ice: 11750 },
+    // trainer 15.600 - ice is the author time, which 1.3% of the board is under.
+    medals: { bronze: 15600, silver: 14000, gold: 13250, ice: 12000 },
   },
   {
     name: 'Try Not To Drift 2',
     url: 'maps/forkspike.json',
-    medals: { bronze: 14500, silver: 13750, gold: 13000, ice: 12250 },
+    // trainer 15.809
+    medals: { bronze: 15809, silver: 14750, gold: 13500, ice: 12250 },
   },
   {
     name: 'Bumpy Slide',
     url: 'maps/bumpyride.json',
-    medals: { bronze: 17000, silver: 16250, gold: 15500, ice: 14750 },
+    // trainer 18.400 - the tightest bronze of the five at 28.6%, because this is
+    // also the track fewest starters finish a lap on. Ease the trainer here
+    // before touching the ladder: the two move together by construction now.
+    medals: { bronze: 18400, silver: 17750, gold: 16250, ice: 14750 },
   },
   {
     name: 'Icy Corners',
     url: 'maps/firstreal.json',
-    medals: { bronze: 14500, silver: 13750, gold: 13000, ice: 12250 },
+    // trainer 16.900
+    medals: { bronze: 16900, silver: 15000, gold: 13500, ice: 12250 },
   },
   {
     name: 'Cold Cuts',
     url: 'maps/track3.json',
-    medals: { bronze: 31000, silver: 29500, gold: 28000, ice: 26500},
+    // trainer 36.200
+    medals: { bronze: 36200, silver: 32500, gold: 29750, ice: 26000 },
   },
 ];
 

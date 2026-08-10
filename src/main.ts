@@ -1,6 +1,6 @@
 import './style.css';
 import { moveInput, resetAutoDrive, setKeyAutoAccel } from './input';
-import { autoAccelPref } from './controlprefs';
+import { autoAccelPref, hasDriftedPref } from './controlprefs';
 import type { GhostRecording } from './ghost';
 import { loadRecord, saveRecord } from './records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
@@ -121,12 +121,20 @@ async function init() {
   const TRACK_VERSION = track.version ?? 1;
   trackEvent('view_track', trackSlug(MAP_URL));
 
-  // Derived medal targets (board percentiles + author time); null until the
-  // fetch lands or when there's no data - medal UI simply stays silent then.
-  let medalTargets: MedalTargets | null = null;
-  void fetchTimeDistribution(MAP_URL, TRACK_VERSION).then((times) => {
-    medalTargets = computeTargets(times, track.authorTimeMs, track.medals);
-  });
+  // Medal targets. An authored ladder (tracks.ts) wins outright inside
+  // computeTargets, so resolve it here and skip the board entirely - fetching a
+  // distribution only to have it discarded cost a request per page load, and now
+  // that the fetch pages it would cost several.
+  // Derived targets stay async: null until the fetch lands, or when there's no
+  // data at all, and the medal UI simply stays silent until then.
+  let medalTargets: MedalTargets | null = track.medals
+    ? computeTargets([], track.authorTimeMs, track.medals)
+    : null;
+  if (!track.medals) {
+    void fetchTimeDistribution(MAP_URL, TRACK_VERSION).then((times) => {
+      medalTargets = computeTargets(times, track.authorTimeMs, track.medals);
+    });
+  }
   // The trainer is a build asset, so it lands with the map - the first lap never
   // waits on the network to have an opponent.
   cgLoadingStart();
@@ -359,27 +367,23 @@ async function init() {
     shownRivalName = rivalName;
   }
 
-  // Whether this player is on the board yet. One expression, because three call
+  // What the board waits for: a finished lap, and nothing else. Measured: under
+  // half of the players who complete a lap ever beat the trainer, so gating the
+  // standings - and rivals, and the pick list - on that hid the competitive half
+  // of the game from the majority, who are exactly the ones needing a reason to
+  // drive again. Professor Ice stays as the pace to beat and the medal benchmark;
+  // it just doesn't hold the door any more. One expression, because several call
   // sites need it and a board that forgets it on a re-render (picking a rival
-  // redraws it) un-greys itself for someone who never cleared the gate.
-  const gateLocked = () => !!trainer && (bestMs === null || bestMs >= trainer.timeMs);
-
-  // What the BOARD waits for, now just a finished lap. Measured: under half of
-  // the players who complete a lap ever beat the trainer, so tying the standings
-  // to it hid them from the majority - who are exactly the ones needing a reason
-  // to drive again. The trainer still gates rivals, which is a skill unlock.
+  // redraws it) un-greys itself for someone with no time yet.
   const boardLocked = () => bestMs === null;
 
   // The board, in the HUD board's own corner, for as long as the cube is parked.
   // Rows with a stored lap can be clicked to watch it.
   function showPreRaceBoard() {
     if (raceState !== 'idle') return;
-    // Before the gate the board is shown LOCKED rather than hidden. Hiding it
-    // taught the 40%-odd who never beat Professor Ice that the game has no
-    // competitive half at all - they left believing they had seen it. Greyed out,
-    // the same field is an invitation. Picking stays open to everyone, matching
-    // the pause board, and chasing someone fast is how a newcomer gets past
-    // Professor Ice in the first place.
+    // Before the first lap the board is shown LOCKED rather than hidden. Hiding
+    // it taught a newcomer that the game has no competitive half at all - they
+    // left believing they had seen it. Greyed out, the same field is an invitation.
     void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
       if (raceState !== 'idle') return; // they started driving while it loaded
       // Through withPinnedRival like every other board: a fresh fetch marks the
@@ -399,8 +403,10 @@ async function init() {
   // to where the new opponent was at this point in THEIR lap.
   // Parked or paused, and on the board. Not mid-lap: the corner HUD names the
   // rival rather than offering a new one, so a click while driving can't swap the
-  // cube you're chasing halfway round.
-  const canPickRival = () => (raceState === 'idle' || paused) && !gateLocked();
+  // cube you're chasing halfway round. boardLocked replaces the old trainer gate
+  // here - without it nothing guarded the pick at all, and a board still greyed
+  // out and telling the player to finish a lap answered their clicks anyway.
+  const canPickRival = () => (raceState === 'idle' || paused) && !boardLocked();
 
   async function raceAgainst(row: LeaderboardRow) {
     if (!canPickRival() || !row.userId) return;
@@ -520,7 +526,7 @@ async function init() {
         : { text: 'Warm-up', kind: 'own' };
     }
     if (racingTrainer && trainer) {
-      return { text: `beat ${trainer.name} to enter the leaderboard`, kind: 'rival' };
+      return { text: `catch the pink ghost — ${trainer.name}`, kind: 'rival' };
     }
     return { text: `catch the pink ghost — ${rivalName}`, kind: 'rival' };
   }
@@ -556,8 +562,22 @@ async function init() {
   // Touch keeps the two-row HUD (you + rival) - a phone has no room beside the
   // timer for ten names. Everywhere else the full window comes back: the nine
   // ranked above you plus your own row, backfilled from below near the top.
-  function refreshLeaderboard() {
-    void fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
+  // Where this player stands, as of the last board fetch. Null until they have a
+  // time. The board is the only thing that knows it - fetchLeaderboardAround
+  // counts everyone faster than our time to place the row - and it is right the
+  // moment the lap lands, because that count is taken against the new time and
+  // never waits on submitRun reaching the server.
+  let myRank: number | null = null;
+  // How many players are on the board while we are not yet on it. Recovered from
+  // the rows rather than plumbed through a return type: with no time the window is
+  // the SLOWEST players, so the largest rank in it IS last place. It exists so a
+  // first lap has an honest number to climb from - before the lap the player was
+  // behind everyone holding a time, so entering at fieldSize + 1 and settling at
+  // their real rank is exactly what happened, not a rank invented for the count.
+  let fieldSize = 0;
+
+  function refreshLeaderboard(): Promise<number | null> {
+    return fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
       const compact = window.matchMedia('(pointer: coarse)').matches;
       // Insert on desktop too, not just in the two-row phone HUD: a rival picked
       // off the pre-race board can sit anywhere in the field, and a board that
@@ -565,6 +585,13 @@ async function init() {
       // "who am I racing", which outranks keeping the window a clean rank slice.
       const marked = withPinnedRival(rows, true);
       ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked, boardLocked());
+      myRank = rows.find((r) => r.isUser)?.rank ?? null;
+      // Only while unranked: once we hold a rank the window is centred on us and
+      // its largest rank is whoever sits just below, not the size of the field.
+      if (myRank === null) {
+        fieldSize = rows.reduce((max, r) => (r.rank !== null && r.rank > max ? r.rank : max), 0);
+      }
+      return myRank;
     });
   }
 
@@ -624,9 +651,10 @@ async function init() {
       // Same correction as the HUD: the pink row follows the chosen opponent.
       void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
         pauseBoardRows = rows;
-        // No pick handler before the gate, so the rows don't look clickable here
-        // while the pre-race board says they aren't.
-        ui.setPauseLeaderboard(withPinnedRival(rows), gateLocked() ? undefined : raceAgainst);
+        // No handler until they're on the board, matching the pre-race one: with
+        // one, the rows took the pickable styling and the line above them offered
+        // a gesture that canPickRival then refused.
+        ui.setPauseLeaderboard(withPinnedRival(rows), boardLocked() ? undefined : raceAgainst);
       });
     } else {
       ui.hidePause();
@@ -703,9 +731,14 @@ async function init() {
 
       // The drift hint is asking to be acted on, so the answer dismisses it -
       // holding the half is proof it was read, and the shading has no business
-      // sitting over the road for the rest of its timeout.
+      // sitting over the road for the rest of its timeout. On PC the hint is armed
+      // on a delay rather than shown at the lights, so hideControls here usually
+      // cancels it before it ever appears: a player who finds drift on their own
+      // is never told about it.
       if (driftHintUp && moveInput.drift) {
         driftHintUp = false;
+        // Remembered across sessions, so the lesson is taught once and then stops.
+        hasDriftedPref.set(true);
         ui.hideControls();
       }
 
@@ -775,20 +808,42 @@ async function init() {
               // and redraw the standings with the improved rank.
               void submitRun(MAP_URL, TRACK_VERSION, bestMs, bestRecording);
               refreshRival(bestMs);
-              refreshLeaderboard();
-              // Only once the run is actually on the visible board - refreshRival
-              // has just settled racingTrainer, and while it's true the board is
-              // still only Professor Ice and you, so there'd be no time there to name.
-              if (!racingTrainer) ui.promptName();
-              // The lap that clears Professor Ice is the one moment the game opens
-              // up - board, rivals, the pick list - and a player who had already
-              // named themselves was told none of it, because the only message here
-              // was the name prompt and that one stays silent once you have a name.
-              // Times either side of the trainer, not the board's state: reliable
-              // the instant the lap lands, and it can only ever fire once.
-              const clearedGate =
-                !!trainer && lapMs < trainer.timeMs && (prevBest === null || prevBest >= trainer.timeMs);
-              if (clearedGate && !isAutoGuestName(playerName())) {
+              // How many places this lap was worth. The banner has already gone
+              // up with the time; the rank is a fetch behind it, so it joins the
+              // same banner as a second beat rather than taking the middle of the
+              // screen for itself - a lap boundary can already fire four things
+              // there.
+              //
+              // The first lap used to be silent here, on the reasoning that
+              // "1,842nd" is no reward on a field this size. That was the wrong
+              // read of it: the first lap is the ONLY one where the player does
+              // not yet know a position exists to improve, and it is the lap most
+              // of them stop after. It also has nothing else to say - a first lap
+              // has no delta and usually no medal, so flashLapDelta drops the
+              // banner outright and the finish passes in silence.
+              //
+              // fieldSize + 1 is where they actually started: behind everyone
+              // holding a time. Landing last (or first on an empty board) leaves
+              // nothing to count through, so that passes null and the line simply
+              // states the position.
+              const rankBefore = myRank ?? (fieldSize > 0 ? fieldSize + 1 : null);
+              const isFirstLap = prevBest === null;
+              void refreshLeaderboard().then((rankAfter) => {
+                if (rankAfter === null) return;
+                if (rankBefore !== null && rankAfter < rankBefore) ui.flashRankGain(rankBefore, rankAfter);
+                else if (isFirstLap) ui.flashRankGain(null, rankAfter);
+              });
+              // The run is on the board the moment it lands, so there is always a
+              // time there worth putting a name against. Used to wait for the
+              // trainer to be beaten, which meant the majority were never asked.
+              ui.promptName();
+              // The first finished lap is the moment the game opens up - board,
+              // rivals, the pick list - and a player who had already named
+              // themselves was told none of it, because the only message here was
+              // the name prompt and that one stays silent once you have a name.
+              // prevBest, not the board's state: reliable the instant the lap
+              // lands, and it can only ever fire once.
+              if (prevBest === null && !isAutoGuestName(playerName())) {
                 ui.flashChase(`${playerName()} is on the leaderboard`, 'own');
               }
             }

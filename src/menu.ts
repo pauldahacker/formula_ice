@@ -289,9 +289,16 @@ export function renderHome(tracks: TrackDef[]): void {
         const status =
           rows.length > 0 ? null : board.reachable ? 'No times yet - set the first' : 'Connect to see the leaderboard';
         const ladder = ladderHtml(targets, record?.timeMs ?? null, trainer, status, rows.length > 0);
+        // The rank column is fixed at a width that fits the top ten, which is all
+        // this board used to show. The player's own row is appended under it when
+        // they rank below, and once a field passed a thousand names that rank ran
+        // into the name beside it. Sized here from the only row that can be wide,
+        // and set on the container so every row keeps the same column.
+        const digits = Math.max(2, String(mine?.rank ?? 10).length);
         lbEl.innerHTML =
           `<div class="tov-title">${escapeHtml(track.name)}</div>` +
-          `<div class="tov-rows${rows.length === 0 ? ' ladder' : ''}">${rowsHtml(rows, mine, ladder, targets)}</div>`;
+          `<div class="tov-rows${rows.length === 0 ? ' ladder' : ''}" style="--lb-rank-w:${digits}ch">` +
+          `${rowsHtml(rows, mine, ladder, targets)}</div>`;
       })
       .catch(() => {});
   }
@@ -320,13 +327,13 @@ export function renderHome(tracks: TrackDef[]): void {
     best.className = 'track-best';
     best.textContent = record ? formatMs(record.timeMs) : '—';
     item.append(name, best);
-    // Derived medal strip: targets come from the live board (medals.ts), the
-    // earned state from the local PB. Hidden until data resolves / offline.
+    // Medal strip: targets from the authored ladder or the live board
+    // (medals.ts), the earned state from the local PB. Hidden until data
+    // resolves / offline.
     const medalsEl = document.createElement('div');
     medalsEl.className = 'track-medals';
     item.appendChild(medalsEl);
-    void fetchTimeDistribution(track.url, track.version ?? 1).then((times) => {
-      const targets = computeTargets(times, track.authorTimeMs, track.medals);
+    const drawMedals = (targets: MedalTargets | null) => {
       if (!targets) return;
       const earned = record ? medalFor(record.timeMs, targets) : null;
       const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
@@ -337,7 +344,17 @@ export function renderHome(tracks: TrackDef[]): void {
             ` title="${t}: ${formatMs(targets[t]!)}"></span>`
         )
         .join('');
-    });
+    };
+    // One tile per track, so the board fetch that computeTargets would discard is
+    // paid five times over on the landing page - and it pages now. An authored
+    // ladder needs no network at all, so it draws in the same frame as the tile.
+    if (track.medals) {
+      drawMedals(computeTargets([], track.authorTimeMs, track.medals));
+    } else {
+      void fetchTimeDistribution(track.url, track.version ?? 1).then((times) =>
+        drawMedals(computeTargets(times, track.authorTimeMs, track.medals))
+      );
+    }
     // Rank out of the field, for a track the player has a time on. The row is
     // always present, even empty: tiles must be the same height whether or not
     // they carry a rank, or the ones that do push their medals off the tile.
