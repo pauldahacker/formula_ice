@@ -412,3 +412,10 @@ enabled = true
 # declarative_schema_path = "./database"
 # JSON string passed through to pg-delta SQL formatting.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":80,\"commaStyle\":\"trailing\"}"
+
+# The metrics dashboard (supabase/functions/metrics). Served to a phone by typing a
+# URL, so there is no way to attach the Authorization header Supabase normally
+# demands - hence verify_jwt = false. The gate is METRICS_TOKEN in the query
+# string, checked inside the function; a wrong or missing one answers 404.
+[functions.metrics]
+verify_jwt = false
