@@ -2,50 +2,32 @@
 // data, anon key); the score write goes through the submit-score edge function
 // so it can validate and hold secrets. No-ops cleanly when env vars are unset.
 import type { GhostRecording } from '../render/ghost';
-import { encodeGhost, decodeGhost } from './ghostcodec';
-import { authFields, currentUserId } from './identity';
+import { decodeGhost } from './ghostcodec';
+import { currentUserId } from './identity';
 import { PHYSICS_TIMESTEP } from '../core/constants';
 
-const BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-// Publishable key (legacy name: anon key). Public on purpose - RLS gates it.
-const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+// Reads that answer a question about ONE player or ONE track - your best, your
+// standing, the field size, the time distribution, a ghost, a rival - plus the
+// barrel that keeps `net/leaderboard` the single import for all of it.
+import {
+  BASE,
+  KEY,
+  leaderboardEnabled,
+  trackSlug,
+  restGet,
+  restGetResult,
+  restGetPaged,
+  parseCount,
+  playerNameOf,
+} from './rest';
+
+export { leaderboardEnabled, trackSlug } from './rest';
+export { submitRun, submitName } from './submit';
+export { fetchFullLeaderboard } from './board';
+export { fetchLeaderboardAround } from './boardwindow';
+export type { LeaderboardRow, TrainerRow } from './board';
 
 export type LeaderboardEntry = { userId: string; name: string; timeMs: number; verified: boolean };
-
-export function leaderboardEnabled(): boolean {
-  return !!(BASE && KEY);
-}
-
-// '/maps/track2.json' -> 'track2', matching the tracks table slug.
-export function trackSlug(mapUrl: string): string {
-  return mapUrl.split('/').pop()!.replace(/\.json$/, '');
-}
-
-export async function submitRun(
-  mapUrl: string,
-  trackVersion: number,
-  timeMs: number,
-  ghost: GhostRecording
-): Promise<{ improved: boolean; bestMs: number } | null> {
-  if (!leaderboardEnabled()) return null;
-  try {
-    const { b64, frameCount } = encodeGhost(ghost);
-    const auth = await authFields();
-    const res = await fetch(`${BASE}/functions/v1/submit-score`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', apikey: KEY!, ...auth.headers },
-      body: JSON.stringify({
-        trackSlug: trackSlug(mapUrl), trackVersion, timeMs, ghost: b64, frameCount,
-        guestId: auth.guestId, displayName: auth.displayName,
-      }),
-    });
-    if (!res.ok) return null;
-    const out = await res.json();
-    return { improved: !!out.improved, bestMs: out.best_ms ?? timeMs };
-  } catch {
-    return null; // never let a failed upload interrupt play
-  }
-}
 
 // The full ascending time distribution for a track - feeds the DERIVED medal
 // targets (medals.ts), which read percentiles straight out of this array.
@@ -102,10 +84,6 @@ export async function fetchLeaderboardPage(
   };
 }
 
-// The joined players row carries the name now; fall back defensively.
-function playerNameOf(r: any): string {
-  return r?.players?.display_name ?? 'Player';
-}
 
 // This player's own stored best on a track (time + ghost), to reconcile the
 // local record with the server on load so a cleared/new-device localStorage
@@ -214,21 +192,6 @@ export async function fetchFieldSize(mapUrl: string, trackVersion: number): Prom
   }
 }
 
-// Push a display-name change to every board at once (via the set-name function).
-export async function submitName(name: string): Promise<boolean> {
-  if (!leaderboardEnabled()) return false;
-  try {
-    const auth = await authFields();
-    const res = await fetch(`${BASE}/functions/v1/set-name`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', apikey: KEY!, ...auth.headers },
-      body: JSON.stringify({ displayName: name, guestId: auth.guestId }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 // The rival to chase: the entry ranked one place above (the immediately-faster
 // time), with their ghost ready to race.
@@ -267,317 +230,3 @@ export async function fetchRival(
   return null;
 }
 
-// Every score on the track, fastest first. Used to be filtered to the times that
-// beat the trainer: measured, under half of the players who finish a lap ever do,
-// so the board hid the majority from itself. A finished lap is the whole entry
-// requirement now, and the field is however many people have driven one.
-async function fetchTopTimes(
-  mapUrl: string,
-  trackVersion: number,
-  limit: number
-): Promise<LeaderboardEntry[]> {
-  const q = new URLSearchParams({
-    select: 'user_id,time_ms,verified,players(display_name)',
-    track_slug: `eq.${trackSlug(mapUrl)}`,
-    track_version: `eq.${trackVersion}`,
-    // Ties broken by user_id so the page boundaries are stable: ordering by time
-    // alone lets Postgres return a tied row on two different pages, or on
-    // neither, and a board that drops or doubles a name between pages is worse
-    // than a short one.
-    order: 'time_ms.asc,user_id.asc',
-  });
-  const rows = await restGetPaged(`scores?${q}`, limit);
-  return rows.map((r) => ({
-    userId: r.user_id,
-    name: playerNameOf(r),
-    timeMs: r.time_ms,
-    verified: r.verified,
-  }));
-}
-
-// Professor Ice, spliced in at the time it was actually driven. Unranked: it's
-// the pace benchmark and the ghost you race until you're past it, not a
-// competitor holding a place on the board.
-//
-// Sitting in time order is what keeps markRival honest - the row above the
-// player is the trainer while they're slower and a real player once they aren't,
-// which is exactly the switch refreshRival makes for the pink cube. Hidden once
-// beaten, the same rule the menu ladder uses: past it, the row is just clutter.
-function insertTrainer(
-  rows: LeaderboardRow[],
-  trainer: TrainerRow | null | undefined,
-  myTimeMs: number | null
-): void {
-  if (!trainer || (myTimeMs !== null && myTimeMs < trainer.timeMs)) return;
-  const row: LeaderboardRow = {
-    rank: null,
-    name: trainer.name,
-    timeMs: trainer.timeMs,
-    isUser: false,
-    isTrainer: true,
-  };
-  // A null time is the player's own placeholder row, which always sits last.
-  const at = rows.findIndex((r) => r.timeMs === null || r.timeMs > trainer.timeMs);
-  if (at === -1) rows.push(row);
-  else rows.splice(at, 0, row);
-}
-
-// The whole board, for browsing on the pause screen: everyone who has finished a
-// lap, ranked, with Professor Ice spliced in at its own time as the pace to beat.
-// A player with no time yet is appended last and unranked - their row is visible
-// without implying a standing they haven't earned, and "jump to your time" always
-// has somewhere to go.
-export async function fetchFullLeaderboard(
-  mapUrl: string,
-  trackVersion: number,
-  myName: string,
-  myTimeMs: number | null,
-  trainer?: TrainerRow | null,
-  // The whole field, not a top slice of it - fetched in 1000-row pages. The cap
-  // is a runaway guard, not a design choice: it is far above any track's field
-  // (the biggest is a few thousand) and exists so an unbounded board can't turn
-  // into a multi-megabyte download and a DOM to match.
-  limit = 20000
-): Promise<LeaderboardRow[]> {
-  const entries = await fetchTopTimes(mapUrl, trackVersion, limit);
-  // Nothing to show at all: no field and no trainer to pace against.
-  if (entries.length === 0 && !trainer) return [];
-  const me = currentUserId();
-  const rows: LeaderboardRow[] = entries.map((e, i) => ({
-    rank: i + 1,
-    name: e.name,
-    timeMs: e.timeMs,
-    isUser: e.userId === me,
-    userId: e.userId,
-  }));
-  if (!rows.some((r) => r.isUser)) rows.push({ rank: null, name: myName, timeMs: myTimeMs, isUser: true });
-  insertTrainer(rows, trainer, myTimeMs);
-  // Pink marks whoever the pink ghost currently is, and the ordering makes that
-  // fall out for free: the row above the player is Professor Ice while they're
-  // slower than it, and their real rival once they aren't.
-  markRival(rows);
-  return rows;
-}
-
-// rank/timeMs are null for the user's own row before they've set a time.
-// isRival marks the player one place above the user (the pink-ghost target).
-// isTrainer marks the synthetic Professor Ice row, which has no rank - it's the
-// pace to beat, not a player.
-export type LeaderboardRow = {
-  rank: number | null;
-  name: string;
-  timeMs: number | null;
-  isUser: boolean;
-  isRival?: boolean;
-  isTrainer?: boolean;
-  // Whose run this row is, so the pre-race board can go and fetch their lap to
-  // watch. Absent on the trainer row (a baked asset, not a scores row) and on a
-  // placeholder own-row for a player who hasn't set a time yet.
-  userId?: string;
-};
-
-// What the board needs to know about the trainer: who, and the time to beat.
-export type TrainerRow = { name: string; timeMs: number };
-
-// The pink row has to name whatever the pink ghost currently is, or the board and
-// the cube on track disagree about who is being chased.
-//
-// Professor Ice IS the ghost for as long as the player is slower than it
-// (refreshRival), and insertTrainer puts its row on the board in exactly that
-// same case - so whenever the trainer row is present, it's the rival. It no
-// longer sits directly above the player the way the old pre-gate board forced it
-// to: on an open board the player's rank is wherever their time lands, with real
-// names below them.
-//
-// Otherwise the rival is the player one place above.
-function markRival(rows: LeaderboardRow[]): void {
-  const trainerRow = rows.find((r) => r.isTrainer);
-  if (trainerRow) {
-    trainerRow.isRival = true;
-    return;
-  }
-  const i = rows.findIndex((r) => r.isUser);
-  if (i > 0) rows[i - 1].isRival = true;
-}
-
-// The board window shown in-game: the players ranked just above the user plus
-// the user's own row (always present, even with no time yet - shown unranked
-// with a blank time). Each carries its absolute rank.
-export async function fetchLeaderboardAround(
-  mapUrl: string,
-  trackVersion: number,
-  myTimeMs: number | null,
-  myName: string,
-  trainer?: TrainerRow | null
-): Promise<LeaderboardRow[]> {
-  if (!leaderboardEnabled()) return [];
-  const base = `${BASE}/rest/v1/scores`;
-  const auth = { apikey: KEY!, authorization: `Bearer ${KEY}` };
-  // user_id comes along so main.ts can recognise a CHOSEN rival in this window:
-  // without it every row here was anonymous, the pinned-rival match never hit,
-  // and picking someone off the pre-race board lost its pink row the moment the
-  // in-race HUD took the corner back.
-  const select = 'user_id,time_ms,players(display_name)';
-  try {
-    // Exclude our own server row: we inject the canonical own-row below, so a
-    // stale copy (e.g. the just-beaten PB before its upsert lands) can't double up.
-    const userId = currentUserId();
-    const mine = userId ? `&user_id=neq.${userId}` : '';
-    const common = `track_slug=eq.${trackSlug(mapUrl)}&track_version=eq.${trackVersion}${mine}`;
-    if (myTimeMs === null) {
-      // No time yet: the user is effectively last, so show the 9 SLOWEST players
-      // (the ones just above the blank row), last place directly above the user.
-      // That keeps the pink rival row in sync with the pink ghost, which
-      // fetchRival also picks as the slowest player when there's no PB yet.
-      const res = await fetch(
-        `${base}?select=${select}&${common}&order=time_ms.desc&limit=9`,
-        { headers: { ...auth, Prefer: 'count=exact' } }
-      );
-      if (!res.ok) return [];
-      const slowestFirst = (await res.json()) as any[];
-      const total = parseCount(res.headers.get('content-range')) ?? slowestFirst.length;
-      // slowestFirst[0] is last place (rank = total); reverse to display ascending.
-      const rows: LeaderboardRow[] = slowestFirst
-        .map((r, i) => ({
-          rank: total - i,
-          name: playerNameOf(r),
-          timeMs: r.time_ms,
-          isUser: false,
-          userId: r.user_id,
-        }))
-        .reverse();
-      rows.push({ rank: null, name: myName, timeMs: null, isUser: true });
-      insertTrainer(rows, trainer, null);
-      markRival(rows);
-      return rows;
-    }
-    // Up to 9 other players, preferring those ranked above (strictly faster).
-    // The count of everyone faster (= our rank - 1) comes from Content-Range.
-    const t = Math.round(myTimeMs);
-    const WANT = 9;
-    const aboveRes = await fetch(
-      `${base}?select=${select}&${common}&time_ms=lt.${t}&order=time_ms.desc&limit=${WANT}`,
-      { headers: { ...auth, Prefer: 'count=exact' } }
-    );
-    if (!aboveRes.ok) return [];
-    const aboveRaw = (await aboveRes.json()) as any[];
-    const totalAbove = parseCount(aboveRes.headers.get('content-range')) ?? aboveRaw.length;
-    const myRank = totalAbove + 1;
-
-    const rows: LeaderboardRow[] = aboveRaw
-      .map((r, i) => ({
-        rank: totalAbove - i,
-        name: playerNameOf(r),
-        timeMs: r.time_ms,
-        isUser: false,
-        userId: r.user_id,
-      }))
-      .reverse();
-    rows.push({ rank: myRank, name: myName, timeMs: t, isUser: true });
-
-    // Other players tied at exactly our time (self is already excluded by
-    // `common`'s user_id filter). They sit between lt.t and gt.t, so without
-    // this query they vanish from our OWN board while appearing on everyone
-    // else's. Competition ranking gives a tie our rank; list them right after
-    // us so the row directly above stays the strictly-faster rival (pink ghost).
-    const tieRes = await fetch(
-      `${base}?select=${select}&${common}&time_ms=eq.${t}&limit=${WANT}`,
-      { headers: auth }
-    );
-    const tieRaw = tieRes.ok ? ((await tieRes.json()) as any[]) : [];
-    tieRaw.forEach((r) =>
-      rows.push({ rank: myRank, name: playerNameOf(r), timeMs: t, isUser: false, userId: r.user_id })
-    );
-
-    // Too few above to fill the window? Backfill with the players just below.
-    // Their rank counts everyone faster-or-tied above them (us + any siblings).
-    const belowWant = WANT - aboveRaw.length - tieRaw.length;
-    if (belowWant > 0) {
-      const belowRes = await fetch(
-        `${base}?select=${select}&${common}&time_ms=gt.${t}&order=time_ms.asc&limit=${belowWant}`,
-        { headers: auth }
-      );
-      if (belowRes.ok) {
-        const belowRaw = (await belowRes.json()) as any[];
-        const belowBase = myRank + tieRaw.length + 1; // rank of the first row below
-        belowRaw.forEach((r, j) => {
-          rows.push({
-            rank: belowBase + j,
-            name: playerNameOf(r),
-            timeMs: r.time_ms,
-            isUser: false,
-            userId: r.user_id,
-          });
-        });
-      }
-    }
-    insertTrainer(rows, trainer, t);
-    markRival(rows);
-    return rows;
-  } catch {
-    return [];
-  }
-}
-
-// PostgREST returns "start-end/total"; we want the total after the slash.
-function parseCount(contentRange: string | null): number | null {
-  if (!contentRange) return null;
-  const n = Number(contentRange.split('/')[1]);
-  return Number.isFinite(n) ? n : null;
-}
-
-async function restGet(path: string): Promise<any[]> {
-  return (await restGetResult(path)).rows;
-}
-
-// Same request, but saying whether the server actually answered. A board with no
-// times and a board we couldn't reach both arrive as an empty array, and the menu
-// has to tell a player which one they are looking at.
-async function restGetResult(path: string): Promise<{ rows: any[]; reachable: boolean }> {
-  if (!leaderboardEnabled()) return { rows: [], reachable: false };
-  try {
-    const res = await fetch(`${BASE}/rest/v1/${path}`, { headers: { apikey: KEY!, authorization: `Bearer ${KEY}` } });
-    if (!res.ok) return { rows: [], reachable: false };
-    return { rows: await res.json(), reachable: true };
-  } catch {
-    return { rows: [], reachable: false };
-  }
-}
-
-// PostgREST answers with at most PAGE rows however large a `limit` the query
-// asks for, so a field bigger than that has to be walked a page at a time.
-// Try Not To Drift passed a thousand entries during pre-launch week and the
-// board just stopped there: everyone from rank 1001 down was invisible, and a
-// player ranked that low fell out of the fetched set entirely, so their OWN
-// board appended them unranked at the bottom as though they had never set a
-// time. The same cap fetchTimeDistribution pages around, for the same reason.
-//
-// A partial board beats no board: pages already in hand are ranked correctly, so
-// a failure part-way through returns a short field rather than an empty one.
-const PAGE = 1000;
-
-async function restGetPaged(path: string, limit: number): Promise<any[]> {
-  if (!leaderboardEnabled()) return [];
-  const out: any[] = [];
-  try {
-    while (out.length < limit) {
-      const from = out.length;
-      const to = Math.min(from + PAGE, limit) - 1;
-      const res = await fetch(`${BASE}/rest/v1/${path}`, {
-        headers: {
-          apikey: KEY!,
-          authorization: `Bearer ${KEY}`,
-          'Range-Unit': 'items',
-          Range: `${from}-${to}`,
-        },
-      });
-      if (!res.ok) break;
-      const rows = (await res.json()) as any[];
-      out.push(...rows);
-      if (rows.length < to - from + 1) break; // short page - that was the last one
-    }
-  } catch {
-    // Keep whatever arrived.
-  }
-  return out;
-}
