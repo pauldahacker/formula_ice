@@ -1,0 +1,54 @@
+# Runs the three checks that can be run without a browser, on every push and PR.
+#
+# What this CANNOT tell you, and must never be read as saying: whether the game
+# looks right, feels right, or is playable on a phone. All of that is invisible
+# here - npm test exercises ~9% of src by line, chosen for failures that are
+# SILENT (a lap that stops counting, a trainer eased to the wrong pace) rather
+# than for breadth. A green tick means "nothing obviously broke", not "shippable".
+#
+# Deliberately no deploy step. Shipping to CrazyGames is a manual upload, and
+# during Basic Launch each update starts a measurement window - that should be a
+# decision someone makes, not a side effect of merging.
+name: CI
+
+on:
+  push:
+    branches: [main, restructure]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # npm ci needs the lockfile to match package.json exactly, which is what
+      # makes the install reproducible.
+      - run: npm ci
+
+      # Structure first: it is the fastest and its failures are the cheapest to
+      # fix, so a drifting file is reported before a compile error buries it.
+      - name: Structure
+        run: npm run lint
+
+      - name: Types
+        run: npx tsc --noEmit
+
+      # Boots a Vite server in middleware mode and exercises the real modules -
+      # no browser, no display needed.
+      - name: Tests
+        run: npm test
+
+      # Both targets, because they differ: the nosdk build strips the CrazyGames
+      # SDK tag and constant-folds its lookup away, and that plugin is the kind of
+      # thing that breaks silently when the boot path is touched.
+      - name: Build (CrazyGames)
+        run: npm run build
+
+      - name: Build (itch / no SDK)
+        run: npm run build:nosdk

@@ -788,14 +788,12 @@ body.callout-up .controls-hint {
    square of the lesson count and would silently show two labels the moment
    another was added. */
 .touch-steer,
-.touch-drift,
-.touch-lift {
+.touch-drift {
   display: none;
 }
 
 .controls-hint.phase-steer .touch-steer,
-.controls-hint.phase-drift .touch-drift,
-.controls-hint.phase-lift .touch-lift {
+.controls-hint.phase-drift .touch-drift {
   display: block;
 }
 
@@ -878,8 +876,7 @@ body.callout-up .controls-hint {
    steer label took three, so the pair never matched and neither read as a
    phrase. An explicit break gives both the same two-line shape at every size. */
 .touch-steer,
-.touch-drift,
-.touch-lift {
+.touch-drift {
   position: absolute;
   /* The one band on a touch screen that is nobody else's: clear of the parked
      joystick below and the timer above. (It also used to have to clear the
@@ -928,18 +925,6 @@ body.callout-up .controls-hint {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 
-/* Full width, unlike the two half-screen labels: in its phase neither the steer
-   nor the drift label is on screen, so there is no half to stay inside. */
-.touch-lift {
-  left: 0;
-  right: 0;
-  /* A gutter, so the longest of the three doesn't run its border into both screen
-     edges. Percentages here resolve against .controls-hint, which is inset: 0 on
-     touch and therefore the viewport - NOT against the gap between left and right,
-     which is the trap that let this one span the full width. */
-  max-width: calc(100% - 24px);
-}
-
 /* Centred over the parked ring (96px in), and narrow enough that it wraps onto
    two lines - so it balances the two-line drift label opposite it instead of one
    long line running out of its half. Centring only worked once it wrapped: on one
@@ -961,8 +946,9 @@ body.callout-up .controls-hint {
    is a quarter of the screen, which is what stacked "Hold this side to drift"
    into five one-word lines on a phone. */
 .touch-drift {
-  /* Half the screen less a gutter - same percentage trap as .touch-lift: without
-     this the plate was sized against the full width and hung 1px off the edge. */
+  /* Half the screen less a gutter - the percentage trap here resolves against
+     .controls-hint (inset: 0 on touch, so the viewport) rather than against the
+     gap between left and right - without this the plate hung 1px off the edge. */
   max-width: calc(50% - 12px);
   left: 50%;
   right: 0;
@@ -3163,12 +3149,6 @@ body.photo-mode #loading {
 
   /* Centred in its half again, now that the dial has left this side. */
   .touch-drift {
-    right: var(--safe-r);
-  }
-
-  /* The full-width label clears the notch on both sides. */
-  .touch-lift {
-    left: var(--safe-l);
     right: var(--safe-r);
   }
 

@@ -1,3 +1,4 @@
+// lint-exempt:size the trail shares the shadow track queries and the update loop; splitting it is a visual-behaviour change with no test coverage.
 import * as THREE from 'three';
 import { surfaceNormal, followTrackIndex, sampleGroundHeight } from '../sim/track';
 import type { MapSystem } from '../sim/map';

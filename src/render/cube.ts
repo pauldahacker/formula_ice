@@ -1,3 +1,4 @@
+// lint-exempt:size 2 lines over, and the overrun is the frosted-material comment block.
 // The ice cube as a THING YOU SEE: its geometry, the frosted material, the
 // tilt that keeps it flat on a banked surface, and the render-time interpolation
 // between physics steps.

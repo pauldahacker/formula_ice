@@ -1,3 +1,4 @@
+// lint-exempt:size one job - where-on-the-road lookups - and the hot path; splitting adds call depth to per-frame code.
 // Answering "where on the road is this point" - the lookups the physics, the
 // ghosts and the terrain all run every frame.
 //

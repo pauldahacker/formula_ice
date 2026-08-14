@@ -1,3 +1,4 @@
+// lint-exempt:size init() is one closure over 92 locals; RaceSession extraction is Phase 3 work.
 import { bootPage } from './boot';
 import { hideLoading } from './loading';
 import '../style.css';
@@ -50,6 +51,10 @@ import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 trackEvent('arrive');
 
 
+// lint-exempt:fn One closure over 92 locals. Splitting it is the RaceSession
+// extraction, which belongs with the survival hook in Phase 3 - finishTimedLap
+// has to come out verbatim, because any behaviour change in that block
+// silently corrupts leaderboard data.
 async function init() {
   const track = await bootPage();
   // Home page, or a dev capture mode: boot.ts has already rendered and there is

@@ -1,3 +1,4 @@
+// lint-exempt:size single-track/single-player reads plus the barrel that keeps net/leaderboard one import for callers.
 // Client calls into the leaderboard. Reads go straight to PostgREST (public
 // data, anon key); the score write goes through the submit-score edge function
 // so it can validate and hold secrets. No-ops cleanly when env vars are unset.

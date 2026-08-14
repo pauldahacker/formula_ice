@@ -9,7 +9,14 @@ npm run dev          # vite dev server
 npm run build        # tsc && vite build      -> dist/        (CrazyGames, SDK included)
 npm run zip:nosdk    # build + zip            -> dist-nosdk/  (itch/Y8, SDK stripped)
 npm test             # headless checks, no framework, no new deps
+npm run lint         # file/function size, with reasoned exemptions
+npm run check        # lint + types + tests, i.e. what CI runs
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, types, tests and both builds on push.
+It deliberately does not deploy: shipping to CrazyGames is a manual upload, and
+during Basic Launch each update starts a measurement window, so that should be a
+decision rather than a side effect of merging.
 
 ## Layout
 
@@ -78,9 +85,20 @@ There is no framework and no CI. In rough order of what catches what:
 
 ## Style
 
-Files aim for ~200 lines and functions for ~30, as a target with annotated
-exceptions rather than a rule. Cohesive linear code — `stepPlayer`'s six numbered
-stages, a geometry builder that fills one buffer — stays whole; a comment says why.
+`npm run lint` enforces this, and the calibration is deliberate:
+
+- **Files over 200 lines fail.** A file crossing 200 is almost always two jobs
+  that drifted together. Opt out with `lint-exempt:size <reason>` — which prints
+  on every run rather than going silent, so exemptions keep justifying themselves.
+  Eight files currently take it; each says why in its first line.
+- **Functions over 30 lines only warn**, with a hard failure at 250. At 30 the
+  first run flagged 31 functions, nearly all cohesive constructors nobody intends
+  to split, and a linter that fails on 31 things nobody will fix gets disabled in
+  a week. `lint-exempt:fn` waives the hard limit; two functions take it.
+
+Cohesive linear code — `stepPlayer`'s six numbered stages, a geometry builder
+filling one buffer — stays whole. Splitting it into helpers that pass state
+around reads worse, and the linter is calibrated not to ask for it.
 
 The long rationale comments are load-bearing documentation, not clutter. They
 record what was measured and what was already tried and reverted. Move them with

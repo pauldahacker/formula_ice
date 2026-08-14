@@ -1,3 +1,4 @@
+// lint-exempt:size createUI is one closure over 106 locals; see the block above.
 import { formatTime, formatTarget, escapeHtml } from './format';
 import { MAX_SPEED } from '../core/constants';
 import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from '../data/controlprefs';
@@ -139,6 +140,9 @@ export type GameUI = {
 // themselves: the name prompt, which has to pause before it can hand the
 // keyboard to a text field, and the pause panel's own Continue button. Restart
 // and home are still the top bar's.
+// lint-exempt:fn One closure over 106 locals; the pause panel alone reads 69 of
+// them. See the block at the top of this file for the measurement and for the
+// seam to cut on first if it is ever redesigned.
 export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');

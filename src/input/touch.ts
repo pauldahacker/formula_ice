@@ -1,3 +1,4 @@
+// lint-exempt:size one control surface, roughly a third rationale comments kept beside the constants they explain.
 // Touch driving: a floating joystick on the left half for steering and throttle,
 // and the whole right half as hold-to-drift, marked by a dim edge tab.
 import { moveInput, touchState } from './shared';

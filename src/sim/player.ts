@@ -1,3 +1,4 @@
+// lint-exempt:size stepPlayer is six numbered stages of one physics step - linear, and worse split.
 // How the cube drives, in plain terms:
 //
 // The cube has a heading (where it points) and a velocity (where it moves).
