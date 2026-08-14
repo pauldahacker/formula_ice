@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { buildTrack, buildTracks, buildRoadGeometry, buildBarrierGeometry, pathViews } from '../sim/track';
+import { buildTrack, buildTracks, pathViews } from '../sim/track';
+import { buildRoadGeometry, buildBarrierGeometry } from '../render/trackgeometry';
 import type { TrackPoint, BuiltTrack } from '../sim/track';
 import type { MapData } from '../sim/map';
 import { BARRIER_HEIGHT } from '../core/constants';

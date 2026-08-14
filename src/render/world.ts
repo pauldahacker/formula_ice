@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { buildRoadGeometry, buildBarrierGeometry, gateSampleIndex, pathViews } from '../sim/track';
+import { gateSampleIndex, pathViews } from '../sim/track';
+import { buildRoadGeometry, buildBarrierGeometry } from './trackgeometry';
 import type { BuiltTrack } from '../sim/track';
 import { createTerrain } from './terrain';
 
