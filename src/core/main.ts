@@ -1,13 +1,14 @@
+import { bootPage } from './boot';
+import { hideLoading } from './loading';
 import '../style.css';
-import { moveInput, resetAutoDrive, setKeyAutoAccel } from '../input/input';
-import { autoAccelPref, hasDriftedPref, hasPausedPref, liftHintSeenPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
+import { moveInput, resetAutoDrive } from '../input/input';
+import { hasDriftedPref, hasPausedPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
 import type { GhostRecording } from '../render/ghost';
 import { loadRecord, saveRecord } from '../data/records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { trackEvent } from '../net/analytics';
 import {
-  initCrazyGames,
   cgLoadingStart,
   cgLoadingStop,
   cgGameplayStart,
@@ -19,12 +20,11 @@ import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
 import type { MedalTargets, MedalTier } from '../data/medals';
 import { loadTrainer, exportTrainer } from '../data/trainer';
 import { playerName, isAutoGuestName } from '../net/identity';
-import { createSfx, installEventSfx, playSound, setSfxMuted } from '../audio/sfx';
-import { renderHome, createTopBar, goHome } from '../ui/menu';
+import { createSfx, playSound, setSfxMuted } from '../audio/sfx';
+import { createTopBar, goHome } from '../ui/menu';
 import { createSettings } from '../ui/settings';
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
-import { TRACKS } from '../data/tracks';
-import { selectedTrack, firstVisitTrack, nextTrack, openTrack } from '../data/trackselect';
+import { nextTrack, openTrack } from '../data/trackselect';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 // The first thing this file does, before init and before a single module of the
@@ -49,63 +49,13 @@ import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 // visit to the game too, and CrazyGames counts it as one.
 trackEvent('arrive');
 
+
 async function init() {
-  const params = new URLSearchParams(location.search);
-  void initCrazyGames(); // never awaited: a slow SDK must not delay the game
+  const track = await bootPage();
+  // Home page, or a dev capture mode: boot.ts has already rendered and there is
+  // no 3D game to build.
+  if (!track) return;
 
-  // ?cube=1 renders the hero cube alone as a downloadable PNG (store covers).
-  // Dev-only, so it's tree-shaken out of the published build.
-  if (import.meta.env.DEV && params.has('cube')) {
-    const { renderCubeShot } = await import('../dev/cubeshot');
-    renderCubeShot(params);
-    hideLoading();
-    return;
-  }
-
-  // ?photo=1 strips every overlay for capturing store covers / preview video:
-  // in-game it leaves the bare 3D scene, on the home page the clean flythrough.
-  if (params.has('photo')) {
-    document.body.classList.add('photo-mode');
-  }
-
-  // ?hints=reset clears the "already learned" flags behind the in-game lessons.
-  // Dev-only, so it never ships. They are one-shot for life by design, which is
-  // right for a player and useless for testing: once you have drifted or paused
-  // once, on any track, no amount of replaying shows you the hint again, and the
-  // only way back was editing localStorage by hand.
-  if (import.meta.env.DEV && params.get('hints') === 'reset') {
-    for (const pref of [hasDriftedPref, hasPausedPref, liftHintSeenPref]) pref.set(false);
-    // The visit clock too, or a tab that has already driven past the thresholds
-    // fires the lift and pause lessons in the first frame and the sequence can
-    // never be watched in order.
-    visitHintsFired.clear();
-  }
-
-  // Button-click and event sounds work on both the home page and in-game.
-  installEventSfx();
-  setSfxMuted(sfxMutedPref.get()); // restore the SFX mute choice (home + game)
-  setKeyAutoAccel(autoAccelPref.get()); // restore the PC auto-accelerate choice
-
-  // Which of the two pages this is. The 3D game is only built once a track is
-  // settled on (?track=<url>, or the first-visit drop below); otherwise it is the
-  // home/landing page and this returns before three.js is ever imported.
-  // A first-time visitor is dropped straight onto a track; everyone else gets the
-  // menu. 11.4% of arrivals were reaching the home page and leaving without ever
-  // opening a track, and gameplay conversion is scored on reaching gameplay - see
-  // firstVisitTrack for the measurements and for why the menu no longer has to be
-  // the front door.
-  const track = selectedTrack() ?? firstVisitTrack();
-  if (!track) {
-    // Returning visitors only now. They have already been sold the game; picking
-    // where to race is what they opened it for.
-    trackEvent('view_home');
-    renderHome(TRACKS);
-    hideLoading();
-    // Paired with view_home above: the gap between the two is the menu build,
-    // and the ratio of the two is who waited through it.
-    trackEvent('ready');
-    return;
-  }
   // Everything below is the 3D game, and none of it exists until a track is
   // picked. CrazyGames scores gameplay conversion on the landing page, where
   // three.js is ~150 kB gzipped a player looking at five tiles should never
@@ -1273,11 +1223,5 @@ async function init() {
 }
 
 // Fades out and removes the boot loading overlay (index.html #loading).
-function hideLoading() {
-  const el = document.getElementById('loading');
-  if (!el) return;
-  el.classList.add('hidden');
-  setTimeout(() => el.remove(), 500);
-}
 
 init();
