@@ -22,6 +22,66 @@ function dropCrazyGamesSdk(): Plugin {
   };
 }
 
+// Start three.js downloading a round trip earlier on the track path.
+//
+// Every boot module is a dynamic import (main.ts holds them behind a Promise.all
+// so the menu never pays for three), which means the browser cannot know three
+// exists until main.ts has downloaded, parsed and begun executing. The boot is
+// therefore strictly serial - HTML, then main.js, then the 178 kB gzipped chunk
+// that is 87% of the bytes - and Vite emits no modulepreload for dynamic imports,
+// so nothing overlaps. On a phone that is a whole extra round trip plus main.js's
+// own transfer before the big download even starts.
+//
+// Injected as an inline script rather than a static <link> because the menu must
+// NOT preload three: renderHome defers it behind afterLoad() on purpose, and a
+// preload would put it back on the critical path for exactly the page that was
+// carefully kept clear of it. The condition mirrors the one main.ts branches on,
+// and has to keep mirroring it: an explicit ?track=, or a first-time visitor ON
+// TOUCH, who firstVisitTrack() drops straight onto a track. A first-time visitor
+// on a mouse now gets the menu, so preloading for them would be the exact mistake
+// this paragraph exists to avoid. Anything that throws (storage blocked) simply
+// skips the preload, which costs a round trip and breaks nothing.
+function preloadTrackBoot(): Plugin {
+  return {
+    name: 'preload-track-boot',
+    // post, so the chunk names are settled and the tag lands after Vite's own.
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (!ctx.bundle) return html; // dev server: nothing is chunked yet
+        // Every chunk the track boot needs, which is all of them but two: the
+        // entry, already in the HTML, and menubg, which only the menu ever loads.
+        // three is 87% of the bytes and the reason this exists, but the other
+        // nineteen are discovered at the same instant and so pay the same serial
+        // cost - they are small enough that preloading them is one round trip
+        // saved for nothing, and they are all needed before the scene can build.
+        const boot = Object.entries(ctx.bundle)
+          .filter(([, c]) => c.type === 'chunk' && !c.isEntry && !/menubg/.test(c.facadeModuleId ?? ''))
+          .map(([f]) => f)
+          .sort((a, b) => (/three\.module/.test(a) ? -1 : /three\.module/.test(b) ? 1 : 0));
+        if (!boot.length) return html;
+        return {
+          html,
+          tags: [
+            {
+              tag: 'script',
+              injectTo: 'head-prepend',
+              children:
+                `try{var p=new URLSearchParams(location.search);` +
+                `var firstOnTouch=!localStorage.getItem('webcube.lastTrack')` +
+                `&&matchMedia('(pointer: coarse)').matches;` +
+                `if(p.has('track')||firstOnTouch){` +
+                `${JSON.stringify(boot)}.forEach(function(f){` +
+                `var l=document.createElement('link');l.rel='modulepreload';` +
+                `l.href='./'+f;document.head.appendChild(l)})}}catch(e){}`,
+            },
+          ],
+        };
+      },
+    },
+  };
+}
+
 // Only index.html is bundled into dist/. The editor is a dev-only tool: it still
 // works under `vite dev` (the dev server serves every HTML file), it's just kept
 // out of the published build we ship to CrazyGames.
@@ -29,7 +89,7 @@ export default defineConfig({
   // Relative asset URLs: CrazyGames serves the game from a subpath, so absolute
   // "/asset" paths would 404. Their docs require relative paths.
   base: './',
-  plugins: noCgSdk ? [dropCrazyGamesSdk()] : [],
+  plugins: noCgSdk ? [dropCrazyGamesSdk(), preloadTrackBoot()] : [preloadTrackBoot()],
   // Folded into the bundle so the SDK lookup in src/net/crazygames.ts drops out
   // of the Y8 build along with the script tag above.
   define: { __CG_SDK__: String(!noCgSdk) },

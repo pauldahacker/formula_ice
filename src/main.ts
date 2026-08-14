@@ -1,6 +1,6 @@
 import './style.css';
 import { moveInput, resetAutoDrive, setKeyAutoAccel } from './input';
-import { autoAccelPref, hasDriftedPref, hasPausedPref, liftHintSeenPref } from './controlprefs';
+import { autoAccelPref, hasDriftedPref, hasPausedPref, liftHintSeenPref, medalShownPref, visitHintsFired } from './controlprefs';
 import type { GhostRecording } from './ghost';
 import { loadRecord, saveRecord } from './records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
@@ -23,8 +23,30 @@ import { createSfx, installEventSfx, playSound, setSfxMuted } from './sfx';
 import { renderHome, createTopBar, goHome } from './menu';
 import { createSettings } from './settings';
 import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { TRACKS, selectedTrack, nextTrack, openTrack } from './tracks';
+import { TRACKS, selectedTrack, firstVisitTrack, nextTrack, openTrack } from './tracks';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
+
+// The first thing this file does, before init and before a single module of the
+// game is imported.
+//
+// Every other event in here fires after the boot Promise.all has resolved, which
+// means after the whole ~205 kB bundle has downloaded AND parsed. So a visit that
+// gave up during the download left no trace at all, and our denominator quietly
+// consisted of people who had already finished loading. That is why gameplay
+// conversion read 73% on mobile against the 40.56% CrazyGames report: not a
+// different numerator, a denominator that had the hard cases filtered out of it
+// before we ever counted.
+//
+// This is as early as a module can run. It still misses anyone who leaves before
+// main.js itself arrives - it is 18.5 kB gzipped, and it now downloads in parallel
+// with three.js (vite.config.ts), so what it brackets is essentially the whole of
+// the big download. keepalive on the request (analytics.ts) is what lets it
+// survive the navigation away that it exists to record.
+//
+// No track slug: the URL is known here, but so is nothing else, and the point of
+// this event is to be cheap and unconditional. Both pages fire it - the menu is a
+// visit to the game too, and CrazyGames counts it as one.
+trackEvent('arrive');
 
 async function init() {
   const params = new URLSearchParams(location.search);
@@ -52,6 +74,10 @@ async function init() {
   // only way back was editing localStorage by hand.
   if (import.meta.env.DEV && params.get('hints') === 'reset') {
     for (const pref of [hasDriftedPref, hasPausedPref, liftHintSeenPref]) pref.set(false);
+    // The visit clock too, or a tab that has already driven past the thresholds
+    // fires the lift and pause lessons in the first frame and the sequence can
+    // never be watched in order.
+    visitHintsFired.clear();
   }
 
   // Button-click and event sounds work on both the home page and in-game.
@@ -59,14 +85,18 @@ async function init() {
   setSfxMuted(sfxMutedPref.get()); // restore the SFX mute choice (home + game)
   setKeyAutoAccel(autoAccelPref.get()); // restore the PC auto-accelerate choice
 
-  // No track chosen yet: show the home/landing page (track select) and stop -
-  // the 3D game is only built once a track is picked (?track=<url>).
-  const track = selectedTrack();
+  // Which of the two pages this is. The 3D game is only built once a track is
+  // settled on (?track=<url>, or the first-visit drop below); otherwise it is the
+  // home/landing page and this returns before three.js is ever imported.
+  // A first-time visitor is dropped straight onto a track; everyone else gets the
+  // menu. 11.4% of arrivals were reaching the home page and leaving without ever
+  // opening a track, and gameplay conversion is scored on reaching gameplay - see
+  // firstVisitTrack for the measurements and for why the menu no longer has to be
+  // the front door.
+  const track = selectedTrack() ?? firstVisitTrack();
   if (!track) {
-    // Everyone lands here, first visit or hundredth. A first-time visitor used to
-    // be redirected onto a track so the game was the first thing they met, which
-    // meant the five tracks, their medal ladders and their boards were never
-    // shown to the one person who most needed to see there was a game here.
+    // Returning visitors only now. They have already been sold the game; picking
+    // where to race is what they opened it for.
     trackEvent('view_home');
     renderHome(TRACKS);
     hideLoading();
@@ -147,7 +177,7 @@ async function init() {
   // The trainer is a build asset, so it lands with the map - the first lap never
   // waits on the network to have an opponent.
   cgLoadingStart();
-  const [mapData, trainer] = await Promise.all([loadMap(MAP_URL), loadTrainer(MAP_URL)]);
+  const [mapData, trainer] = await Promise.all([loadMap(MAP_URL), loadTrainer(MAP_URL, track.trainerEaseMs)]);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x08114C);
@@ -292,21 +322,18 @@ async function init() {
   let hintedLap = -1;
   // True while the touch drift hint is up and hasn't been acted on yet.
   let driftHintUp = false;
-  // Seconds of actual driving on this track page, in ms: it only advances while a
-  // lap is running, so a player reading the pre-race board or sitting in the pause
-  // menu never ages towards a lesson they aren't in a position to use. Deliberately
-  // NOT reset by restartRace - a player who restarts has still spent that time
-  // learning the game, and resetting would hand a crash-and-restart beginner an
-  // endlessly deferred hint, which is the exact failure lap counting had.
-  let drivingMs = 0;
-  // Where the two clock-driven lessons land. Measured against the playtime view:
-  // the median play reaches gameplay for ~94s and the mean ~159s, so both of these
-  // fall inside a typical session, and they clear the drift hint (gone by ~13.5s)
-  // and each other with room to spare.
-  const LIFT_HINT_AT_MS = 25_000;
-  const PAUSE_HINT_AT_MS = 50_000;
-  let liftHinted = false;
-  let pauseHinted = false;
+  // Which lap each remaining lesson lands on. Laps, not a stopwatch: a lap is the
+  // unit the player is actually working in, and a crossing is a natural pause in
+  // the driving where a line of text can be read. The old clock fired mid-corner
+  // at whatever moment it happened to reach, which is the worst time to ask
+  // someone to read anything.
+  //
+  // Lap 2 for pause, lap 3 for lift-off, so they arrive one lesson at a time with
+  // a whole lap between them and neither lands on the standing start.
+  const PAUSE_HINT_LAP = 2;
+  const LIFT_HINT_LAP = 3;
+  let liftHinted = visitHintsFired.has('lift');
+  let pauseHinted = visitHintsFired.has('pause');
   let elapsedMs = 0;
   let paused = false;
   let bestMs: number | null = null;
@@ -353,16 +380,35 @@ async function init() {
     showPreRaceBoard();
   }
 
-  const ui = createUI(restartRace);
+  const ui = createUI(restartRace, () => togglePause(false));
+  // Dev-only handle on the UI, so callout and hint timing can be driven from the
+  // console without completing a lap. Tree-shaken out of the published build.
+  if (import.meta.env.DEV) (window as unknown as { __ui?: typeof ui }).__ui = ui;
 
   // The pause panel's way on to the next track. Tagged with where it goes, so
   // "did the nudge work?" is a query rather than a guess.
+  //
+  // Offered from the moment the track loads, not from lap 2. It used to wait for
+  // the first crossing, on the reasoning that an exit offered during a standing
+  // start invites someone to leave a track they have not actually played. That
+  // trades a real cost for a hypothetical one: it made the panel's contents change
+  // between one pause and the next, and it meant the one surface that says other
+  // tracks exist was missing for exactly the players most likely to be looking for
+  // a way out. Nobody leaves a track by accident - it is a tile you have to pick.
+  //
+  // nextTrack wraps (tracks.ts), so the last map's next is the first.
   const upNext = nextTrack(track);
-  ui.setNextTrack(upNext.name, () => {
-    trackEvent('next_track', trackSlug(upNext.url));
-    cgGameplayStop();
-    openTrack(upNext.url);
-  });
+  let nextTrackOffered = false;
+  function offerNextTrack() {
+    if (nextTrackOffered) return;
+    nextTrackOffered = true;
+    ui.setNextTrack(upNext, () => {
+      trackEvent('next_track', trackSlug(upNext.url));
+      cgGameplayStop();
+      openTrack(upNext.url);
+    });
+  }
+  offerNextTrack();
 
   // Professor Ice's standing lap is for someone who has never set a time here: on lap 1
   // a stored (flying) ghost would just vanish up the road, and a newcomer has
@@ -381,9 +427,16 @@ async function init() {
     if (inNewcomerWarmup() && trainer) {
       ghost.hide();
       rivalGhost.show(trainer.recording);
+      // The trainer is the one ghost that is not replayed as driven: an eased
+      // Professor Ice drives the same line more slowly (tracks.ts). Set on every
+      // show, and reset below for anyone else, because the pink cube is shared
+      // between the trainer and a real rival - leaving a rate behind would replay
+      // another player's lap at the trainer's easing and quote the wrong time.
+      rivalGhost.setRate(trainer.rate);
       shownRivalName = trainer.name;
       return;
     }
+    rivalGhost.setRate(1);
     if (bestRecording) ghost.show(bestRecording);
     else ghost.hide();
     if (rivalRecording) rivalGhost.show(rivalRecording);
@@ -399,15 +452,44 @@ async function init() {
   // it just doesn't hold the door any more. One expression, because several call
   // sites need it and a board that forgets it on a re-render (picking a rival
   // redraws it) un-greys itself for someone with no time yet.
-  const boardLocked = () => bestMs === null;
+  //
+  // RE-GATED on Professor Ice, 2026-08-13. It had been "have you set any time at
+  // all", which is what 6b1a546 reduced it to after the original trainer gate
+  // proved brutal: measured on the old trainers, a player could drive 7-10 laps
+  // and still be shut out a quarter of the time (74.4% cleared), and 4-6 laps
+  // cleared only 54.7%. That is a gate that punishes willingness, and removing it
+  // was right.
+  //
+  // What makes it viable now is that the trainers are 2s slower (tracks.ts). On
+  // the same population that reads 83.3% cleared at 4-6 laps and 93.0% at 7-10 -
+  // an apprenticeship rather than a wall, which is the property a gate has to have
+  // to be fair.
+  //
+  // The trainer !== null guard is not defensive noise: a track whose tutor asset
+  // is missing or fails to load has nothing to beat, and without this every player
+  // on it would be locked out permanently with no way to earn their way in.
+  const boardLocked = () => trainer !== null && !hasBeatenTrainer();
 
   // The board, in the HUD board's own corner, for as long as the cube is parked.
   // Rows with a stored lap can be clicked to watch it.
   function showPreRaceBoard() {
     if (raceState !== 'idle') return;
-    // Before the first lap the board is shown LOCKED rather than hidden. Hiding
-    // it taught a newcomer that the game has no competitive half at all - they
-    // left believing they had seen it. Greyed out, the same field is an invitation.
+    // Not before the player has driven at all. On a first-ever start the board can
+    // only be the locked one, so the first thing the game would say to a brand-new
+    // arrival is that they are not allowed in - before they have touched the
+    // controls, and on the metric CrazyGames scores us on. Measured, that audience
+    // is real: of players with a time, 1,818 (24%) drove exactly one lap, and only
+    // 15% of them clear the eased trainer. From the second start it has context -
+    // they have a time, they have seen Professor Ice, and "beat him to enter" is a
+    // target rather than a refusal.
+    //
+    // bestMs, not lapIndex: a returning player with a stored time gets the board
+    // on their first start of the session, which is right - they have driven here.
+    if (bestMs === null) return;
+    // Before beating the trainer the board is shown LOCKED rather than hidden.
+    // Hiding it taught a newcomer that the game has no competitive half at all -
+    // they left believing they had seen it. Greyed out, the same field is an
+    // invitation.
     void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
       if (raceState !== 'idle') return; // they started driving while it loaded
       // Through withPinnedRival like every other board: a fresh fetch marks the
@@ -483,6 +565,8 @@ async function init() {
     if (rivalPinned) return;
     const token = ++rivalToken;
     if (trainer && (timeMs === null || timeMs >= trainer.timeMs)) {
+      // Same easing as showGhosts, for the same shared pink cube.
+      rivalGhost.setRate(trainer.rate);
       racingTrainer = true;
       setRival(trainer.recording, trainer.name);
       return;
@@ -507,6 +591,7 @@ async function init() {
     // cube missing until lap 2.
     const pacedByTrainer = inNewcomerWarmup();
     if (!pacedByTrainer) {
+      rivalGhost.setRate(1); // a real rival's lap is replayed as they drove it
       if (rec) rivalGhost.show(rec);
       else rivalGhost.hide();
       shownRivalName = name;
@@ -517,6 +602,8 @@ async function init() {
 
   // True once the player's own best beats Professor Ice - they've graduated off
   // the trainer and know the track.
+  // A function declaration on purpose: boardLocked above is defined earlier and
+  // calls this, which hoisting allows and a const arrow would not.
   function hasBeatenTrainer(): boolean {
     return trainer !== null && bestMs !== null && bestMs < trainer.timeMs;
   }
@@ -592,6 +679,42 @@ async function init() {
   // moment the lap lands, because that count is taken against the new time and
   // never waits on submitRun reaching the server.
   let myRank: number | null = null;
+  // Where the player stood when this session began, so the medal screen can show
+  // what the session has been worth rather than only where they are now.
+  //
+  // sessionStorage, not a variable: opening a track is a page navigation, so a
+  // plain field would reset to "wherever they already are" every time they moved
+  // along the chain and every climb would read as zero. Per track, because a rank
+  // on one board says nothing about another.
+  //
+  // Captured on the FIRST rank this session sees, whatever it is - including the
+  // fieldSize+1 an unranked newcomer starts from, which is the honest answer to
+  // "where did you begin" for someone who began off the board entirely.
+  const START_RANK_KEY = `webcube.startRank.${MAP_URL}`;
+  function sessionStartRank(): number | null {
+    try {
+      const v = sessionStorage.getItem(START_RANK_KEY);
+      return v === null ? null : Number(v) || null;
+    } catch {
+      return null;
+    }
+  }
+  function noteStartRank(rank: number) {
+    try {
+      if (sessionStorage.getItem(START_RANK_KEY) === null) {
+        sessionStorage.setItem(START_RANK_KEY, String(rank));
+      }
+    } catch {
+      // No storage: the climb line simply never shows. It is a flourish.
+    }
+  }
+  // What the medal screen puts under the tier, or null when there is nothing to
+  // report - no start on record, or no ground gained since it.
+  function sessionClimb(): { from: number; to: number } | null {
+    const from = sessionStartRank();
+    if (from === null || myRank === null || from <= myRank) return null;
+    return { from, to: myRank };
+  }
   // How many players are on the board while we are not yet on it. Recovered from
   // the rows rather than plumbed through a return type: with no time the window is
   // the SLOWEST players, so the largest rank in it IS last place. It exists so a
@@ -610,6 +733,7 @@ async function init() {
       const marked = withPinnedRival(rows, true);
       ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked, boardLocked());
       myRank = rows.find((r) => r.isUser)?.rank ?? null;
+      if (myRank !== null) noteStartRank(myRank);
       // Only while unranked: once we hold a rank the window is centred on us and
       // its largest rank is whoever sits just below, not the size of the field.
       if (myRank === null) {
@@ -657,14 +781,74 @@ async function init() {
   // Then reconcile our best with the server (fixes local/server drift).
   void reconcileBest();
 
-  function togglePause() {
+  // `byPlayer` false is the name prompt pausing on the player's behalf so it can
+  // hand the keyboard to the nickname field. That must not count as having found
+  // pause: they didn't reach for it, they were taken there.
+  // Stop the world for the celebration without any of pause's meaning. It must not
+  // set hasPausedPref (the player has not found pause, so the lesson still owes
+  // them), must not log pause_open (that number is "who found the door", and this
+  // opened it for them), and must not show the panel yet - the medal comes first.
+  //
+  // cgGameplayStop, though: from CrazyGames' side the player genuinely is not
+  // driving, and their clock should agree with the screen.
+  // The best medal earned on this track that the player has not been shown yet,
+  // or null when they are square. Read from the stored tier rather than tracked in
+  // a variable so it survives the page load that changing track causes.
+  function unshownMedal(): MedalTier | null {
+    if (bestMs === null || !medalTargets) return null;
+    const held = medalFor(bestMs, medalTargets);
+    if (!held) return null;
+    const shown = medalShownPref.get(MAP_URL) as MedalTier | null;
+    const shownRank = shown ? MEDAL_ORDER.indexOf(shown) : -1;
+    return MEDAL_ORDER.indexOf(held) > shownRank ? held : null;
+  }
+
+  function markMedalShown(tier: MedalTier) {
+    medalShownPref.set(MAP_URL, tier);
+  }
+
+  function freezeForWin() {
+    if (paused) return;
+    paused = true;
+    cgGameplayStop();
+    music.setPaused(true);
+    sfx.setPaused(true);
+  }
+
+  // The hand-off. Everything togglePause does on the way in, minus the two things
+  // that would misreport how the panel got opened.
+  function openPauseForWin() {
+    topBar.setPaused(true);
+    document.body.classList.add('is-paused');
+    ui.showPause();
+    ui.setPauseMedals(medalTargets, bestMs);
+    // A pointer demonstrates the click. No added sentence and nothing dimmed: the
+    // board already carries its own pink line saying the rows are clickable, and
+    // the rest of the panel - the next track especially - is worth just as much
+    // to a player who has only now been let in.
+    ui.spotlightBoard(true);
+    void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
+      pauseBoardRows = rows;
+      // Unlocked by definition here - that is what just happened - so the rows
+      // are pickable, which is the entire point of stopping the game to say so.
+      ui.setPauseLeaderboard(withPinnedRival(rows), raceAgainst);
+    });
+  }
+
+  function togglePause(byPlayer = true) {
     paused = !paused;
-    if (paused) {
-      // Found it - the key, or the top bar button. Nothing pauses on the player's
-      // behalf any more (the name prompt was the last thing that did), so every
-      // pause that reaches here is one they reached for. The lesson is over.
+    if (paused && byPlayer) {
+      // Found it - the key, or the top bar button.
       hasPausedPref.set(true);
       ui.dismissHint('pause');
+      // Logged because pause is the only door to the rest of the game: the full
+      // board, the rival picker and the way to another track all live behind it,
+      // so "what share of players ever open it" is the number that says whether
+      // any of that is reachable in practice. Only a pause the PLAYER asked for -
+      // the name prompt's own pause would count players who never touched it.
+      // Fired on open, not on close, so it counts openings rather than round
+      // trips; the session id on the row is what turns those into people.
+      trackEvent('pause_open', trackSlug(MAP_URL));
     }
     // Every pause is a gameplay break now, lap in progress or not: gameplay runs
     // from the moment the track is up, so pausing at the start screen is as much
@@ -676,8 +860,31 @@ async function init() {
     // Drives the phone-only reveal of the minimap + standings over the overlay.
     document.body.classList.toggle('is-paused', paused);
     if (paused) {
+      // A medal earned since the last celebration gets its moment here, before the
+      // panel. The trainer win has its own immediate one; every medal after it -
+      // silver, gold, ice - is won mid-lap with the board hidden and nothing on
+      // screen to mark it, so pause is the first moment the game and the player
+      // are both looking at the same thing.
+      //
+      // Ahead of showPause rather than over it: the animation is a still moment on
+      // the track, and a panel already open behind it would be the interruption
+      // this exists instead of.
+      const owed = unshownMedal();
+      if (owed) {
+        markMedalShown(owed);
+        // Skippable from the first frame here, unlike the in-race win. The player
+        // pressed pause: they have asked for the panel, and holding it back while
+        // an animation finishes is the game ignoring an explicit request. In-race
+        // the delay earns its keep - a thumb still resting on the screen from the
+        // lap just finished would otherwise cut the celebration before it read.
+        ui.celebrateTrainerWin(owed, sessionClimb(), { skipAfterMs: 0 }, () => openPauseForWin());
+        return;
+      }
       ui.showPause();
       ui.setPauseMedals(medalTargets, bestMs);
+      // Back to the ordinary panel: the spotlight belongs to the moment the gate
+      // opened, not to every pause afterwards.
+      ui.spotlightBoard(false);
       // Fetched per pause so it reflects any run finished since the last one.
       // Same correction as the HUD: the pink row follows the chosen opponent.
       void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
@@ -695,14 +902,19 @@ async function init() {
   window.addEventListener('keydown', (e) => {
     // Hands off while the player is typing: the pause panel carries the nickname
     // field, and a game that swallows Space there refuses to let anyone be called
-    // "Ice Cube". P would have been eaten the same way; Escape doing nothing mid-
-    // word beats it closing the panel out from under the name being entered.
+    // "Ice Cube". P would have been eaten the same way, so nobody could be "Pip".
+    // The panel is not a dead end for it - its Continue button is the way out.
     const el = e.target as HTMLElement | null;
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-    // Esc or P, the two keys players actually try. Space used to pause and that
-    // was the wrong instinct to fight: it's the handbrake everywhere else, so it
-    // drifts now (input.ts) and only has to be stopped from scrolling the page.
-    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+    // P, and only P. Escape used to pause too, and it cannot: the game ships in an
+    // iframe on every portal, the fullscreen button belongs to the portal, and so
+    // Escape is the browser's way out of fullscreen - not something a page is
+    // allowed to preventDefault. One press did two things on itch, dropping the
+    // player out of fullscreen AND pausing underneath it. Space used to pause as
+    // well and that was the wrong instinct to fight: it's the handbrake
+    // everywhere else, so it drifts now (input.ts) and only has to be stopped
+    // from scrolling the page.
+    if (e.code === 'KeyP' && !e.repeat) {
       e.preventDefault();
       togglePause();
     }
@@ -738,6 +950,9 @@ async function init() {
     if (!paused) {
       if (raceState === 'idle' && (moveInput.forward !== 0 || moveInput.turn !== 0)) {
         raceState = 'running';
+        // The board is a lap result from here on: away for the lap, back at the
+        // crossing (ui.revealBoard below).
+        ui.hideBoardForLap();
         music.start();
         lapStep = 0;
         ghostRecorder.reset();
@@ -773,24 +988,6 @@ async function init() {
         ui.dismissHint('drift');
       }
 
-      // The remaining lessons go by the clock, not by lap count. Lap boundaries
-      // were the wrong trigger and backwards for the people they were written
-      // for: a beginner spends most of a session on lap 1, crashing and
-      // recovering, so gating on "finished two laps" meant the players who most
-      // needed to hear about lifting off and pausing were the ones who never got
-      // there. Time reaches everyone at the same point in their session.
-      if (raceState === 'running') {
-        drivingMs += delta * 1000;
-        if (!liftHinted && drivingMs >= LIFT_HINT_AT_MS) {
-          liftHinted = true;
-          ui.flashLiftHint();
-        }
-        if (!pauseHinted && drivingMs >= PAUSE_HINT_AT_MS) {
-          pauseHinted = true;
-          ui.flashPauseHint();
-        }
-      }
-
       // Physics only runs during a lap - while idle the cube stays exactly
       // where settleCube put it, so slopes can't pull it before the start.
       if (raceState === 'running') {
@@ -801,7 +998,14 @@ async function init() {
 
           // Wall hit sound fires once, on the frame contact begins; rubbing
           // along the wall keeps touchingWall true, so it won't repeat.
-          if (playerState.touchingWall && !prevTouchingWall) playSound('wall');
+          if (playerState.touchingWall && !prevTouchingWall) {
+            playSound('wall');
+            // Same edge, so it cannot buzz while grinding. Phones are 44% of
+            // players and most of them play muted, which left a wall hit with no
+            // feedback at all beyond the cube stopping. Absent on desktop and on
+            // iOS Safari, where it is simply undefined - hence the guard.
+            navigator.vibrate?.(8);
+          }
           prevTouchingWall = playerState.touchingWall;
 
           // Timer advances with physics steps, not render frames, so a
@@ -832,9 +1036,21 @@ async function init() {
             const lapMs = Math.round(elapsedMs - carryMs);
             const prevBest = bestMs;
             const isNewBest = prevBest === null || lapMs < prevBest;
+            // Captured BEFORE bestMs moves below, because the whole question is
+            // whether this lap is the one that crossed the line - not whether the
+            // player is past it now, which they will be for the rest of the game.
+            const wasLocked = boardLocked();
             // Advance before the PB handling below: a board redrawn here must
             // already show the flying trainer time, not lap 1's standing one.
             lapIndex++;
+            // It is announced again, further down this branch - but not the way it
+            // was. The old line fired on its own timer and told you to pause for
+            // the next map, which with the pause lesson and the name prompt asked
+            // a player to pause three separate times. What is there now takes the
+            // name prompt's slot instead of adding one, names the track, and on
+            // desktop goes straight there rather than pointing at pause again.
+            // The tile in the pause panel is still the considered version of the
+            // same offer; it just is no longer the only one.
             // Gate + banner: green on a new PB (or first lap), red when slower;
             // the banner shows the gap to the previous PB and any new medal.
             world.flashStartLine(isNewBest);
@@ -847,6 +1063,20 @@ async function init() {
                 newMedal = after;
             }
             ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest, newMedal);
+            // The board comes back for as long as the lap was worth. The dwell IS
+            // the time difference, per the design - a big swing earns a longer
+            // look at where it put you - but clamped at both ends, because the
+            // literal reading breaks at both: a 0.08s personal best would flash
+            // the board for 80ms, and a first lap eleven seconds off the pace
+            // would leave it parked over the road for the whole of the next one.
+            // The floor is what makes it readable, the cap is what keeps it a
+            // result rather than furniture.
+            //
+            // A first lap has no previous best to differ from, so it takes the
+            // middle of the range: it is the lap most players stop after, and the
+            // one where "there is a board and you are on it" is news.
+            const delta = prevBest === null ? null : Math.abs(lapMs - prevBest);
+            ui.revealBoard(delta === null ? 5000 : Math.min(8000, Math.max(3000, delta)));
             // Cheer a new best (or first lap); buzzer otherwise.
             playSound(isNewBest ? 'newBest' : 'lapFail');
             if (isNewBest) {
@@ -881,6 +1111,11 @@ async function init() {
                 if (rankAfter === null) return;
                 if (rankBefore !== null && rankAfter < rankBefore) ui.flashRankGain(rankBefore, rankAfter);
                 else if (isFirstLap) ui.flashRankGain(null, rankAfter);
+                // Immediately behind the rank line, because that line is what makes
+                // the offer make sense: it has just told them where they stand, and
+                // this asks whose name should be sitting there. Inside the same
+                // fetch callback so it can never arrive before the rank it follows.
+                ui.promptName();
               });
               // Only for a player who already carries a name: an unnamed one has
               // nothing to put in the sentence. They are not left with a silent
@@ -904,6 +1139,58 @@ async function init() {
             // a new PB above already redrew it) and name the stakes.
             if (lapIndex === 1 && !isNewBest) refreshLeaderboard();
             announceGoal();
+            // The lessons go last, after every one of this crossing's own messages
+            // has been queued above - the delta banner, the rank climb, the name
+            // prompt, the goal callout. armHint holds each lesson until the plate
+            // and the callout stack are both clear, so ordering them here is what
+            // makes "after the banner" mean it rather than leaving it to a race.
+            //
+            // Marked fired for the visit, not just for the page: openTrack is a
+            // navigation, so without this every track change would start the lap
+            // count over and replay both lessons from scratch.
+            if (lapIndex === PAUSE_HINT_LAP - 1 && !pauseHinted) {
+              pauseHinted = true;
+              visitHintsFired.add('pause');
+              ui.flashPauseHint();
+            }
+            if (lapIndex === LIFT_HINT_LAP - 1 && !liftHinted) {
+              liftHinted = true;
+              visitHintsFired.add('lift');
+              ui.flashLiftHint();
+            }
+            // The gate just opened. Last thing on the crossing, so the banner and
+            // the rank line have already gone up behind it and the celebration
+            // covers a screen that has finished saying everything else.
+            //
+            // Fires once by construction: boardLocked is false from here on, so
+            // wasLocked can never be true again this session. A player who beats
+            // the trainer on their FIRST lap gets it too - they have earned it in
+            // exactly the same way, and they are the ones with least idea that a
+            // board full of people to chase is what they just unlocked.
+            if (wasLocked && !boardLocked()) {
+              const won = medalTargets ? medalFor(lapMs, medalTargets) : null;
+              // Bronze IS the trainer time (tracks.ts), so beating him always
+              // earns at least bronze - but medalTargets can still be null on a
+              // track whose ladder is derived and whose fetch has not landed, and
+              // guessing a tier there would be worse than naming none.
+              if (won) {
+                trackEvent('trainer_beaten', trackSlug(MAP_URL), lapMs);
+                // Recorded as shown, so the pause-time replay below does not
+                // celebrate this same medal a second time thirty seconds later.
+                markMedalShown(won);
+                // Freeze immediately: the celebration is a still moment, and the
+                // cube coasting on underneath it would undercut that. Not
+                // togglePause - this is not the player asking, so it must not
+                // count as a pause_open or teach hasPausedPref.
+                freezeForWin();
+                ui.celebrateTrainerWin(won, sessionClimb(), {}, () => {
+                  // Straight into the panel, which is where the offer lives: the
+                  // board is unlocked and clickable now, Continue is under it and
+                  // the next track beside it.
+                  openPauseForWin();
+                });
+              }
+            }
           }
         }
         ui.setTime(elapsedMs);
@@ -927,7 +1214,7 @@ async function init() {
       ownA ? { x: ownA.x, z: ownA.z } : null,
       rivalA ? { x: rivalA.x, z: rivalA.z } : null
     );
-    updateCamera(camera, player, delta);
+    updateCamera(camera, player, delta, Math.hypot(playerState.vx, playerState.vz));
     // Tags are placed AFTER the camera moves, against freshly inverted camera
     // matrices - project() reads matrixWorldInverse, which the renderer only
     // refreshes as it draws. Placing them before the camera update projected

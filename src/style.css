@@ -123,7 +123,6 @@ textarea {
     inset var(--bevel) var(--bevel) 0 rgba(28, 80, 107, 0.7);
 }
 
-
 #app {
   position: fixed;
   inset: 0;
@@ -244,6 +243,37 @@ textarea {
   font-family: 'Stalinist One', system-ui, sans-serif;
 }
 
+/* The arrow and its word, on one line and vertically centred. Both jump buttons
+   in both boards share this - the pre-race board's .lb-jump and the pause
+   panel's .pause-board-jump - so the pair can never drift apart. */
+.lb-jump,
+.pause-board-jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Sized in em so the glyph tracks whatever font-size the button is given: these
+   two buttons are 11px in the corner board and larger in the pause panel, and a
+   fixed pixel arrow would be wrong in one of them. flex-shrink so the arrow keeps
+   its square while a long label is what gives on a narrow board. */
+.lb-jump svg,
+.pause-board-jump svg {
+  flex: 0 0 auto;
+  width: 1.25em;
+  height: 1.25em;
+}
+
+/* The label is what truncates - "Your time" in a 184px touch board. */
+.lb-jump span,
+.pause-board-jump span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Only rows with a stored lap behind them; the trainer and an unraced own-row
    are not clickable, so they must not look it. */
 .lb-row.pickable {
@@ -265,7 +295,6 @@ textarea {
   border-left-color: transparent;
   background: none;
 }
-
 
 .lb-row {
   display: grid;
@@ -341,7 +370,6 @@ textarea {
   margin-bottom: 6px;
 }
 
-
 /* The player's own row: blue, matching their ghost. Warm was tried twice and
    rejected here - gold collides with the gold medal chip in this very panel, and
    amber at hue 30deg sits between bronze (22) and gold (42) and reads as both.
@@ -410,66 +438,157 @@ textarea {
   color: #ff9ecb;
 }
 
-/* Lap-finish banner: delta vs the previous PB, centered at the top, fading in
-   and out. Green when faster, red when slower. */
-/* Near the eye, not in the corner: at the top these were simply never read.
-   The horizon sits around 54% of the height, so both this and .chase-hint land
-   on sky rather than on the road being steered over. Kept apart vertically
-   because a lap boundary fires both at once (flashLapDelta then announceGoal). */
-.lap-banner {
+/* Every message that floats over the middle of the screen, in one column.
+   Near the eye, not in the corner: at the top these were simply never read.
+   The horizon sits around 54% of the height, so the stack is hung from its BOTTOM
+   just above that and grows upward into sky - a message that gains a line (the
+   rank climb) or wraps (the long Professor Ice goal) never grows down onto the
+   road being steered over.
+   Stacking is the point. These used to be pinned to their own percentages, 40%
+   and 50%, which held only while both stayed one line: a lap boundary fires both
+   at once (flashLapDelta then announceGoal), and once the banner carried a rank
+   line the 10% of height between the anchors ran out below ~535px tall. Two
+   siblings in a column cannot overlap at any viewport size. */
+.callouts {
   position: absolute;
-  /* Sits directly above the centred .chase-hint: a lap boundary fires both
-     (flashLapDelta then announceGoal), so the pair straddles the middle. */
-  top: 40%;
+  /* Hung from its BOTTOM so a message that gains a line grows upward into sky
+     rather than down onto the road. Raised from 48%: with the dodge removed the
+     stack sits where this says. What made the name prompt read as "in the way" was
+     never this number - it was the dodge that measured the controls plate and
+     stranded the stack 388px down the screen, on the road, for the rest of the
+     session. With that gone this is already clear of the horizon; 49% buys a
+     little more sky without reaching the board.
+     It cannot go much higher on a narrow window: the in-race board hangs under the
+     timer on the right and the stack is centred, so above roughly a third of the
+     height the two share pixels - measured, 54% put the prompt straight through
+     it. */
+  /* Top of the screen, not the middle. The middle is where the cube is - and it is
+     not at a fixed height there, because these tracks climb and fall and the chase
+     cam follows, so the cube rides up and down the frame. Anything centred sits on
+     it eventually, which is what "above the horizon" failed to prevent: the sky is
+     only reliably empty at the very top.
+     92px clears the timer (48px type at top:16px). Anchored by the top so a
+     message that gains a line grows DOWN into that empty band rather than up into
+     the timer. */
+  top: 92px;
+  bottom: auto;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  /* Stops short of the standings. The board is 240px wide at a 16px inset, and
+     this is centred, so clearing it means half the width can only reach to
+     (100vw/2 - 272px) - i.e. a full width of 100vw - 544px. Floored, because on a
+     window narrow enough for that to go negative the board already owns a third of
+     the screen and a legible message is worth more than the last few pixels. */
+  max-width: min(640px, max(320px, calc(100vw - 544px)));
+  pointer-events: none;
+}
+
+/* Lap-finish banner: delta vs the previous PB, green when faster, red when
+   slower. Positioned by .callouts now - only its own look lives here. */
+.lap-banner {
   padding: 8px 24px;
   border-radius: 0;
   background: rgba(0, 0, 0, 0.55);
   font-variant-numeric: tabular-nums;
   font-size: 28px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-  opacity: 0;
-  transition: opacity 0.25s ease;
-  pointer-events: none;
-}
-
-.lap-banner.show {
-  opacity: 1;
 }
 
 /* Race-start goal callout, colored to match the ghost it points at. */
-/* Dead centre - the horizon sits near 54%, so this lands on sky, not on the
-   road being steered over. */
 .chase-hint {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
   padding: 6px 18px;
   border-radius: 0;
   background: rgba(0, 0, 0, 0.55);
   font-size: 17px;
   /* The longest of these ("Warm-up: try to beat Professor Ice") runs well past the
      rival line, so it must wrap rather than run off both screen edges. */
-  max-width: min(90vw, 640px);
+  max-width: 100%;
   text-align: center;
   text-wrap: balance;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+/* One message at a time, on every device. The plate and the stack are anchored
+   from opposite edges, so no fixed pair of offsets keeps them apart at every
+   screen size - and the alternative, measuring the plate and moving the stack
+   below it, is what used to strand messages down on the road. The plate yields
+   for the few seconds a lap's own callouts are up, then comes back to finish.
+   visibility, not display, so nothing reflows underneath it. */
+body.callout-up .controls-hint {
+  visibility: hidden;
+}
+
+/* Hidden members leave the column entirely rather than holding a slot: with
+   `display: none` the flex gap collapses too, so one message alone sits where one
+   message should, not offset by the space a silent sibling reserved.
+   The fades are progressive enhancement. `display` in transition-property is
+   inert in browsers that can't animate it, `transition-behavior` and
+   @starting-style are ignored outright there, and the result is an instant
+   show/hide - which is exactly what the simpler alternative would have given. */
+.lap-banner,
+.chase-hint,
+.name-prompt {
+  display: none;
   opacity: 0;
-  transition: opacity 0.25s ease;
+  transition-property: opacity, display;
+  transition-duration: 0.25s;
+  transition-timing-function: ease;
+  transition-behavior: allow-discrete;
   pointer-events: none;
 }
 
-.chase-hint.show {
+.lap-banner.show,
+.chase-hint.show,
+.name-prompt.show {
+  display: block;
   opacity: 1;
 }
 
-/* Set by ui.ts when the line has to clear the controls plate: it hangs from a
-   measured pixel top then, so the vertical half it is centred on would put it
-   back under the panel it just cleared. */
-.chase-hint.under-hint {
-  transform: translateX(-50%);
+/* Only `display` belongs on .show. Everything shaping the box stays on the base
+   rule: `display` is transitioned discretely (allow-discrete), so it is still
+   holding `flex` for 250ms after .show is removed - while any layout property that
+   lived on .show has already snapped back. Putting flex-direction there meant the
+   column became a ROW mid-fade and the prompt visibly reflowed 257x91 -> 265x84,
+   a wider, shorter box flashing as it left. */
+.name-prompt.show {
+  display: flex;
+}
+
+@starting-style {
+  .lap-banner.show,
+  .chase-hint.show,
+  .name-prompt.show {
+    opacity: 0;
+  }
+}
+
+/* Positioned by .callouts like its siblings - only its own look lives here.
+   The text sits above the button rather than beside it, so the offer reads as one
+   thing rather than a sentence with a control loose next to it. */
+.name-prompt {
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 2px solid rgba(111, 191, 216, 0.55);
+  color: #dceefb;
+  font-size: 15px;
+  text-align: center;
+  text-wrap: balance;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+/* The button is the one thing in the stack that must be clickable - .callouts is
+   pointer-events: none so nothing else steals a click meant for the road. */
+.name-prompt .pause-action {
+  pointer-events: auto;
+  width: auto;
+  padding: 8px 20px;
 }
 
 .chase-hint.rival {
@@ -664,17 +783,33 @@ textarea {
    the screen: the middle is the road. Each label is capped to its own half and
    wraps rather than crossing into the other one - at 18px "Hold this side to
    drift" is wider than a portrait phone's half. */
-/* Two phases, never both at once. Before the lap: the steering label alone, no
-   shading, so the leaderboard beside it is plainly a panel you can scroll and
-   tap. After the lights: the steering label goes and the drift half darkens and
-   names itself until the player first drifts (ui.ts). */
-.controls-hint.phase-steer .touch-drift,
-.controls-hint.phase-drift .touch-steer {
+/* One touch label per phase, never two at once. Written as hide-all-then-show-one
+   rather than the old "hide the other one": the pairwise version grows as the
+   square of the lesson count and would silently show two labels the moment
+   another was added. */
+.touch-steer,
+.touch-drift,
+.touch-lift {
   display: none;
 }
 
-.controls-hint.phase-steer::before {
+.controls-hint.phase-steer .touch-steer,
+.controls-hint.phase-drift .touch-drift,
+.controls-hint.phase-lift .touch-lift {
+  display: block;
+}
+
+/* The shaded half belongs to the drift lesson ALONE. It used to be hidden only in
+   phase-steer, which was the same thing while drift was the only other phase - but
+   with lift added it would darken half the road while telling you about the
+   throttle, and that shading means "hold this side". Inverted so new phases can
+   never inherit it. */
+.controls-hint::before {
   display: none;
+}
+
+.controls-hint.phase-drift::before {
+  display: block;
 }
 
 /* PC, mid-lap: the same plate cut down to the one lesson still outstanding. The
@@ -743,11 +878,66 @@ textarea {
    steer label took three, so the pair never matched and neither read as a
    phrase. An explicit break gives both the same two-line shape at every size. */
 .touch-steer,
-.touch-drift {
+.touch-drift,
+.touch-lift {
   position: absolute;
+  /* The one band on a touch screen that is nobody else's: clear of the parked
+     joystick below and the timer above. (It also used to have to clear the
+     REVERSE pad in the bottom-right corner; that control is gone, so there is
+     more room down there than this number claims.)
+     .controls-hint is pointer-events: none, and these inherit it, so none of this
+     can swallow a steer or a drift. */
   bottom: 172px;
   text-align: center;
   line-height: 1.25;
+  /* The name prompt's plate, so every message a phone shows is the same object:
+     dark panel, ice-blue edge, off-white text. These used to be bare white words
+     lying directly on the road, which read as part of the scene rather than as
+     something the game was saying.
+     A plate around the WORDS, not around the box. Each of these is absolutely
+     positioned and sized by its left/right pair - half the screen for drift, all
+     of it for lift - so a background on the box itself paints a panel across the
+     whole road.
+     max-content, NOT fit-content: on these abs-positioned boxes fit-content came
+     out incoherent, collapsing drift to its longest WORD (a 97px column five lines
+     tall) while leaving lift stretched edge to edge. max-content means "as wide as
+     the longest authored line", which is the shape these labels are written for,
+     and the max-widths below are what rein it back in. */
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+  box-sizing: border-box;
+  /* Tighter sides than the name prompt's 18px: that plate has the whole screen to
+     sit in, these have half of it, and the difference is whether "Hold this side"
+     fits its half or wraps. */
+  padding: 10px 12px;
+  /* Capped at the name prompt's own 15px, where it used to run to 18px. The plate
+     costs 28px of width these labels never had to pay for as bare text, and on a
+     375px phone that was the whole margin: at 18px "Use joystick" no longer fit
+     its own line and broke into three. Still scales down on narrower screens. */
+  font-size: clamp(11px, min(2.2vh, 3.1vw), 15px);
+  background: rgba(0, 0, 0, 0.72);
+  border: 2px solid rgba(111, 191, 216, 0.55);
+  color: #dceefb;
+  /* NOT text-wrap: balance, which the name prompt uses. Balance picks a narrower
+     line length to even the lines out, and against a fit-content box that becomes
+     circular - the box shrinks to the balanced width, which lets balance shrink it
+     again. It stacked "Hold this side to drift" into five one-word lines. The
+     labels are authored with their own <br> anyway, so there is nothing to
+     balance: they already have the shape they want. */
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+/* Full width, unlike the two half-screen labels: in its phase neither the steer
+   nor the drift label is on screen, so there is no half to stay inside. */
+.touch-lift {
+  left: 0;
+  right: 0;
+  /* A gutter, so the longest of the three doesn't run its border into both screen
+     edges. Percentages here resolve against .controls-hint, which is inset: 0 on
+     touch and therefore the viewport - NOT against the gap between left and right,
+     which is the trap that let this one span the full width. */
+  max-width: calc(100% - 24px);
 }
 
 /* Centred over the parked ring (96px in), and narrow enough that it wraps onto
@@ -757,6 +947,12 @@ textarea {
 .touch-steer {
   left: 96px;
   transform: translateX(-50%);
+  /* Twice the distance to the screen edge, less a gutter, because the box is
+     centred on that distance: any wider and half of it hangs off. Invisible while
+     these were bare words - text overhanging an edge just looks like text - but
+     the plate has a left border, and a border sitting on the screen edge reads as
+     clipped even when every pixel of it is there. */
+  max-width: calc(2 * (96px + var(--safe-l, 0px) - 6px));
 }
 
 /* Spans the drift half and centres its text inside it, rather than sitting at
@@ -765,6 +961,9 @@ textarea {
    is a quarter of the screen, which is what stacked "Hold this side to drift"
    into five one-word lines on a phone. */
 .touch-drift {
+  /* Half the screen less a gutter - same percentage trap as .touch-lift: without
+     this the plate was sized against the full width and hung 1px off the edge. */
+  max-width: calc(50% - 12px);
   left: 50%;
   right: 0;
 }
@@ -822,6 +1021,28 @@ body.is-paused .controls-hint {
   pointer-events: auto;
 }
 
+/* The overlay stops at the bottom of what you can actually SEE.
+   #app is position: fixed; inset: 0, and on iOS Safari a fixed box is laid out
+   against the LARGE viewport - the one measured with the toolbars hidden. On an
+   iPhone 13 mini that is ~712pt while only ~629pt is on screen, so the panel ran
+   83pt behind Safari's bottom bar. Being a centred column, it put half of that
+   overshoot under the bar: the Continue button, every time, on a panel that fit
+   perfectly in any desktop window the same size.
+   dvh is the dynamic viewport - it tracks the toolbars as they come and go. The
+   vh line above it is the fallback for browsers without dvh, where the two are
+   the same thing anyway. Anchored to the top because that is the edge iOS never
+   covers; the bars are at the bottom. */
+.pause {
+  bottom: auto;
+  /* border-box, or the touch padding (56px of it at the top, for the button bar)
+     is added ON TOP of the viewport height and the panel overshoots by exactly
+     the amount this rule exists to remove. There is no global box-sizing reset in
+     this sheet - every rule that needs it says so. */
+  box-sizing: border-box;
+  height: 100vh;
+  height: 100dvh;
+}
+
 /* The medal ladder above the board: each tier's target time, dimmed until the
    player's best clears it. */
 /* The strip and the board share one width, so the ladder reads as the board's
@@ -829,6 +1050,9 @@ body.is-paused .controls-hint {
    keeps both edges aligned whether a track has three tiers or four. */
 .pause {
   --pause-panel-w: min(520px, 92vw);
+  /* The next-map tile's width, named because the layout needs it twice: once for
+     the tile and once for the empty column mirroring it on the other side. */
+  --pause-tile-w: 168px;
 }
 
 .pause-medals {
@@ -874,7 +1098,6 @@ body.is-paused .controls-hint {
 .pause-medal.earned .pause-medal-time {
   color: #6cff9e;
 }
-
 
 /* Full-strength swatch either way: the fill (earned) vs outline (unearned)
    distinction does the work, so an unearned medal is still clearly its colour. */
@@ -976,6 +1199,28 @@ body.is-paused .leaderboard {
    of it. Keyed on WIDTH, not pointer: a small desktop embed is just as tight as
    a phone, and `pointer: coarse` would miss it entirely. */
 @media (max-width: 620px) {
+  /* 92vw put the board edge to edge - 345px on a 375px phone - against a 280px
+     Continue button and a narrower name field above it. Nothing was clipped, but
+     the widest thing in the column was also the only one touching both screen
+     edges, so it read as the panel and everything else as loose parts, and the
+     rows themselves were mostly the gap between a short name and its time. */
+  .pause {
+    --pause-panel-w: min(520px, 80vw);
+    /* Stacked, the tile is pure height, and height is the one thing a phone has
+       none of: at 168px it was the second-tallest item in the column after the
+       board and it pushed Continue off the bottom. */
+    --pause-tile-w: 140px;
+  }
+
+  /* The tile's own type has to come down with it. .track-name reserves two lines
+     at 16px so the landing page's six tiles stay the same height; inside a 140px
+     square that reservation is most of the tile, and .track-thumb - which yields
+     to the labels by design - was squeezed to nothing. The circuit IS the offer,
+     so it is the one part that cannot be the thing that gives. */
+  .pause-next-track .track-name {
+    font-size: 12px;
+  }
+
   /* The board is in normal flow at every size now, so it only needs to give up
      a little text size here; letting the overlay scroll keeps the heading, the
      medals and the board from ever colliding on a short window. */
@@ -1008,15 +1253,56 @@ body.is-paused .leaderboard {
   body.is-paused .timer {
     display: none;
   }
+
+  /* Every row in this column has to pay for itself on a landscape phone: the
+     gaps alone were costing 80px of a 375px-tall screen, more than either
+     button is tall. Halving them buys back more than a whole button's height.
+     sizeToVisibleRows reads the gap from computed style rather than assuming
+     it, so the board absorbs whatever this frees up. */
+  .pause {
+    gap: 8px;
+  }
+
+  /* The middle row pays the same tax, and .pause-standings inherits it. */
+  .pause-middle {
+    gap: 8px;
+  }
+
+  /* Insurance for the heights even that can't save. The board floors at two
+     rows, so past a certain point the column cannot shrink any further and the
+     last thing in it - the next-track button - lands off the bottom with no way
+     to reach it. This is the same escape hatch the narrow query below already
+     had; it was only ever gated on the wrong axis, and a short landscape phone
+     is far wider than 620px. */
+  body.is-paused .pause {
+    overflow-y: auto;
+    /* `safe` keeps the top reachable once the stack is taller than the screen. */
+    justify-content: safe center;
+  }
 }
 
 /* Name editor in the pause overlay - same width as the actions it sits above.
    Rubik Dirt, not the UI font: you are typing the name that will appear in the
    boards, so it should be shown in the face the boards render it in. */
+/* The row owns the width the input used to own, and the input flexes inside it.
+   Done that way round so the field plus its button occupy exactly the footprint
+   the bare field did - every breakpoint tuned against 280/220px still holds, and
+   nothing further down the panel moves. */
+.pause-name-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 280px;
+}
+
 .pause-name-input {
   font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
   font-size: 14px;
-  width: 280px;
+  /* flex, not a width: the row is the thing with a size now. min-width overrides
+     the intrinsic minimum an input carries, which would otherwise refuse to
+     shrink and push the button out of the row on the narrowest phones. */
+  flex: 1;
+  min-width: 0;
   box-sizing: border-box;
   padding: 10px 16px;
   color: #0c2c3a;
@@ -1033,28 +1319,178 @@ body.is-paused .leaderboard {
   color: rgba(12, 44, 58, 0.6);
 }
 
-/* The way on to another track, under the board. Full ice-button treatment, not a
-   quiet link: 87% of players never left the track they landed on, and a nudge
-   that reads as chrome would keep it that way. Sized to the name field above it
-   so the panel keeps one column rather than three widths. */
-.pause-next-track {
-  /* The display face, not the board's Rubik Dirt: this is a destination, and it
-     reads as one of the game's own buttons rather than another row of data. */
-  font-family: 'Stalinist One', system-ui, sans-serif;
-  /* Never squeezed: it's the last item in the pause column, so on a short embed
-     it was the one that shrank to absorb the overflow and got its own label
-     sliced in half. The board above it is what yields - it already sizes itself
-     to the room left over, and losing a row costs nothing. */
+/* Matches the field's height by stretching with it rather than by repeating its
+   padding, so the two stay level if either is retuned. */
+.pause-name-done {
   flex: 0 0 auto;
-  width: 280px;
+  width: auto;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+/* Back into the race, above the way out of it. Shares every dimension with
+   .pause-next-track below so the foot of the panel is one column of one width
+   rather than two buttons that happen to be stacked. */
+.pause-continue {
+  /* Glyph then label, centred as a pair - same shape as the board's jump buttons
+     and the top bar's resume icon, which this duplicates the job of. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: 'Stalinist One', system-ui, sans-serif;
+  /* Never squeezed, for the same reason as the button under it: the board is
+     what yields when the panel runs out of room on a short embed. */
+  flex: 0 0 auto;
+  /* Wider and taller than the 280px stack around it. It is the way OUT of the
+     panel and the only control here everyone uses every time - the name field and
+     the next-track tile are both optional, and this was the same size as them. */
+  width: min(340px, 86vw);
   box-sizing: border-box;
-  padding: 10px 12px;
-  font-size: 11px;
+  padding: 15px 14px;
+  font-size: 14px;
   white-space: nowrap;
+}
+
+/* Board and next-map tile, side by side. `center` is what puts the tile level
+   with the middle of the standings however many rows they run to. `stretch`
+   would have been the lazier read of "beside the board" and is wrong: the tile
+   is square (aspect-ratio: 1 on .track-item), so stretching it to a ten-row
+   board would make it enormous. */
+.pause-middle {
+  display: grid;
+  /* THREE columns for two things. The middle one holds the strip and the board;
+     the third holds the tile; the first is empty and exists only to be the same
+     width as the third.
+     Without that mirror the grid centres board-plus-tile as one block, which
+     pushes the board off the panel's centre line - measured, 90px left of it -
+     while the name field and the Continue button stay centred on the screen. The
+     panel then has two axes and reads as though the pieces belong to different
+     layouts. The empty column buys the symmetry back: the board sits on the same
+     centre as everything above and below it, and the tile hangs off its side.
+     minmax lets the mirror collapse first on a window too narrow to afford it,
+     which degrades to a slightly off-centre board rather than an overflow. */
+  grid-template-columns: minmax(0, var(--pause-tile-w)) auto var(--pause-tile-w);
+  grid-template-rows: auto auto;
+  justify-content: center;
+  align-items: center;
+  /* Rows stay tight - that gap is the strip sitting on its board. The columns get
+     room to breathe: at 12px the tile looked stuck to the board's frame, like a
+     panel of it rather than the separate offer it is. The mirror column matches
+     whatever this is, so widening it costs symmetry nothing. */
+  row-gap: 12px;
+  column-gap: 32px;
+}
+
+/* Strip above board, both in the middle column: same width, same centre line. */
+.pause-medals {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.pause-board {
+  grid-column: 2;
+  grid-row: 2;
+  /* The board is what yields when the panel runs short - it holds the rows. */
+  min-height: 0;
+}
+
+/* The way on to another track. Full track tile, not a button with a name on it:
+   87% of players never left the track they landed on, and a line of text asking
+   them to recognise a name they have never seen was never going to move that.
+   The tile draws the circuit, so the offer shows what you would be driving. */
+.pause-next-track {
+  /* Third column, board's row: the row is what centres it on the standings rather
+     than on the strip-and-standings block, which sits ~20px higher. */
+  grid-column: 3;
+  grid-row: 2;
+  /* Fixed rather than flexible: the tile is square, so any width the grid talked
+     it into would be a height too, and height is the scarce thing in this panel.
+     Close to the width a landing-page tile gets at three columns, which is the
+     size the thumbnail and the medal strip inside it were drawn for. */
+  width: var(--pause-tile-w);
+  /* Caption above the tile. 6px read as the label being part of the tile's frame
+     rather than a heading for it - measured, it sat closer to the tile than the
+     tile's own border is thick. The landscape block below puts it back to 6, where
+     height is scarce enough that 4px is worth more than the distinction. */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Says what the tile is for. Plain white text, deliberately not an ice-button
+   label or a plate: it is a heading for the thing underneath, and anything with
+   a frame would read as a second control stacked on the first. */
+.pause-next-label {
+  /* Scaled rather than fixed, and by the smaller of the two axes: it captions a
+     tile whose own width follows the viewport, so a fixed size read as a footnote
+     on a desktop and crowded the tile on a phone. Floored at 13px, which is the
+     smallest this face stays legible over a moving background. */
+  font-size: clamp(13px, min(2vh, 3.6vw), 18px);
+  letter-spacing: 0.06em;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+/* Beats .track-item's own `width: auto` + grid sizing from the landing page. */
+.pause-next-track .track-item {
+  width: 100%;
 }
 
 .pause-next-track.hidden {
   display: none;
+}
+
+/* Tracks the label's size, like the jump buttons' arrows. Slightly larger than
+   theirs because this label is the 11px display face and a 1.25em glyph beside
+   it disappeared. */
+.pause-continue svg {
+  flex: 0 0 auto;
+  width: 1.5em;
+  height: 1.5em;
+}
+
+/* The side-by-side layout costs the board's 520px plus the tile twice over - once
+   for the tile, once for the mirror that keeps the board centred - and 920px is
+   where that stops fitting. Below it the tile goes under the board instead of
+   squeezing: the alternative is watching the mirror collapse, which slides the
+   board off-centre by however much is missing and leaves the tile flush against
+   the screen edge. Stacking keeps the board on the centre line at EVERY width,
+   which is the whole point of the mirror in the first place.
+   Not on a SHORT window though. A landscape phone is narrow and short at once,
+   and there height is the scarce thing: stacking would add the tile's 168px to a
+   column that already has to fit inside 375px. Those keep the pair side by side
+   and wear the off-centre board, which is the cheaper fault when the alternative
+   is a panel you have to scroll to leave. */
+@media (max-width: 920px) and (min-height: 561px) {
+  .pause-middle {
+    /* One column, no mirror: with the tile below the board there is nothing to
+       balance, and an empty column would only shove the board off-centre in the
+       opposite direction. */
+    grid-template-columns: auto;
+    grid-template-rows: auto auto auto;
+  }
+
+  .pause-medals,
+  .pause-board {
+    grid-column: 1;
+  }
+
+  .pause-next-track {
+    grid-column: 1;
+    grid-row: 3;
+    /* The column is as wide as the board, and the tile is a fixed width, so
+       without this it sits against the board's left edge instead of under it. */
+    justify-self: center;
+    /* Stacked, the tile inherits the 12px row-gap that was written for the strip
+       sitting ON its board - deliberately tight, and wrong for this, which is a
+       separate offer rather than a header. Measured at 375x812 it left 10px
+       between the tile and Continue while 212px of panel went unused below them,
+       so the crowding was never a shortage of room. Margin rather than a bigger
+       row-gap: the gap is shared with the strip, which should stay tight. */
+    margin: 10px 0 4px;
+  }
 }
 
 .pause-name-input:focus {
@@ -1062,8 +1498,6 @@ body.is-paused .leaderboard {
 
   background: #e5faff;
 }
-
-
 
 
 
@@ -1106,6 +1540,30 @@ body.is-paused .leaderboard {
    just opacity) so the icons don't reserve dead space mid-lap. The negative
    margin cancels .top-bar's gap while collapsed, which would otherwise leave a
    hole beside the pause button. */
+/* The pause button collapses on the same curve the others expand on, so the set
+   reads as one movement: the pause icon folds away to the left as restart,
+   settings and home slide in to take the corner. Animating max-width rather than
+   display keeps it a transition instead of a jump; the negative margin swallows
+   the bar's 8px gap so the three end up flush in the corner rather than indented
+   by the width of a button that is no longer there. */
+.top-bar-pause {
+  overflow: hidden;
+  max-width: 52px;
+  transition: max-width 220ms ease-out, opacity 140ms ease-out, margin-right 220ms ease-out;
+}
+
+.top-bar-pause.stowed {
+  /* min-width beats max-width in the cascade, so .pause-btn's 52px floor has to
+     go or the button never collapses at all. */
+  min-width: 0;
+  max-width: 0;
+  margin-right: -8px;
+  padding-left: 0;
+  padding-right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .top-bar-extra {
   display: flex;
   gap: 8px;
@@ -1134,22 +1592,13 @@ body.is-paused .leaderboard {
   line-height: 1;
 }
 
+/* Dimmed, but no longer slashed. The red diagonal that used to be drawn here
+   (a ::before, since .ice-btn owns ::after for the bevel) existed because both
+   audio rows shared one glyph and needed something to say "off". Each row now has
+   its own off artwork - a muted speaker, and an X - so the slash would be a
+   second "off" painted across the first. */
 .audio-btn.muted {
   opacity: 0.65;
-}
-
-/* ::before, not ::after - .ice-btn owns ::after for the bevel. */
-.audio-btn.muted::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 1;
-  width: 132%;
-  height: 3px;
-  background: #d24b4b;
-  transform: translate(-50%, -50%) rotate(-45deg);
-  pointer-events: none;
 }
 
 /* Photo mode (?photo=1): hide every overlay so only the 3D render is visible,
@@ -1344,16 +1793,20 @@ body.photo-mode #loading {
 }
 
 /* Smaller than the HUD icon buttons - it's a dismiss, not a primary action. */
+/* Matched to the audio toggles directly beneath it. It used to be a size of its
+   own - 36px against their 44px - which read as a stray element rather than the
+   top of the same column of controls, and now that it carries the same cancel
+   glyph as the sound-effects toggle the mismatch was doubly obvious. */
 .settings-close {
-  --bevel: 3px;
-  min-width: 36px;
-  padding: 7px;
+  --bevel: 4px;
+  min-width: 44px;
+  padding: 9px;
   flex: none;
 }
 
 .settings-close svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 
 /* Privacy link in the home footer: a plain text link, not an ice tile. */
@@ -1559,7 +2012,12 @@ body.photo-mode #loading {
      made every row 30.5px tall no matter how little height the panel had left -
      a floor no flex rule can get under, so the medal footer fell off the bottom. */
   line-height: 1.2;
-  padding: 2px 6px;
+  /* 1px, not 2. The panel has to hold ten rows, the player's own row pinned under
+     them and the medal strip, and at 2px the ten alone overshot by a handful of
+     pixels and scrolled the tenth place out of sight. A pixel top and bottom is
+     20px back across the list - enough, and it costs nothing legible, where
+     taking it out of the font would. */
+  padding: 1px 6px;
   color: rgba(255, 255, 255, 0.85);
   border-left: 3px solid transparent;
   border-bottom: 1px solid rgba(111, 191, 216, 0.12);
@@ -1614,11 +2072,18 @@ body.photo-mode #loading {
 
 /* The ladder is a plain column, and a fixed one: the board rows above it share
    whatever height it leaves, so the medals sit against the bottom of the panel
-   rather than floating wherever ten stretched rows happen to end. */
+   rather than floating wherever ten stretched rows happen to end.
+   A sibling of .tov-rows, not a child of it. Inside the scroll box the medals
+   were only on screen when the rows left room for them - and ten rows carry a
+   min-height each, so on any panel short enough for them to reach it the box
+   scrolled and the ladder went under the fold. `0 1 auto` rather than `0 0 auto`:
+   it should not shrink while there is anything else to give, but on a panel too
+   short for even the ladder, compressing beats being clipped by the frame's
+   overflow: hidden. */
 .tov-ladder {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
 }
 
 /* Under a board it's a footer, so it gets a rule to sit beneath and tighter rows -
@@ -1629,14 +2094,71 @@ body.photo-mode #loading {
   border-top: 1px solid rgba(111, 191, 216, 0.25);
 }
 
+/* Your own row, pinned between the scrolling ten and the medal strip. Empty and
+   zero-height when you are already in the top ten, so it costs nothing then. */
+.tov-pinned {
+  flex: 0 0 auto;
+}
+
+/* The footer's horizontal form: one row of tier chips rather than four stacked
+   rows. Same object as the pause panel's .pause-medals, and the reason it exists
+   is height - see ladderHtml. */
+.tov-strip {
+  flex-direction: row;
+  gap: 4px;
+}
+
+.tov-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 2px;
+  /* Unwon tiers are targets, not results: dimmed, like .tov-goal was. */
+  opacity: 0.65;
+  background: rgba(0, 0, 0, 0.72);
+  /* No border. Four of them side by side in a 210px strip put eight vertical
+     rules across it, which read as a table rather than a row of chips - and the
+     2px each was width the times needed. The background alone separates them. */
+  image-rendering: pixelated;
+  /* A hard stop: whatever the font metrics do on a given device, a long time can
+     clip rather than paint across the chip beside it. */
+  overflow: hidden;
+}
+
+.tov-chip.won {
+  opacity: 1;
+}
+
+.tov-chip .medal {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+}
+
+.tov-chip-time {
+  /* Small on purpose. This is a target time read at a glance beside a coloured
+     chip, not a leaderboard row, and four of them share the panel's width. */
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .tov-footer .tov-goal {
   padding: 2px 6px;
   font-size: 13px;
 }
 
-/* With no board the ladder IS the panel: centred, and roomy enough not to read
-   as a small huddle in a lot of black. */
-.tov-rows.ladder {
+/* With no board the ladder IS the panel: it takes the height the rows would have
+   had, centred, and roomy enough not to read as a small huddle in a lot of black.
+   Keyed on the absence of the footer class, which ladderHtml only adds when there
+   are rows above it - the empty case renders no .tov-rows at all now. */
+.tov-ladder:not(.tov-footer) {
+  flex: 1 1 auto;
   justify-content: center;
   gap: 2px;
 }
@@ -1731,9 +2253,48 @@ body.photo-mode #loading {
   }
 }
 
+/* A phone keeps three columns, unlike the tablet band above. Two columns were
+   right for five tracks, which made a 2x3 block with the odd one out on its own
+   row; six make a 3x2 that is one row shorter and uses the full width, and the
+   portrait height cap further down sizes the tiles to suit it. */
 @media (max-width: 640px) {
   .home .track-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Three columns on a phone puts each tile at ~107px, and the label stack does not
+   shrink with it: name, PB, the reserved rank row and the medals came to 88px of
+   a 91px box and left the circuit 3px. The map is what makes a tile recognisable
+   at a glance, so the labels give way instead - the same trade the landscape
+   block already makes, keyed on width here because it is tile size that decides
+   it, not orientation.
+   The rank goes first: the PB directly above it already says how you are doing.
+   The name keeps both its lines - clamping it to one turns "Try Not To Drift" and
+   "Try Not To Drift 2" into two tiles both reading "Try Not", which is worse than
+   a small drawing. */
+@media (max-width: 480px) {
+  .track-rank {
+    display: none;
+  }
+
+  .track-name {
+    font-size: 11px;
+  }
+
+  .track-best {
+    font-size: 11px;
+  }
+
+  .track-medals {
+    /* The chips are drawn from font-size, so this is what makes the row shorter. */
+    font-size: 11px;
+  }
+
+  .track-thumb {
+    /* Free to take what the labels no longer want; without raising the cap the
+       drawing stays at 55% of a box it is now the largest thing in. */
+    max-height: 70%;
   }
 }
 
@@ -1757,6 +2318,17 @@ body.photo-mode #loading {
 .track-thumb .tov-map-svg {
   width: 100%;
   height: 100%;
+}
+
+/* The circuit, drawn into a 34px square by previewCanvas and blown up to the
+   tile's size here. `pixelated` is the whole point: nearest-neighbour keeps the
+   blocks hard-edged instead of smoothing them back into the vector drawing this
+   replaced. object-fit keeps it square inside a thumb that isn't. */
+.track-thumb canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
 }
 
 /* Dark line on the pale ice tile - the tile IS the background here, unlike the
@@ -1826,17 +2398,30 @@ body.photo-mode #loading {
   gap: 5px;
 }
 
+/* One medal, everywhere it is drawn: the track tiles, the pause strip, the menu
+   panel's chips and its ladder. They used to be a flat outline that filled in when
+   won, which read as a checkbox rather than as a prize.
+   A won one is filled, haloed in its own colour and lit from the top-left with a
+   pixel of white - that corner highlight is the whole trick, and it is an inset
+   shadow so it lands on the pixel grid rather than blurring across it. No dark
+   keyline: the colour has to carry the chip on its own, on light ground and dark.
+   Unwon is the same square, hollow and dimmed - a slot, visibly waiting. */
 .medal {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border: 2px solid currentColor;
   image-rendering: pixelated;
-  opacity: 0.4;
+  /* Up from 0.4. On the pale ice of a track tile the old value was near enough to
+     invisible, and it is the tiles where an empty slot most needs to read as one. */
+  opacity: 0.55;
 }
 
 .medal.earned {
   background: currentColor;
   opacity: 1;
+  box-shadow:
+    inset 3px 3px 0 rgba(255, 255, 255, 0.7),
+    0 0 5px currentColor;
 }
 
 .medal.bronze {
@@ -2058,7 +2643,8 @@ body.photo-mode #loading {
 /* The throttle axis, painted onto the ring itself so it can be read at a glance
    instead of inferred from the car. Bands are where the zones actually fall for
    a straight-ahead stick: the whole top half plus the deadzone is full power,
-   then a short ease, then the coast band, then brake at the very bottom.
+   then a short ease, then the coast band, then braking into full reverse at the
+   very bottom (the separate REVERSE pad is gone - the stick is the only reverse).
    (Steering widens the deadzone, so the bands shift down a little at full lock -
    the knob's coast glow below is what confirms it.)
    All one ice hue: green-to-red read as a traffic light over a blue-white game.
@@ -2079,31 +2665,49 @@ body.photo-mode #loading {
   background: rgba(226, 240, 255, 0.75);
 }
 
-/* Brake pad: created only on touch devices, and only visible during a run.
-   Sits above the speed gauge so the right thumb can reach it without covering
-   the readout. Hidden by default - the coarse-pointer rule reveals it. */
-.brake-pad {
+/* Drift half marker: the resting visual the drift control never had. Same
+   argument as the parked joystick - a control that only exists once you guessed
+   to touch there teaches nobody, so it sits there dim and permanent.
+   An edge TAB rather than a ring in the thumb's corner, even though the REVERSE
+   pad that used to hold that corner is gone: a ring there would read as a button
+   to press, and this half is a whole-side hold, not a target. The right edge is
+   empty on every layout - the leaderboard is hidden on touch and the speed gauge
+   moves to the top band - so it collides with nothing and still names the half it
+   is attached to. Touch only; the coarse-pointer block below reveals it. */
+.drift-pad {
   position: fixed;
   display: none;
   z-index: 20;
   align-items: center;
   justify-content: center;
-  width: 92px;
-  height: 92px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 12px;
-  letter-spacing: 1px;
-  /* Touches are hit-tested against its rect in input.ts, not delivered to it -
-     as a real target it would swallow the drift half's gestures. */
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 132px;
+  border-radius: 13px 0 0 13px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-right: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 10px;
+  letter-spacing: 2px;
+  /* Reads bottom-to-top up the tab, the way an edge label wants to be read. */
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  transition:
+    opacity 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+  /* Hit-tested by half-of-screen in input.ts, never a real target - as one it
+     would swallow the drift half's own gestures - the whole half is the target. */
   pointer-events: none;
 }
 
-.brake-pad.held {
-  background: rgba(255, 122, 136, 0.3);
-  border-color: rgba(255, 122, 136, 0.85);
+.drift-pad.held {
+  border-color: rgba(126, 220, 255, 0.9);
+  background: rgba(126, 220, 255, 0.18);
   color: #fff;
 }
 
@@ -2233,9 +2837,19 @@ body.photo-mode #loading {
 
 /* Keep the pause name field inside the 24px page padding on the narrowest phones. */
 @media (max-width: 420px) {
-  .pause-name-input {
+  .pause-name-row {
     width: 220px;
+  }
+
+  .pause-name-input {
     font-size: 13px;
+  }
+
+  /* The pair has to fit inside 220px here, so the button gives up its padding
+     before the field gives up its text. */
+  .pause-name-done {
+    padding: 0 10px;
+    font-size: 12px;
   }
 }
 
@@ -2323,16 +2937,8 @@ body.photo-mode #loading {
 
   /* Revealed on touch only, and stood down while paused or on the menu so it
      can't sit over the overlay. */
-  /* Same line as the parked joystick, mirrored: the stick's home is 96px up from
-     the bottom, so a 76px pad sits at 96 - 38. Two thumbs at the same height read
-     as a pair of controls; the pad floating higher read as something else. */
-  .brake-pad {
+  .drift-pad {
     display: flex;
-    width: 76px;
-    height: 76px;
-    right: 18px;
-    bottom: 58px;
-    font-size: 11px;
   }
 
   /* Under the pause button. Portrait only, in practice - the landscape block below
@@ -2378,6 +2984,16 @@ body.photo-mode #loading {
     font-size: 11px;
   }
 
+  /* ...but not over the pause overlay. The in-race board already stands down when
+     paused; this one did not, because the rule above is keyed on pre-race alone -
+     so pausing at the start line, before ever driving, left the rival picker in
+     the top corner printing straight through the word "Paused" and the top of the
+     pause panel. The panel carries the whole field anyway, so there is nothing
+     here the overlay is not already showing, larger. */
+  body.pre-race.is-paused .leaderboard {
+    display: none;
+  }
+
   /* The minimap 46vh was dodging is hidden on touch, so the pad's line is the only
      real limit - and vh counts toolbars that the pad's bottom offset does not. */
   .leaderboard.full {
@@ -2416,9 +3032,11 @@ body.photo-mode #loading {
     display: none;
   }
 
-  
-  body.is-paused .brake-pad,
-  body.on-home .brake-pad {
+  /* Stood down on the menu and while paused, so it can't sit over the overlay.
+     A body class, not a sibling selector: input.ts appends the controls to
+     <body> at import time, before renderHome runs (see menu.ts). */
+  body.is-paused .drift-pad,
+  body.on-home .drift-pad {
     display: none;
   }
 
@@ -2434,8 +3052,12 @@ body.photo-mode #loading {
   /* Sized for a phone, not scaled down from a monitor: at 20px the delta and its
      medal line together made a 254x69 plate on a 390px-tall screen, which is a
      third of the height of the thing you're driving through. */
-  .lap-banner {
+  .callouts {
     top: 21%;
+    bottom: auto;
+  }
+
+  .lap-banner {
     font-size: 16px;
     padding: 4px 12px;
     background: rgba(0, 0, 0, 0.45);
@@ -2448,7 +3070,6 @@ body.photo-mode #loading {
   }
 
   .chase-hint {
-    top: 21%;
     font-size: 12px;
     padding: 4px 10px;
     max-width: 78vw;
@@ -2545,6 +3166,12 @@ body.photo-mode #loading {
     right: var(--safe-r);
   }
 
+  /* The full-width label clears the notch on both sides. */
+  .touch-lift {
+    left: var(--safe-l);
+    right: var(--safe-r);
+  }
+
   /* Before the lights the board is the taller pick-a-rival panel, and it reaches
      down past this label's line - so here it clears the board, not the dial:
      184px of board, its 8px offset, and 8px of daylight. */
@@ -2580,9 +3207,22 @@ body.photo-mode #loading {
    which is what lets them share a line instead of painting three bands across a
    phone. Has to come after the touch block above, which sets the 21% row. */
 @media (pointer: coarse) and (orientation: portrait) {
-  .lap-banner,
-  .chase-hint {
-    top: 32%;
+  /* Up under the timer, not a third of the way down the screen.
+     32% put the stack at 260px on a 375x812 phone, and a three-line prompt ran to
+     369px - 32% to 45% of the screen, which is the middle of the road at exactly
+     the moment the player is driving on it. The desktop rule has sat the stack at
+     the top for this reason all along ("the sky is only reliably empty at the very
+     top"); portrait touch was the last place still using a percentage.
+     95px is measured rather than guessed. The timer ends at 43px; the corner board
+     ends at 59px unlocked and 87px LOCKED, where it carries the "Beat Professor
+     Ice" line. Clearing the taller of those two states costs 28px of sky in the
+     unlocked one, which is nothing next to a message landing on the board the one
+     time it has something to say. The stack is anchored by its TOP, so a message
+     that gains a line grows down into empty sky instead of up into the board. */
+  .callouts {
+    top: 95px;
+    bottom: auto;
+    gap: 8px;
   }
 }
 
@@ -2624,24 +3264,29 @@ body.photo-mode #loading {
      shrink into: the board takes 240px on the right and the gauge a column on the
      left. Hung from a fixed y under both instead (the board ends at 63), a
      message that grows a line grows DOWNWARDS into empty sky. */
-  .lap-banner,
-  .chase-hint,
+  .callouts {
+    top: 72px;
+    bottom: auto;
+    gap: 6px;
+  }
 
   /* Before the lights the board is the taller pick-a-rival panel, and the line
      that answers a tap on it ("racing X") fires while that panel is still up.
      It reaches down past y72, so this one clears it sideways instead: 184px of
-     board and 8px of margin either side, plus the plate's own 20px of padding. */
-  body.pre-race .lap-banner,
-  body.pre-race .chase-hint,
+     board and 8px of margin either side. */
+  body.pre-race .callouts {
+    /* Floored: on a handset narrow enough that clearing both boards would leave a
+       column a few words wide, an unreadable message is worse than one that
+       reaches over a board it is briefly sharing the screen with. */
+    max-width: max(220px, calc(100vw - 384px));
+  }
 
-  /* Lower and smaller than the portrait pad: landscape has ~300px of height to
-     share, and every px it gives back is a row the pre-race board can show. */
-  .brake-pad {
-    width: 62px;
-    height: 62px;
-    right: calc(24px + var(--safe-r));
-    bottom: calc(24px + var(--safe-b));
-    font-size: 10px;
+  /* Shorter tab on a ~300px-tall screen, and off the notch. Kept centred, which
+     clears the top band and the parked joystick's line at the bottom. */
+  .drift-pad {
+    height: 96px;
+    width: 22px;
+    right: var(--safe-r);
   }
 
   /* Under ~360px of height the chrome alone eats the screen, so the two least
@@ -2745,6 +3390,46 @@ body.photo-mode #loading {
   }
 }
 
+/* Shorter still. The panel has to hold all ten rows, your own row under them and
+   the medal strip, and by here the sum of those no longer fits at 12px: measured
+   at 900x432, the ten rows wanted 201px of a 160px box and scrolled, which put
+   the tenth place out of sight. A pixel off the type and one off the vertical
+   padding takes a row from 20px to 16px, which is 40px back across the ten - more
+   than the whole overshoot. Horizontal padding is untouched; it costs nothing
+   vertically and the columns need it. */
+@media (max-height: 560px) {
+  .tov-row {
+    font-size: 11px;
+    padding-top: 1px;
+    padding-bottom: 1px;
+  }
+
+  /* The ··· only has to read as "the ranks jump here", so it gives up its line. */
+  .tov-gap {
+    font-size: 10px;
+    line-height: 1;
+  }
+
+  /* Four chips share a 230px panel here, so they lose what they can spare
+     sideways. The time is the payload and keeps its digits - it was being clipped
+     by a pixel or two, because .medal is content-box and its 2px border makes an
+     8px dot 12px wide. Horizontal padding goes entirely; the chips are separated
+     by their backgrounds and the strip's own gap. */
+  .tov-chip {
+    gap: 2px;
+    padding: 3px 0;
+  }
+
+  .tov-chip .medal {
+    width: 8px;
+    height: 8px;
+  }
+
+  .tov-chip-time {
+    font-size: 9px;
+  }
+}
+
 /* Only truly tiny viewports lose the preview panel now - the compact sizes
    above keep it viable well below the old 860x500 cutoffs. */
 @media (max-height: 430px) {
@@ -2774,11 +3459,20 @@ body.photo-mode #loading {
     gap: 6px;
   }
 
-  /* Smaller than the 14vh above, because the clearance comes out of the same
-     height the tiles are sized against. 14vw caps it on a narrow window. */
+  /* Sized off height, because the clearance comes out of the same height the
+     tiles are sized against, and capped by 14vw so a narrow window cannot let the
+     height-driven size spill "formula" past the edge.
+     11dvh was written for a landscape PHONE and this query catches far more than
+     that: everything from 481 to 700px tall in landscape, which in practice is
+     small desktop and laptop windows almost exclusively - phones in landscape are
+     under 480 and have their own rule below. On a 1024x640 window 11dvh gave a
+     70px title against 136px tiles, so the name of the game read smaller than the
+     things it sat above, with 97px of the window still unused underneath. 16dvh
+     spends about a third of that slack: 102px at 1024x640, 112px at 1280x700,
+     and the vw cap still governs anything genuinely narrow. */
   .home-title {
-    font-size: min(clamp(34px, 11vh, 92px), 14vw);
-    font-size: min(clamp(34px, 11dvh, 92px), 14vw);
+    font-size: min(clamp(34px, 16vh, 120px), 14vw);
+    font-size: min(clamp(34px, 16dvh, 120px), 14vw);
   }
 
   /* Nothing is ever written into it, and its margin plus the stack's gap cost
@@ -2865,12 +3559,15 @@ body.photo-mode #loading {
   }
 }
 
-/* Wide landscape phone (19.5:9 and up), where the preview panel is already gone:
-   all five tracks on one row. The second row of a 3x2 was half empty and cost the
-   title most of its height; at this aspect ratio a 5-wide row of squares is also
-   the WIDER tile (156px vs 149px at 844x390). Narrower landscape phones (16:9,
-   e.g. 667x375) keep the 3x2 above - there, five across only makes the cubes
-   smaller. */
+/* Wide landscape phone (19.5:9 and up), where the preview panel is already gone.
+   This used to put all five tracks on one row, which was the right call for five:
+   the second row of a 3x2 was half empty and cost the title most of its height,
+   and a 5-wide row of squares was even the WIDER tile at this aspect (156px vs
+   149px at 844x390). Six tracks kill it - the row holds five and the sixth drops
+   onto a second row on its own, below the fold. So the grid, its width cap and
+   the enlarged title all come out and this block inherits the 3x2 from the
+   landscape rule above; what stays is the one thing only this aspect needs, the
+   notch inset. */
 @media (orientation: landscape) and (max-height: 430px) and (min-aspect-ratio: 2/1) {
   /* Same footer strip as the 3x2 block, plus the notch: this is the aspect ratio a
      modern iPhone lands on in landscape, so the Dynamic Island is over the first
@@ -2885,27 +3582,10 @@ body.photo-mode #loading {
     max-width: 96vw;
   }
 
-  /* Width-bound in practice; the calc is the guard for a viewport short enough
-     that one row of T plus the title wouldn't fit (T = 76dvh - 52px). */
-  .home .track-list {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 8px;
-    max-width: min(96vw, calc(380dvh - 228px));
-  }
-
-  /* The freed row is spent here: 11dvh becomes 24dvh. Still capped sideways by
-     the max-width above, which is what keeps it out of the settings button. */
-  .home-title {
-    font-size: min(clamp(30px, 24vh, 120px), calc(15vw - 25px));
-    font-size: min(clamp(30px, 24dvh, 120px), calc(15vw - 25px));
-  }
-
-  /* Undoes the 8px/6px squeeze from the max-height: 700px block - a 156px tile
-     has the room, and the labels were sitting on the tile's edge. */
-  .track-item {
-    padding: 12px 10px;
-    gap: 5px;
-  }
+  /* The grid, its width cap, the 24dvh title and the roomier tile padding all
+     lived here and are gone: every one of them was sized for a single row of
+     five. Two rows need the shorter title and the tighter tile, which is exactly
+     what the landscape 3x2 block above already specifies. */
 
   .track-thumb {
     max-height: 60%;
@@ -2935,12 +3615,795 @@ body.photo-mode #loading {
     font-size: min(clamp(34px, 11.5vw, 200px), 11vw);
   }
 
-  /* Three rows of tiles have to fit what the title and the padding leave, so the
-     grid is capped by HEIGHT here, not just by width: 2 columns of T plus a gap,
-     where T is a third of the room below the title. Without this the 90vw cap
-     sized tiles for the width alone and the last row hung off the screen. */
+  /* Two rows of tiles have to fit what the title and the padding leave, so the
+     grid is capped by HEIGHT here, not just by width: 3 columns of T plus their
+     two gaps, where T is half the room below the title. Without this the 90vw cap
+     sizes tiles for the width alone and the second row hangs off the screen.
+     Was three rows of two, which is what five tracks wanted. Six makes a 3x2
+     block - the same shape the desktop menu and the landscape phone already use -
+     and it is both shorter and wider, so it fills the width a 2-column grid was
+     leaving empty (135px of a 375px phone) instead of running past the fold. */
   .home .track-list {
-    max-width: min(90vw, calc((100vh - 286px) / 3 * 2 + 12px));
-    max-width: min(90vw, calc((100dvh - 286px) / 3 * 2 + 12px));
+    max-width: min(90vw, calc((100vh - 286px) / 2 * 3 + 16px));
+    max-width: min(90vw, calc((100dvh - 286px) / 2 * 3 + 16px));
+  }
+}
+
+/* Landscape phone. The hard case: ~329pt of visible height once Safari's bars are
+   out, against a column of six things, and 66pt of that already spent on the
+   padding that clears the top-bar buttons. Measured before this block, the stack
+   overflowed by 47pt with no padding and ~113pt with it - so the panel scrolled,
+   and scrolling is what slid the medal strip up underneath those four buttons.
+   Nothing here is decoration: each rule buys back height, and together they take
+   the column from ~113pt over to comfortably inside. */
+@media (orientation: landscape) and (max-height: 430px) {
+  /* The heading goes. It is the one item that carries no information - the panel
+     is self-evidently the pause screen, it has a Continue button on it - and it
+     is also the item that collides with the top-bar buttons when the panel is
+     centred in a short window. */
+  .pause p {
+    display: none;
+  }
+
+  .pause {
+    /* 520px is 64% of an 812pt screen and made the board the whole panel. The
+       rows carry a rank, a name and a time; 46vw fits all three and stops the
+       board reading as the entire pause menu. */
+    --pause-panel-w: min(420px, 46vw);
+    /* 168px of tile plus its caption came to 190pt - more than half the visible
+       height, and the tallest thing in a panel where the tile is the smallest
+       idea. It only has to be big enough to recognise the circuit. */
+    --pause-tile-w: 104px;
+  }
+
+  /* Beats the coarse-pointer block's own gap, which is written for portrait. */
+  body.is-paused .pause,
+  .pause-middle {
+    gap: 6px;
+  }
+
+  /* The two places the tile was given room to breathe are both portrait-and-up
+     decisions. Here every pixel of height is one the Continue button needs to
+     stay above the fold, which is the fault this layout was rebuilt to fix. */
+  .pause-next-track {
+    gap: 6px;
+    margin: 0;
+  }
+
+  /* The touch layout reserves 56pt at the top so the column clears the four
+     top-bar buttons. In landscape it does not have to: those buttons are a
+     220pt-wide cluster in the LEFT corner, and this column is centred and narrow
+     - the name field spans 266-546pt on an 812pt screen, the medal strip 219-593,
+     both clear of the buttons' 16-236. Paying 56pt of height to dodge something
+     that is not in the way is what put Continue under the fold. */
+  body.is-paused .pause {
+    padding: 10px;
+  }
+
+  /* Descendant selectors, because the base rules for these two sit further down
+     the sheet and a bare class here ties on specificity and loses on order. Each
+     gives back 6pt, which together is most of a board row. */
+  .pause .pause-name-input,
+  .pause .pause-continue {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Mid-lap message sizing on a phone, in portrait.
+
+   These plates were sized for a desktop stack with a whole window behind them.
+   At 15px on a 375px-wide screen the next-map prompt wrapped to three lines and
+   became a 109px slab sitting over the road; shrinking the type is what makes it
+   two lines and a shorter obstacle, on top of moving the whole stack up under the
+   timer (see the coarse+portrait rule above).
+
+   At the END of the sheet on purpose. Two separate `@media (orientation:
+   portrait)` blocks already exist earlier, and a rule that ties on specificity
+   loses on order - the same trap the landscape block below had to be moved down
+   here to escape.
+   --------------------------------------------------------------------------- */
+@media (orientation: portrait) {
+  .name-prompt {
+    font-size: 13px;
+    padding: 8px 14px;
+    gap: 6px;
+  }
+
+  .name-prompt .pause-action {
+    font-size: 13px;
+    padding: 6px 16px;
+  }
+
+  .chase-hint {
+    font-size: 14px;
+  }
+}
+
+/* The narrowest handsets take another step down: at 360px even the 13px prompt
+   runs to two lines, and every line of it is a line over the road. */
+@media (orientation: portrait) and (max-width: 380px) {
+  .name-prompt {
+    font-size: 12px;
+    padding: 7px 12px;
+  }
+
+  .name-prompt .pause-action {
+    font-size: 12px;
+    padding: 5px 14px;
+  }
+
+  .chase-hint {
+    font-size: 13px;
+  }
+
+  .lap-banner {
+    font-size: 15px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Beating Professor Ice.
+
+   The gate opening is the one genuinely good thing that happens in a run and it
+   used to happen in silence: a greyed board quietly stopped being grey, on a
+   screen the player was not looking at. This is the moment given a shape - the
+   medal that was just earned, filling in, and the sentence naming what it buys.
+
+   Over the road, not over a sheet: the lap they just drove is still what they are
+   looking at, and the pause panel that follows would wipe that away. It is the
+   panel's job to be the offer; this one's job is to point at it.
+   --------------------------------------------------------------------------- */
+.trainer-win {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* No plate and no grey dim. The screen washes ICE BLUE instead, and drains back
+     as the panel takes over - the world reacting to what just happened rather than
+     a dialog appearing over it. Grey dimming says "something has interrupted the
+     game"; this says "the game did that". */
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+/* The wash. Its duration is handed in by ui.ts as --hold, which is the same
+   constant that decides when the panel takes over - so the colour cannot drain
+   early and leave a plain screen waiting, or still be draining when the pause
+   panel arrives on top of it. */
+.trainer-win.show::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* Frost, not deep water. The first version ran to navy at the edges, which read
+     as "the screen went blue"; ice is pale and cold, so this stays high and light
+     all the way out and only cools towards the corners. */
+  background: radial-gradient(
+    125% 105% at 50% 42%,
+    rgba(240, 253, 255, 0.82) 0%,
+    rgba(198, 240, 255, 0.72) 34%,
+    rgba(150, 214, 244, 0.62) 66%,
+    rgba(108, 170, 214, 0.6) 100%
+  );
+  animation: tw-wash var(--hold, 3200ms) cubic-bezier(0.4, 0, 0.3, 1) both;
+}
+
+@keyframes tw-wash {
+  from {
+    opacity: 0;
+  }
+  /* In fast - it should feel struck, not faded up into. */
+  9% {
+    opacity: 1;
+  }
+  /* Held through the spin and the burst... */
+  62% {
+    opacity: 1;
+  }
+  /* ...then drained over the last third, so the track is already coming back
+     before the panel arrives and the two do not cut against each other. */
+  to {
+    opacity: 0;
+  }
+}
+
+.trainer-win.hidden {
+  display: none;
+}
+
+/* Only once it can be skipped does it accept a tap. Before that the overlay is
+   pointer-events: none and a touch goes straight through to the game, which is
+   what stops a thumb still resting on the screen from the last lap cutting the
+   animation off before it has been seen. */
+.trainer-win.skippable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* A quiet way of saying it can go. No words: it appears two seconds in, by which
+   point anyone who wants out is already reaching for the screen, and a full
+   sentence would be the one piece of text on a screen deliberately kept to two. */
+.trainer-win.skippable::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: clamp(48px, 12vh, 96px);
+  width: 34px;
+  height: 3px;
+  transform: translateX(-50%);
+  background: rgba(11, 53, 80, 0.55);
+  animation: tw-skip-in 0.5s ease both;
+}
+
+@keyframes tw-skip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scaleX(0.3);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scaleX(1);
+  }
+}
+
+.trainer-win.show {
+  opacity: 1;
+}
+
+.tw-inner {
+  /* The cube's size, declared here because the STAGE needs it too and a stage
+     cannot inherit from the cube it contains. */
+  --s: clamp(52px, 13vw, 78px);
+  /* Above the wash, which is a ::before on the same element. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  /* No plate, so the text has to carry its own legibility over whatever the track
+     is doing behind it - a hard dark halo rather than the soft drop shadow the
+     framed version could get away with. */
+  /* The wash is pale, so white-on-dark shadows no longer help - the tier name is
+     dark ink with a frosted halo instead, which is legible on the wash AND on the
+     track in the moments it is fading. */
+  /* A tight white halo, which now only has to separate solid text from the rays
+     rather than compensate for holes in the glyphs themselves. */
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 8px rgba(255, 255, 255, 0.95),
+    0 0 16px rgba(255, 255, 255, 0.7);
+  /* Arrives with the dim rather than sitting there waiting for it. */
+  transform: scale(0.92);
+  transition: transform 0.32s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.trainer-win.show .tw-inner {
+  transform: scale(1);
+}
+
+.tw-tier {
+  /* Above the stage, not merely after it - see the z-index note there. */
+  position: relative;
+  z-index: 2;
+  font-size: clamp(20px, 5vw, 34px);
+  color: #0b3550;
+  /* Arrives after the cube has landed, so the two are a sequence rather than a
+     pile: the thing you won, then what it is called. */
+  opacity: 0;
+}
+
+.tw-tier.bronze { color: #7d4212; }
+.tw-tier.silver { color: #4f6577; }
+.tw-tier.gold { color: #8a6512; }
+.tw-tier.ice { color: #14618f; }
+
+.trainer-win.show .tw-tier {
+  animation: tw-name 0.5s ease 1.35s forwards;
+}
+
+/* What the session has been worth, under the medal it earned: a reel of board
+   positions that streams past and slows to a stop on the current one.
+
+   The row height is a variable because three things have to agree on it - the
+   window's height, each position's height, and the distance the reel travels. Set
+   it once and they cannot drift apart. */
+.tw-climb {
+  --row: clamp(19px, 4.4vw, 27px);
+  /* Above the stage, like the tier. */
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+}
+
+.tw-climb.hidden {
+  display: none;
+}
+
+/* Green, and only ever up: this line exists because the player gained ground, and
+   it is not drawn at all when they did not. */
+.tw-arrow {
+  width: 0;
+  height: 0;
+  border-left: 0.42em solid transparent;
+  border-right: 0.42em solid transparent;
+  border-bottom: 0.6em solid #2fae5f;
+  font-size: clamp(13px, 3vw, 19px);
+  filter: drop-shadow(0 0 4px rgba(47, 174, 95, 0.55));
+}
+
+/* One row tall, and the reel inside it is many - so only the position currently
+   passing is ever visible. */
+.tw-reel-win {
+  display: block;
+  height: var(--row);
+  overflow: hidden;
+}
+
+.tw-reel {
+  display: flex;
+  flex-direction: column;
+  font-size: clamp(14px, 3.4vw, 21px);
+  color: #0b3550;
+  font-variant-numeric: tabular-nums;
+}
+
+.tw-reel b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--row);
+  font-weight: inherit;
+}
+
+/* The last position is the one they hold now: warm, against an ice-blue screen,
+   because it is the number that moved. */
+.tw-reel b:last-child {
+  color: #8a4a10;
+}
+
+.trainer-win.show .tw-climb {
+  /* After the tier name, which is after the cube - each beat waits for the one
+     before it rather than all three arriving at once. */
+  animation: tw-name 0.5s ease 1.7s forwards;
+}
+
+.trainer-win.show .tw-reel {
+  /* Travels every row but the last, so the final position lands in the window.
+     A long tail on the curve is the whole effect: it leaves fast, and the last
+     few positions crawl by. */
+  animation: tw-reel-climb 1.5s cubic-bezier(0.1, 0.75, 0.15, 1) 1.9s both;
+}
+
+@keyframes tw-reel-climb {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(var(--row) * var(--stops) * -1));
+  }
+}
+
+@keyframes tw-name {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The medal as a CUBE, because the game is about one. Six faces in the tier's
+   colour, spun in and settled at an angle that shows three of them - the same
+   read as the player's own cube on the road.
+
+   Sized off the viewport so it is the same gesture on a phone and a desktop, and
+   the faces are built from one variable so a tier change is one colour, not six. */
+.tw-cube {
+  position: relative;
+  width: var(--s);
+  height: var(--s);
+  transform-style: preserve-3d;
+  /* Where the spin lands: three faces visible, tipped forward slightly so the top
+     one reads as a top rather than as a second front. */
+  transform: rotateX(-22deg) rotateY(28deg);
+}
+
+/* A block of ICE with the medal's colour frozen inside it - not a solid cube in
+   that colour, which with a flat fill and a hard black keyline was reading as a
+   Minecraft block.
+   Three things do the work: the faces are translucent, so the far edges show
+   through and the shape has depth instead of being six stickers; the fill is a
+   diagonal gradient with a bright corner and a pale bloom, which is how a
+   transparent solid catches light; and the edges are FROST - white, soft - rather
+   than an outline. */
+.tw-cube i {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.1) 38%, rgba(255, 255, 255, 0) 62%),
+    linear-gradient(160deg, color-mix(in srgb, currentColor 62%, #eaf9ff) 0%, color-mix(in srgb, currentColor 88%, #0a2740) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    /* Frozen rim just inside the edge - the bright line meltwater leaves. */
+    inset 0 0 0 2px rgba(232, 250, 255, 0.28),
+    /* A soft internal bloom, as though the colour is suspended in the block. */
+    inset 0 0 18px rgba(190, 240, 255, 0.45),
+    /* And the block glowing into the air around it. */
+    0 0 12px rgba(178, 233, 255, 0.35);
+  /* Just short of opaque: the back edges read faintly through the front faces,
+     which is the single strongest cue that this is ice and not plastic. */
+  opacity: 0.88;
+}
+
+/* Two crossing glints, drawn on the front face only - on every face they read as
+   a texture rather than as light catching one surface. */
+.tw-cube .f-front::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(58deg, transparent 34%, rgba(255, 255, 255, 0.75) 38%, transparent 42%),
+    linear-gradient(58deg, transparent 52%, rgba(255, 255, 255, 0.45) 55%, transparent 58%);
+}
+
+/* Each face pushed out half the cube's width along its own axis. */
+.tw-cube .f-front  { transform: translateZ(calc(var(--s) / 2)); }
+.tw-cube .f-back   { transform: rotateY(180deg) translateZ(calc(var(--s) / 2)); }
+.tw-cube .f-right  { transform: rotateY(90deg) translateZ(calc(var(--s) / 2)); }
+.tw-cube .f-left   { transform: rotateY(-90deg) translateZ(calc(var(--s) / 2)); }
+.tw-cube .f-top    { transform: rotateX(90deg) translateZ(calc(var(--s) / 2)); }
+.tw-cube .f-bottom { transform: rotateX(-90deg) translateZ(calc(var(--s) / 2)); }
+
+/* Faces still differ so the shape reads as a cube rather than a hexagon, but far
+   more gently than a solid block would: ice scatters light instead of blocking
+   it, so the dark side of a frozen cube is nowhere near as dark. */
+.tw-cube .f-right { filter: brightness(0.88) saturate(1.1); }
+.tw-cube .f-left { filter: brightness(0.8) saturate(1.15); }
+.tw-cube .f-top { filter: brightness(1.3) saturate(0.8); }
+.tw-cube .f-bottom { filter: brightness(0.72); }
+
+/* Tier colours, from the same values the flat chips use. */
+.tw-cube.bronze { color: #b5714b; }
+.tw-cube.silver { color: #b8c6d1; }
+.tw-cube.gold { color: #d8a93a; }
+.tw-cube.ice { color: #7fd0ff; }
+
+/* Somewhere for the burst to happen. The shards are positioned from its centre
+   and must not push the layout around as they fly, so the stage is the cube's
+   size and everything else in it is absolute. */
+.tw-stage {
+  position: relative;
+  /* Below the text either side of it. Without this the stage is the only
+     POSITIONED child of .tw-inner, and a positioned element paints above static
+     siblings whatever the DOM order says - so moving the tier above the cube in
+     the markup put it underneath the rays, and the text read as semi-transparent
+     because the rays were being drawn over the top of it. */
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--s);
+  height: var(--s);
+}
+
+.tw-stage .tw-cube {
+  grid-area: 1 / 1;
+}
+
+/* The spin, now ending in an IMPACT. Two full turns from nothing, then a hard
+   overshoot at 62% - the cube arrives too big and slams back to size, which is
+   the frame the shards leave on. Landing and bursting have to be the same
+   moment or it reads as two things that happened near each other. */
+.trainer-win.show .tw-cube {
+  animation: tw-spin 1.5s cubic-bezier(0.14, 0.85, 0.2, 1) both;
+  /* Behind nothing, in front of the shards: they fly out from under it. */
+  z-index: 2;
+}
+
+@keyframes tw-spin {
+  from {
+    transform: scale(0.1) rotateX(-22deg) rotateY(-720deg);
+  }
+  /* The impact frame: biggest, and a beat before it settles. */
+  62% {
+    transform: scale(1.3) rotateX(-22deg) rotateY(52deg);
+  }
+  74% {
+    transform: scale(0.93) rotateX(-22deg) rotateY(22deg);
+  }
+  to {
+    transform: scale(1) rotateX(-22deg) rotateY(28deg);
+  }
+}
+
+/* RAYS.
+   Wedges radiating out of the cube to every edge of the screen, alternating the
+   medal's colour with pale ice, turning slowly clockwise for as long as the
+   celebration lasts.
+
+   One repeating-conic-gradient rather than a ring of elements: the alternation is
+   then exact by construction - no wedge can be a degree wide or a degree short -
+   and turning the whole thing is a single transform on a single layer, which is
+   what keeps it cheap enough to run at full screen on a phone.
+
+   Sized in vmax so it covers the viewport corner-to-corner whichever way round the
+   device is, and centred on the cube so the rays genuinely come OUT of it rather
+   than merely passing behind it. */
+.tw-rays {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 260vmax;
+  height: 260vmax;
+  margin: -130vmax 0 0 -130vmax;
+  /* Medal colour against DARK GREY, not pale ice. Alternating two pale things on
+     a pale wash gave almost no edge between the wedges, and a low-contrast pattern
+     at that scale reads as the screen being out of focus rather than as rays. Grey
+     also leaves the medal's own colour as the only colour in the pattern, so gold
+     looks like gold instead of like a slightly warmer white. */
+  background: repeating-conic-gradient(
+    from 0deg,
+    currentColor 0deg 7.5deg,
+    rgba(48, 56, 66, 0.82) 7.5deg 15deg
+  );
+  /* Faded towards the rim so the rays dissolve into the wash and the cube stays
+     the brightest thing on screen.
+     The stops are percentages of THIS element, which is 260vmax - not of the
+     viewport. At 42% the mask was fading out roughly 1,200px from centre on a
+     phone, which is well past the corner, so in practice it never bit and the rays
+     hit the screen edge at full strength. A screen's half-diagonal is around 15%
+     of 260vmax, so the falloff has to happen either side of that to be visible at
+     all. */
+  mask-image: radial-gradient(
+    circle at 50% 50%,
+    #000 0%,
+    #000 4%,
+    rgba(0, 0, 0, 0.62) 11%,
+    transparent 21%
+  );
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.trainer-win.show .tw-rays {
+  /* Two animations on one element: the turn runs the whole time at a constant
+     speed, while the fade is its own curve - they have nothing to do with each
+     other and combining them into one keyframe would tie the rotation's easing to
+     the opacity's. */
+  animation:
+    tw-turn var(--hold, 3200ms) linear both,
+    tw-rays-in var(--hold, 3200ms) ease-out both;
+}
+
+@keyframes tw-turn {
+  from {
+    transform: rotate(0deg);
+  }
+  /* Clockwise, and slow: fast enough to read as turning, slow enough that the
+     wedges never strobe. */
+  to {
+    transform: rotate(72deg);
+  }
+}
+
+@keyframes tw-rays-in {
+  from {
+    opacity: 0;
+  }
+  /* Arrives with the cube's impact rather than before it. */
+  22% {
+    opacity: 0;
+  }
+  34% {
+    opacity: 0.5;
+  }
+  62% {
+    opacity: 0.42;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Rays in the tier's colour. */
+.tw-rays.bronze { color: #c98455; }
+.tw-rays.silver { color: #cbd8e2; }
+.tw-rays.gold { color: #e9bd4a; }
+.tw-rays.ice { color: #9fdcff; }
+
+/* The flash under the impact. Cheap, and it is what sells the shards as having
+   been knocked OUT of something rather than merely appearing around it. */
+.tw-flash {
+  position: absolute;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(160, 225, 255, 0) 70%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.trainer-win.show .tw-flash {
+  animation: tw-flash 0.7s ease-out 0.78s both;
+}
+
+@keyframes tw-flash {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  22% {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+    transform: scale(3.6);
+  }
+}
+
+
+
+/* A phone in landscape has ~375px of height and the panel is centred in it, so
+   everything comes down a step rather than being allowed to reach the edges. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .tw-inner {
+    gap: 6px;
+    padding: 12px 22px;
+  }
+
+  .tw-inner {
+    --s: 42px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tw-inner {
+    transition: none;
+    transform: none;
+  }
+
+  /* The wash still happens - it is the backdrop the text was made legible
+     against - it just appears and leaves with the overlay instead of pulsing. */
+  .trainer-win.show::before {
+    animation: none;
+    opacity: 1;
+  }
+
+  /* No spin and no burst, but the cube and its name still appear - they are the
+     information; the rest is celebration. */
+  .trainer-win.show .tw-cube {
+    animation: none;
+  }
+
+  /* The rays hold still and dim rather than sweeping - the colour is part of the
+     picture, the rotation is the part that moves. */
+  .trainer-win.show .tw-rays {
+    animation: none;
+    opacity: 0.32;
+  }
+
+  .trainer-win.show .tw-flash {
+    animation: none;
+    opacity: 0;
+  }
+
+  .trainer-win.show .tw-tier,
+  .trainer-win.show .tw-climb {
+    animation: none;
+    opacity: 1;
+  }
+
+  /* Straight to the position they hold - the climb is the information, the
+     streaming is the celebration. */
+  .trainer-win.show .tw-reel {
+    animation: none;
+    transform: translateY(calc(var(--row) * var(--stops) * -1));
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   After the gate opens, the panel is just the panel.
+
+   It briefly dimmed everything except the board, to point at it. That was wrong
+   twice over. It framed picking a rival as a step the player had to complete,
+   when it is one of several things the panel offers - and it made the next-track
+   tile look ABSENT rather than merely quiet, because an 18% tile beside a lit
+   board reads as a gap. Nothing is dimmed now; the pointer below does the
+   pointing on its own, which is all a feature needs.
+   --------------------------------------------------------------------------- */
+
+/* The demonstrated click. A dot for where the finger is and a ring that expands
+   out of it - the same shape a tap leaves on every touch UI, so it reads without
+   being explained. Centred on its own position, so aimPointer can hand it a plain
+   coordinate. */
+.pause-pointer {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.pause-pointer.hidden {
+  display: none;
+}
+
+.pause-pointer i {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.pp-dot {
+  width: 13px;
+  height: 13px;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+  animation: pp-press 2.2s ease-in-out infinite;
+}
+
+.pp-ring {
+  width: 13px;
+  height: 13px;
+  border: 2px solid #ff9ecb;
+  animation: pp-ripple 2.2s ease-out infinite;
+}
+
+/* The press: down onto the row, then back. Held small for most of the loop so the
+   gesture reads as one deliberate tap rather than a pulse. */
+@keyframes pp-press {
+  0%,
+  55%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  62% {
+    transform: translate(-50%, -50%) scale(0.62);
+  }
+  72% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* The ripple, timed to leave exactly when the dot presses. */
+@keyframes pp-ripple {
+  0%,
+  55% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  64% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(3.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-dot,
+  .pp-ring {
+    animation: none;
+  }
+
+  .pp-ring {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(2);
   }
 }

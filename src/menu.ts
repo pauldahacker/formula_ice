@@ -1,6 +1,6 @@
 import { loadRecord } from './records';
 import { playerName, currentUserId } from './net/identity';
-import { fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
+import { fetchFieldSize, fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
 import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
 import type { MedalTargets, MedalTier } from './medals';
 import { loadTrainer } from './trainer';
@@ -8,7 +8,7 @@ import type { Trainer } from './trainer';
 import type { LeaderboardEntry } from './net/leaderboard';
 import { playSound, setSfxMuted } from './sfx';
 import { createSettings } from './settings';
-import { iconPause, iconPlay, iconRestart, iconHome, iconSettings } from './icons';
+import { iconPause, iconRestart, iconHome, iconSettings } from './icons';
 import type { MenuBackground } from './menubg';
 import { afterLoad } from './afterload';
 import { createMenuMusic } from './menumusic';
@@ -29,6 +29,15 @@ function formatMs(ms: number): string {
   const s = Math.floor((total % 60000) / 1000);
   const millis = Math.floor(total % 1000);
   return `${m}:${s.toString().padStart(2, '0')}.${millis.toString().padStart(3, '0')}`;
+}
+
+// Times on the medal chips, compacted the way the pause panel's strip compacts
+// them (formatTarget in ui.ts): four chips share the panel's width, which is
+// 230px on a small embed, and "0:15.600" does not fit where "15.600" does. A
+// minute or more keeps its minutes - those tracks exist.
+function formatChip(ms: number): string {
+  const full = formatMs(ms);
+  return full.startsWith('0:') ? full.slice(2) : full;
 }
 
 // Built once per track, reused across hovers.
@@ -65,15 +74,86 @@ async function getPreview(url: string): Promise<{ proj: TrackProjection; start: 
   return entry;
 }
 
-function previewSvg(proj: TrackProjection, start: { x: number; z: number }): string {
-  const s = proj.to(start.x, start.z);
-  return (
-    `<svg viewBox="0 0 ${proj.w.toFixed(1)} ${proj.h.toFixed(1)}" class="tov-map-svg">` +
-    `<path d="${proj.ribbonD}" class="tov-road"/>` +
-    `<path d="${proj.pathD}" class="tov-center"/>` +
-    `<circle cx="${s.x.toFixed(1)}" cy="${s.y.toFixed(1)}" r="4" class="tov-start"/>` +
-    `</svg>`
-  );
+// The tile thumbnail, drawn as pixels rather than as vectors so the circuits sit
+// in the same visual language as the pixel-art icons and the rest of the UI.
+//
+// A canvas, because there is no vector way to get real pixels: `shape-rendering:
+// crispEdges` only drops antialiasing at the FINAL resolution, which yields a
+// slightly jagged curve rather than blocks. Drawing the road small and letting
+// CSS scale it up with image-rendering: pixelated is nearest-neighbour upscaling,
+// which is what gives the blocks their hard edges.
+//
+// The path data goes straight into Path2D - no SVG round-trip through a data URL,
+// which would also have meant inlining the road's colours, since an <img> is its
+// own document and the stylesheet here cannot reach inside it.
+
+// CSS pixels per drawn pixel. The resolution is derived from this and the box the
+// thumbnail actually occupies, rather than being a fixed number, because a fixed
+// number does not mean a fixed BLOCK SIZE: at 24 square the same canvas upscaled
+// 1.75x on a landing tile and 2.73x in the pause panel, and more again in a small
+// embed, so the drawing looked cleanly pixelated in one place and coarse and
+// smeared in another. Deriving it keeps a block the same size everywhere.
+const THUMB_BLOCK = 2;
+// Floor and ceiling on that. Below ~16 a tangled circuit stops being readable at
+// all; above ~40 there is no visible pixelation left to pay for.
+const THUMB_MIN = 16;
+const THUMB_MAX = 40;
+// Matches .track-thumb .tov-road in style.css. Duplicated rather than read back
+// off the DOM: a getComputedStyle per tile to fetch one constant is not worth the
+// layout it would force.
+const THUMB_INK = '#0c2c3a';
+
+// Draws the circuit into `mapEl` and keeps it drawn at the right resolution.
+//
+// Re-drawn on resize rather than once, because the box is not knowable up front:
+// the pause panel's tile is built while the panel is still display:none (zero
+// box), tiles change size across breakpoints, and rotating a phone changes them
+// again. A ResizeObserver covers all three - including the 0 -> visible step,
+// which is what makes the pause tile appear at all.
+function drawPreview(mapEl: HTMLElement, proj: TrackProjection): void {
+  const canvas = document.createElement('canvas');
+  mapEl.replaceChildren(canvas);
+
+  const paint = () => {
+    const box = mapEl.getBoundingClientRect();
+    const side = Math.min(box.width, box.height);
+    if (side < 1) return; // not laid out yet, or hidden - nothing to size against
+    const px = Math.max(THUMB_MIN, Math.min(THUMB_MAX, Math.round(side / THUMB_BLOCK)));
+    if (canvas.width === px) return; // same resolution: nothing to redraw
+    canvas.width = px;
+    canvas.height = px;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return; // no 2d context: an empty square beats a broken tile
+    // Projection space is proj.w x proj.h; squeeze it into the pixel grid, so
+    // every length below is in projection units and scales with it.
+    ctx.setTransform(px / proj.w, 0, 0, px / proj.h, 0, 0);
+    ctx.strokeStyle = THUMB_INK;
+    // Round joins for the same reason the SVG used them: a hairpin drawn with
+    // mitres grows a spike.
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 22;
+    ctx.stroke(new Path2D(proj.ribbonD));
+
+    // Then throw the antialiasing away. This is what makes it PIXEL art rather
+    // than a small blurry drawing: canvas antialiases a stroke by definition, so
+    // every edge in that little bitmap is a ramp of half-transparent pixels, and
+    // blowing it up with image-rendering: pixelated faithfully enlarges the ramp
+    // - soft pixels become big soft blocks, which is exactly the mush this was
+    // supposed to avoid. Rounding each pixel to fully on or fully off first gives
+    // the hard staircase the icons have.
+    //
+    // Half coverage is the cut: a pixel the stroke covers more than half of
+    // belongs to the road. Cheap at this size - the biggest thumb here is 40x40,
+    // so 1,600 pixels, once per resize rather than per frame.
+    const img = ctx.getImageData(0, 0, px, px);
+    const data = img.data;
+    for (let i = 3; i < data.length; i += 4) data[i] = data[i] >= 128 ? 255 : 0;
+    ctx.putImageData(img, 0, 0);
+  };
+
+  paint();
+  new ResizeObserver(paint).observe(mapEl);
 }
 
 // `tier` is only ever passed for the player's own row - see the tier-colour
@@ -121,6 +201,29 @@ function ladderHtml(
   if (!targets && !showTrainer) return note;
   const earned = targets && bestMs !== null ? medalFor(bestMs, targets) : null;
   const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
+
+  // Under a board, the tiers go in one horizontal strip instead of four stacked
+  // rows. Four rows cost 85px of a panel whose whole inner height is 261px at the
+  // smallest size that still shows it - which is why the board could not fit its
+  // ten rows AND the player's own row underneath them. The strip costs about 30px
+  // and says the same thing: the chip carries the tier (its colour is the key the
+  // rows above already use) and the time is what you are actually reading.
+  // Slowest to fastest, left to right - the same order and the same object as the
+  // pause panel's medal strip, so the two read as one component.
+  if (footer && targets) {
+    const chips = MEDAL_ORDER.filter((t) => targets[t])
+      .map((t) => {
+        const won = MEDAL_ORDER.indexOf(t) <= earnedRank;
+        return (
+          `<span class="tov-chip${won ? ' won' : ''}">` +
+          `<span class="medal ${t}${won ? ' earned' : ''}"></span>` +
+          `<span class="tov-chip-time">${formatChip(targets[t]!)}</span></span>`
+        );
+      })
+      .join('');
+    return `<div class="tov-ladder tov-footer tov-strip">${chips}</div>`;
+  }
+
   const goals = targets
     ? // filter() already copied the array, so reversing it can't disturb the
       // canonical MEDAL_ORDER that every other medal strip reads.
@@ -143,32 +246,39 @@ function ladderHtml(
   return `<div class="tov-ladder${footer ? ' tov-footer' : ''}">${goals}${gate}${note}</div>`;
 }
 
-// Top 10, and - when the player ranks below it - a gap then their own gold row.
-// The ladder follows the board rather than replacing it: which medals are still
-// unwon is the question a player asks with the board already in front of them.
-function rowsHtml(
-  rows: LeaderboardEntry[],
-  mine: { rank: number; timeMs: number; name: string } | null,
-  ladder: string,
-  targets: MedalTargets | null
-): string {
-  if (rows.length === 0) return ladder;
+// The top ten, and nothing else. Your own row (mineHtml) and the medal strip are
+// both pinned outside the scroll box, so this list is free to scroll without
+// taking either of them with it.
+function rowsHtml(rows: LeaderboardEntry[], targets: MedalTargets | null): string {
   const me = currentUserId();
-  const inTop = rows.some((r) => r.userId === me);
-  // The ladder is right under this list, so the colour has its key on screen.
+  // The strip is right under this list, so the colour has its key on screen.
   const tierFor = (ms: number) => (targets ? medalFor(ms, targets) : null);
-  let html = rows
+  return rows
     .map((r, i) => {
       const isMe = r.userId === me;
       return rowHtml(i + 1, r.name, r.timeMs, isMe, isMe ? tierFor(r.timeMs) : null);
     })
     .join('');
-  if (!inTop && mine) {
-    html +=
-      '<div class="tov-gap">···</div>' +
-      rowHtml(mine.rank, mine.name, mine.timeMs, true, tierFor(mine.timeMs));
-  }
-  return html + ladder;
+}
+
+// The player's own row, when they rank below the ten above it. Pinned outside the
+// scroll box like the medal strip, and for the same reason: it is the one row in
+// this panel that is about the person reading it, and on a short panel it was the
+// first thing the ten rows pushed out of sight. The ··· stays as the marker that
+// the ranks jump here rather than continuing.
+function mineHtml(
+  rows: LeaderboardEntry[],
+  mine: { rank: number; timeMs: number; name: string } | null,
+  targets: MedalTargets | null
+): string {
+  if (!mine) return '';
+  const me = currentUserId();
+  if (rows.some((r) => r.userId === me)) return ''; // already up there, in the top ten
+  const tier = targets ? medalFor(mine.timeMs, targets) : null;
+  return (
+    `<div class="tov-mine"><div class="tov-gap">···</div>` +
+    `${rowHtml(mine.rank, mine.name, mine.timeMs, true, tier)}</div>`
+  );
 }
 
 function escapeHtml(s: string): string {
@@ -177,11 +287,120 @@ function escapeHtml(s: string): string {
   return div.innerHTML;
 }
 
+// One track tile: the circuit's own shape, its name, your best time and rank on
+// it, and the medal ladder. Lives here rather than inside renderHome because the
+// pause panel offers the next map with the same tile - a player picking a track
+// from the menu and a player being offered one mid-session are answering the same
+// question, and a second implementation of it would drift the first time either
+// grew a field.
+//
+// `current` is the landing page's "you were last here" marker; `onHover` is its
+// preview-panel swap. The pause panel wants neither, and passes `onPick` to do
+// its own bookkeeping before the navigation.
+export function createTrackTile(
+  track: TrackDef,
+  opts: { current?: boolean; onPick?: () => void; onHover?: () => void } = {}
+): HTMLButtonElement {
+  const record = loadRecord(track.url);
+  const item = document.createElement('button');
+  item.className = opts.current ? 'ice-btn track-item current' : 'ice-btn track-item';
+  // The circuit itself is the tile's icon: the maps read as clearly different
+  // shapes at this size, which a text label never manages.
+  const mapEl = document.createElement('div');
+  mapEl.className = 'track-thumb';
+  item.appendChild(mapEl);
+  // After load, like the background: the thumbnail is what pulls three.js in,
+  // and a tile is clickable by its name long before its shape is drawn.
+  void afterLoad()
+    .then(() => getPreview(track.url))
+    .then((pv) => drawPreview(mapEl, pv.proj))
+    .catch(() => {});
+  const name = document.createElement('span');
+  name.className = 'track-name';
+  name.textContent = track.name;
+  const best = document.createElement('span');
+  best.className = 'track-best';
+  best.textContent = record ? formatMs(record.timeMs) : '—';
+  item.append(name, best);
+  // Medal strip: targets from the authored ladder or the live board (medals.ts),
+  // the earned state from the local PB. Hidden until data resolves / offline.
+  const medalsEl = document.createElement('div');
+  medalsEl.className = 'track-medals';
+  item.appendChild(medalsEl);
+  const drawMedals = (targets: MedalTargets | null) => {
+    if (!targets) return;
+    const earned = record ? medalFor(record.timeMs, targets) : null;
+    const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
+    medalsEl.innerHTML = MEDAL_ORDER.filter((t) => targets[t])
+      .map(
+        (t) =>
+          `<span class="medal ${t}${MEDAL_ORDER.indexOf(t) <= earnedRank ? ' earned' : ''}"` +
+          ` title="${t}: ${formatMs(targets[t]!)}"></span>`
+      )
+      .join('');
+  };
+  // One tile per track, so the board fetch that computeTargets would discard is
+  // paid five times over on the landing page - and it pages now. An authored
+  // ladder needs no network at all, so it draws in the same frame as the tile.
+  if (track.medals) {
+    drawMedals(computeTargets([], track.authorTimeMs, track.medals));
+  } else {
+    void fetchTimeDistribution(track.url, track.version ?? 1).then((times) =>
+      drawMedals(computeTargets(times, track.authorTimeMs, track.medals))
+    );
+  }
+  // Rank out of the field, for a track the player has a time on. The row is
+  // always present, even empty: tiles must be the same height whether or not
+  // they carry a rank, or the ones that do push their medals off the tile.
+  const rank = document.createElement('span');
+  rank.className = 'track-rank';
+  best.append(rank);
+  if (record) {
+    void fetchMyStanding(track.url, track.version ?? 1, record.timeMs).then((s) => {
+      if (s) rank.textContent = `#${s.rank} / ${s.total}`;
+    });
+  } else {
+    // No time, so no rank - but the row above is reserved either way, and blank is
+    // a waste of the one line on the tile that could say something about the track
+    // rather than about the player. The em dash says they are not on the board; it
+    // does not say that 5,229 other people are, which is the part that makes an
+    // unraced track look worth racing.
+    //
+    // The same number the rank line carries as its denominator once they do have a
+    // time, so the row keeps meaning the same thing across a first lap - it just
+    // stops being about the crowd and starts being about them. Reusing that row
+    // rather than adding one is not only tidier: a fourth line on a 105px tile
+    // (three columns on a 375px phone) comes straight out of .track-thumb, and
+    // measured, it took the drawing from 20px to 5px.
+    //
+    // Deferred like the thumbnail and the medals - one count query per tile, none
+    // of it racing the paint.
+    void afterLoad()
+      .then(() => fetchFieldSize(track.url, track.version ?? 1))
+      .then((n) => {
+        // Blank rather than "0 players" on an empty or unreachable board: an empty
+        // board is not a selling point, and offline is not a fact about the track.
+        if (!n) return;
+        // Compact above a thousand - the full "5,229 players" wraps inside a 105px
+        // tile, and a wrap here costs the drawing exactly as a fourth line would.
+        const count = n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
+        rank.textContent = `${count} player${n === 1 ? '' : 's'}`;
+      })
+      .catch(() => {});
+  }
+  item.addEventListener('click', () => (opts.onPick ? opts.onPick() : openTrack(track.url)));
+  item.addEventListener('pointerenter', (e) => {
+    if (e.pointerType === 'mouse' || e.pointerType === 'pen') playSound('hover');
+  });
+  if (opts.onHover) item.addEventListener('mouseenter', opts.onHover);
+  return item;
+}
+
 export function renderHome(tracks: TrackDef[]): void {
   // The touch controls are appended to <body> by input.ts at import time, which
-  // runs BEFORE this does - so the `.home ~ .brake-pad` sibling rule that used to
-  // hide them never matched, and the REVERSE pad sat on the menu. A body class
-  // doesn't care what order anything was appended in.
+  // runs BEFORE this does - so a `.home ~ .drift-pad` sibling rule would never
+  // match, and the controls would sit on top of the menu. A body class doesn't
+  // care what order anything was appended in.
   document.body.classList.add('on-home');
   // Full-page 3D flythrough of the hovered track, behind the menu. Decoration, so
   // it loads after the page does - the tiles are clickable without a renderer.
@@ -295,10 +514,19 @@ export function renderHome(tracks: TrackDef[]): void {
         // into the name beside it. Sized here from the only row that can be wide,
         // and set on the container so every row keeps the same column.
         const digits = Math.max(2, String(mine?.rank ?? 10).length);
+        // Ladder OUTSIDE .tov-rows, as a sibling. It used to be the last child of
+        // the scroll box, which meant the medals were only visible when the rows
+        // happened to leave room: ten rows have a min-height each, so on any panel
+        // short enough for them to reach it the box scrolled and the ladder - the
+        // one part of this that says what you are aiming at - sat below the fold.
+        // Out here the rows scroll under a fixed footer instead.
         lbEl.innerHTML =
           `<div class="tov-title">${escapeHtml(track.name)}</div>` +
-          `<div class="tov-rows${rows.length === 0 ? ' ladder' : ''}" style="--lb-rank-w:${digits}ch">` +
-          `${rowsHtml(rows, mine, ladder, targets)}</div>`;
+          (rows.length === 0
+            ? ''
+            : `<div class="tov-rows" style="--lb-rank-w:${digits}ch">${rowsHtml(rows, targets)}</div>` +
+              `<div class="tov-pinned" style="--lb-rank-w:${digits}ch">${mineHtml(rows, mine, targets)}</div>`) +
+          ladder;
       })
       .catch(() => {});
   }
@@ -306,72 +534,12 @@ export function renderHome(tracks: TrackDef[]): void {
   const list = document.createElement('div');
   list.className = 'track-list';
   for (const track of tracks) {
-    const record = loadRecord(track.url);
-    const item = document.createElement('button');
-    item.className = track.url === lastPlayed.url ? 'ice-btn track-item current' : 'ice-btn track-item';
-    // The circuit itself is the tile's icon: the four maps read as clearly
-    // different shapes at this size, which a text label never manages.
-    const mapEl = document.createElement('div');
-    mapEl.className = 'track-thumb';
-    item.appendChild(mapEl);
-    // After load, like the background: the thumbnail is what pulls three.js in,
-    // and a tile is clickable by its name long before its shape is drawn.
-    void afterLoad()
-      .then(() => getPreview(track.url))
-      .then((pv) => (mapEl.innerHTML = previewSvg(pv.proj, pv.start)))
-      .catch(() => {});
-    const name = document.createElement('span');
-    name.className = 'track-name';
-    name.textContent = track.name;
-    const best = document.createElement('span');
-    best.className = 'track-best';
-    best.textContent = record ? formatMs(record.timeMs) : '—';
-    item.append(name, best);
-    // Medal strip: targets from the authored ladder or the live board
-    // (medals.ts), the earned state from the local PB. Hidden until data
-    // resolves / offline.
-    const medalsEl = document.createElement('div');
-    medalsEl.className = 'track-medals';
-    item.appendChild(medalsEl);
-    const drawMedals = (targets: MedalTargets | null) => {
-      if (!targets) return;
-      const earned = record ? medalFor(record.timeMs, targets) : null;
-      const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
-      medalsEl.innerHTML = MEDAL_ORDER.filter((t) => targets[t])
-        .map(
-          (t) =>
-            `<span class="medal ${t}${MEDAL_ORDER.indexOf(t) <= earnedRank ? ' earned' : ''}"` +
-            ` title="${t}: ${formatMs(targets[t]!)}"></span>`
-        )
-        .join('');
-    };
-    // One tile per track, so the board fetch that computeTargets would discard is
-    // paid five times over on the landing page - and it pages now. An authored
-    // ladder needs no network at all, so it draws in the same frame as the tile.
-    if (track.medals) {
-      drawMedals(computeTargets([], track.authorTimeMs, track.medals));
-    } else {
-      void fetchTimeDistribution(track.url, track.version ?? 1).then((times) =>
-        drawMedals(computeTargets(times, track.authorTimeMs, track.medals))
-      );
-    }
-    // Rank out of the field, for a track the player has a time on. The row is
-    // always present, even empty: tiles must be the same height whether or not
-    // they carry a rank, or the ones that do push their medals off the tile.
-    const rank = document.createElement('span');
-    rank.className = 'track-rank';
-    best.append(rank);
-    if (record) {
-      void fetchMyStanding(track.url, track.version ?? 1, record.timeMs).then((s) => {
-        if (s) rank.textContent = `#${s.rank} / ${s.total}`;
-      });
-    }
-    item.addEventListener('click', () => openTrack(track.url));
-    item.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse' || e.pointerType === 'pen') playSound('hover');
-    });
-    item.addEventListener('mouseenter', () => showOverlay(track));
-    list.appendChild(item);
+    list.appendChild(
+      createTrackTile(track, {
+        current: track.url === lastPlayed.url,
+        onHover: () => showOverlay(track),
+      })
+    );
   }
   // Tiles on the left, the reserved preview panel on the right.
   const content = document.createElement('div');
@@ -422,7 +590,7 @@ export function createTopBar(h: TopBarHandlers): TopBar {
     return btn;
   }
 
-  const pauseBtn = makeButton('ice-btn pause-btn', iconPause, h.onPause);
+  const pauseBtn = makeButton('ice-btn pause-btn top-bar-pause', iconPause, h.onPause);
   pauseBtn.setAttribute('aria-label', 'Pause');
   // Collapsed to zero width while driving; .open reveals it. Grouped in one
   // wrapper so the whole set slides as a single object rather than four.
@@ -441,8 +609,15 @@ export function createTopBar(h: TopBarHandlers): TopBar {
 
   return {
     setPaused(paused: boolean) {
-      pauseBtn.innerHTML = paused ? iconPlay : iconPause;
-      pauseBtn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+      // The pause button steps aside while paused rather than turning into a
+      // resume button. The pause panel carries its own Continue now, sized and
+      // labelled and sitting where the eye already is at the end of reading the
+      // board - against which a 52px icon back in the corner is a second way to
+      // do the same thing that a player has to notice first. Driving is
+      // unchanged: the corner is the pause button and nothing else.
+      pauseBtn.classList.toggle('stowed', paused);
+      // Out of the tab order with it, or Tab still lands on an invisible button.
+      pauseBtn.inert = paused;
       extra.classList.toggle('open', paused);
       // Hidden from the tab order too while collapsed - the icons are visually
       // gone, so focus must not still land on them mid-lap.

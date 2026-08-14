@@ -97,15 +97,27 @@ globalThis.addEventListener('keyup', (e) => {
 // (COAST_ROTATION_MULTIPLIER keys off `forward <= 0`). Raw dy was the real
 // culprit, not Y itself: a thumb pivots in an arc, so hard lock delivered
 // (-0.9, -0.3) and braked without being asked. The deadzone fixes that directly.
-// Full reverse stays on the pad - it's the only way out of a wall, and it should
-// be one deliberate press rather than a stick pulled to its limit.
+// Reverse is the bottom of the stick's own travel. It used to be a separate pad
+// in the bottom-right corner, on the reasoning that escaping a wall should be one
+// deliberate press rather than a stick pulled to its limit - but that corner is
+// where a right thumb rests in landscape, and the entire right half is
+// hold-to-drift, so the pad turned the most natural drift grip on a phone into a
+// reverse at the moment drift matters most. One control fewer, and the half it
+// was carved out of goes back to meaning one thing.
 const JOYSTICK_RADIUS = 60;
 // Downward travel ignored before the throttle reacts at all, as a fraction of
 // the radius, plus how much more is demanded at full steering lock.
 const STICK_LIFT_DEADZONE = 0.2;
 const STICK_LIFT_TURN_GUARD = 0.3;
-// Floor of the stick's throttle range: it reaches a light brake, never full
-// reverse - that stays on the pad so a wall escape is always one clear press.
+// Floor of the stick's throttle range, and deliberately NOT full reverse even
+// though the pad that used to own full reverse is gone. -0.4 is enough to get
+// unstuck: reversing from a standstill has vForward 0, so `poweringForward` is
+// true and `braking` is false (player.ts), which means it draws 40% of
+// ACCELERATION at full strength - no brake scaling, no top-speed fade. Deepening
+// it to -1 was tried and reverted: the reverse band is only the last ~9px of
+// stick travel, so overshooting the coast plateau mid-corner would have snapped
+// the cube into full reverse - the same accidental input the pad was removed for,
+// moved onto the steering thumb.
 const STICK_LIFT_FLOOR = -0.4;
 // Where the coast plateau (forward = 0) starts and ends, as a fraction of the
 // throttle travel left after the deadzone.
@@ -114,7 +126,6 @@ const COAST_TO = 0.82;
 
 let moveTouchId: number | null = null;
 let driftTouchId: number | null = null;
-let brakeTouchId: number | null = null;
 let originX = 0;
 let originY = 0;
 // The stick's own throttle demand, kept apart from moveInput.forward so the
@@ -122,7 +133,7 @@ let originY = 0;
 let stickForward = 1;
 let joystickEl: HTMLDivElement | null = null;
 let knobEl: HTMLDivElement | null = null;
-let brakePadEl: HTMLDivElement | null = null;
+let driftPadEl: HTMLDivElement | null = null;
 
 // Taps that land on a real UI control (menu buttons, name field, music widget)
 // must pass through as normal clicks - we don't drive or preventDefault on those.
@@ -177,25 +188,17 @@ function parkJoystick() {
   moveKnob(0);
 }
 
-// Labelled REVERSE, not BRAKE. "Brake" reads as THE way to slow down, so players
-// stop looking and never find the stick's coast band - which is the better tool
-// (coasting sheds half the speed of braking for the same cornering bonus).
-// "Reverse" reads as the way to get unstuck, which is all this needs to be.
-// A div, not a <button>: isUiTarget() deliberately ignores real controls so their
-// clicks still fire, which would make a button here undriveable.
-function ensureBrakePad() {
-  if (brakePadEl) return;
-  brakePadEl = document.createElement('div');
-  brakePadEl.className = 'brake-pad';
-  brakePadEl.textContent = 'REVERSE';
-  document.body.appendChild(brakePadEl);
-}
-
-function brakePadHit(touch: Touch): boolean {
-  if (!brakePadEl || brakePadEl.style.display === 'none') return false;
-  const r = brakePadEl.getBoundingClientRect();
-  if (r.width === 0) return false;
-  return touch.clientX >= r.left && touch.clientX <= r.right && touch.clientY >= r.top && touch.clientY <= r.bottom;
+// A dim permanent marker for the drift half, on the same argument the parked
+// joystick is built on: a control that only exists once you guessed to touch
+// there teaches nobody. Drift was the one touch control with no resting visual -
+// it was advertised by a single flash of the hint plate, and hasDrifted is a
+// lifetime pref, so a player who missed that flash was never told again.
+function ensureDriftPad() {
+  if (driftPadEl) return;
+  driftPadEl = document.createElement('div');
+  driftPadEl.className = 'drift-pad';
+  driftPadEl.textContent = 'DRIFT';
+  document.body.appendChild(driftPadEl);
 }
 
 function moveKnob(dx: number, dy = 0) {
@@ -235,12 +238,7 @@ function handleTouchStart(e: TouchEvent) {
   for (let i = 0; i < e.changedTouches.length; i++) {
     const touch = e.changedTouches[i];
     const onLeftHalf = touch.clientX < globalThis.innerWidth / 2;
-    // Tested before the drift half, since the pad lives inside it.
-    if (brakePadHit(touch) && brakeTouchId === null) {
-      brakeTouchId = touch.identifier;
-      brakePadEl?.classList.add('held');
-      engaged = true;
-    } else if (onLeftHalf && moveTouchId === null) {
+    if (onLeftHalf && moveTouchId === null) {
       moveTouchId = touch.identifier;
       touchActive = true;
       originX = touch.clientX;
@@ -251,6 +249,7 @@ function handleTouchStart(e: TouchEvent) {
       engaged = true;
     } else if (!onLeftHalf && driftTouchId === null) {
       driftTouchId = touch.identifier;
+      driftPadEl?.classList.add('held');
       engaged = true;
     }
   }
@@ -261,11 +260,15 @@ function handleTouchStart(e: TouchEvent) {
   e.preventDefault();
 }
 
-// One place decides the throttle, in priority order: a held brake pad wins, then
-// the stick's own demand while a thumb is on it, then auto-accelerate.
+// One place decides the throttle: the stick's own demand while a thumb is on it,
+// then auto-accelerate. There used to be a REVERSE pad ahead of both, carved out
+// of the drift half's bottom-right corner - removed, because that corner is
+// where a right thumb rests in landscape and the whole right half is
+// hold-to-drift, so the most natural drift grip on a phone produced a reverse
+// instead, mid-corner, at speed. The stick reaches full reverse on its own
+// (STICK_LIFT_FLOOR), which is all the pad was ever for.
 function applyTouchThrottle() {
-  if (brakeTouchId !== null) moveInput.forward = -1;
-  else if (moveTouchId !== null) moveInput.forward = stickForward;
+  if (moveTouchId !== null) moveInput.forward = stickForward;
   else moveInput.forward = touchDriving ? 1 : 0;
 }
 
@@ -316,10 +319,7 @@ function handleTouchEnd(e: TouchEvent) {
       handled = true;
     } else if (id === driftTouchId) {
       driftTouchId = null;
-      handled = true;
-    } else if (id === brakeTouchId) {
-      brakeTouchId = null;
-      brakePadEl?.classList.remove('held');
+      driftPadEl?.classList.remove('held');
       handled = true;
     }
   }
@@ -332,16 +332,16 @@ function handleTouchEnd(e: TouchEvent) {
 export function resetAutoDrive() {
   touchDriving = false;
   keyArmed = false;
-  // A restart mid-brake would otherwise leave the pad stuck held.
-  brakeTouchId = null;
-  brakePadEl?.classList.remove('held');
+  // A restart mid-drift would otherwise leave the marker stuck lit.
+  driftTouchId = null;
+  driftPadEl?.classList.remove('held');
   if (!touchActive) updateFromKeys();
 }
 
 if ('ontouchstart' in globalThis) {
   // Both controls are on screen from the start - they have to be findable
   // before they can be used. CSS hides them outside gameplay.
-  ensureBrakePad();
+  ensureDriftPad();
   ensureJoystickElements();
   // The parked position is measured off the viewport, so it has to follow a
   // rotation or a browser-chrome resize.

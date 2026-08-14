@@ -49,6 +49,85 @@ export const liftHintSeenPref = {
   set: (on: boolean) => write(LIFT_HINT_KEY, on),
 };
 
+// The best medal a player has been SHOWN on a track, which is not the same as the
+// best they hold. The celebration is owed on the difference between the two.
+//
+// Per track, because medals are: gold on one map says nothing about another, and
+// a single global "last celebrated" would swallow every medal after the first.
+//
+// Stored as the tier string rather than a rank, so the value in storage still
+// means something when read by hand, and an unknown string (a tier renamed, a
+// corrupted write) simply falls back to "nothing shown yet" - which shows one
+// celebration too many rather than swallowing one, the right way round to fail.
+const MEDAL_SHOWN_KEY = 'webcube.medalShown.';
+
+export const medalShownPref = {
+  get(mapUrl: string): string | null {
+    try {
+      return localStorage.getItem(MEDAL_SHOWN_KEY + mapUrl);
+    } catch {
+      return null;
+    }
+  },
+  set(mapUrl: string, tier: string): void {
+    try {
+      localStorage.setItem(MEDAL_SHOWN_KEY + mapUrl, tier);
+    } catch {
+      // No storage: the celebration may replay on a later visit. Harmless, and
+      // better than not showing it at all.
+    }
+  },
+};
+
+// --- Visit-scoped state (sessionStorage, not localStorage) -----------------
+//
+// Which lessons this VISIT has already fired. It was a plain variable inside
+// init(), which meant it died on every page load - and openTrack() navigates, so
+// changing track silently started the sequence over and replayed every lesson.
+// Measured on the playtime view, a typical play spans 1.7-1.9 page loads, so that
+// was most of a session's lessons arriving twice.
+//
+// sessionStorage rather than localStorage because a visit is exactly what it
+// models: per tab, gone when the tab closes. Persisted, a lesson shown yesterday
+// would never be shown again to someone coming back to a game they have forgotten.
+//
+// A companion visit-driving-time counter lived here while the lessons ran off a
+// stopwatch. They are paced by lap count now, so it went with them.
+const VISIT_HINTS_KEY = 'webcube.visitHintsFired';
+
+function readSession(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null; // storage unavailable - the visit just won't carry across pages
+  }
+}
+
+function writeSession(key: string, value: string): void {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // as above: degrades to the old per-page behaviour rather than breaking
+  }
+}
+
+// The one-shot lessons already shown this visit. Needed even though each has its
+// own lifetime pref: hasPausedPref is only set when the player actually PAUSES, so
+// without this the pause hint would re-fire on every track change, forever - each
+// new page starts its own lap count and would reach lap 2 again.
+export const visitHintsFired = {
+  has(name: string): boolean {
+    return (readSession(VISIT_HINTS_KEY) ?? '').split(',').includes(name);
+  },
+  add(name: string): void {
+    const fired = (readSession(VISIT_HINTS_KEY) ?? '').split(',').filter(Boolean);
+    if (!fired.includes(name)) writeSession(VISIT_HINTS_KEY, [...fired, name].join(','));
+  },
+  clear(): void {
+    writeSession(VISIT_HINTS_KEY, '');
+  },
+};
+
 // Rebindable primary key per action, stored as KeyboardEvent.code (physical
 // position - layout-independent, so WASD is ZQSD on AZERTY automatically).
 // Arrows, right Shift and Enter stay fixed alternates in input.ts.

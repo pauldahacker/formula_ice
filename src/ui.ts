@@ -5,6 +5,10 @@ import type { MedalTargets, MedalTier } from './medals';
 import { submitName } from './net/leaderboard';
 import type { LeaderboardRow } from './net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from './net/identity';
+import { createTrackTile } from './menu';
+import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
+import type { TrackDef } from './tracks';
+import { TRAINER_NAME } from './trainer';
 
 // The mid-lap lessons the controls plate can carry, one at a time. Named rather
 // than boolean so answering one can never cancel another - see dismissHint.
@@ -19,11 +23,33 @@ export type GameUI = {
   setTime(ms: number): void;
   showResult(ms: number, isNewBest: boolean): void;
   hideResult(): void;
+  // The gate opening: freeze, name the medal, and point at the board it unlocks.
+  // Calls back when it has finished, which is main.ts's cue to open the pause
+  // panel - the celebration says what you can now do, the panel is where you do it.
+  // `climb` is where the player stood when the session began and where they stand
+  // now; null, or a climb of zero, simply shows no line.
+  // `opts.skipAfterMs` is when a tap or key starts ending it early; 0 means from
+  // the first frame. Defaults to TRAINER_WIN_SKIP_MS.
+  celebrateTrainerWin(
+    tier: MedalTier,
+    climb: { from: number; to: number } | null,
+    opts: { skipAfterMs?: number },
+    onDone: () => void
+  ): void;
+  // Run a pointer demonstrating a click on one of the board's rows. The
+  // trainer-win hand-off turns it on; the next ordinary pause turns it off.
+  // Nothing else in the panel changes - see the note on the implementation.
+  spotlightBoard(on: boolean): void;
   showPause(): void;
   hidePause(): void;
   // `locked` greys the field the same way the pre-race board does, for a player
   // who hasn't finished a lap yet.
   setLeaderboard(rows: LeaderboardRow[], locked?: boolean): void;
+  // Bring the corner board up for `ms`, then hide it again. The lap result is
+  // what it is for; main.ts sizes the window from the delta it just showed.
+  revealBoard(ms: number): void;
+  // Hide it for the lap about to be driven (called at the lights).
+  hideBoardForLap(): void;
   // The whole field, in the HUD board's own corner, while the cube waits at the
   // line. Rows carrying a stored lap are clickable - picking one makes that
   // player the pink ghost. Cleared by setLeaderboard, which the first input calls.
@@ -57,10 +83,13 @@ export type GameUI = {
   // `from` null means "just say where it landed" - a first lap with no climb to
   // draw. Nothing is drawn for a PB that gained no places: the delta said it all.
   flashRankGain(from: number | null, to: number): void;
+  // "You're on the leaderboard" + a way to be named, right under the banner. Once
+  // per page load, and silent for anyone who already has a name.
+  promptName(): void;
   flashChase(text: string, kind: 'rival' | 'own'): void;
   // The way on to another track, in the pause panel. Named rather than "menu":
   // the board above it is what makes a player wonder where else they'd rank.
-  setNextTrack(name: string, onGo: () => void): void;
+  setNextTrack(track: TrackDef, onGo: () => void): void;
   setSpeed(unitsPerSecond: number): void;
   showControls(): void;
   hideControls(): void;
@@ -81,11 +110,18 @@ export type GameUI = {
   dismissHint(which: HintName): void;
 };
 
-// Resume/restart/home are the top bar's. Nothing outside the pause panel needs to
-// pause any more - the name prompt was the last caller that did.
-export function createUI(onRestart: () => void): GameUI {
+// `onTogglePause` serves the two places inside the UI that move the pause state
+// themselves: the name prompt, which has to pause before it can hand the
+// keyboard to a text field, and the pause panel's own Continue button. Restart
+// and home are still the top bar's.
+export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
+
+  // Declared up here rather than beside the controls hint that first needed it:
+  // half the surfaces below now branch on it, including the callout stack, and a
+  // pure media query has nothing to wait for.
+  const isTouch = window.matchMedia('(pointer: coarse)').matches;
 
   const timerEl = document.createElement('div');
   timerEl.className = 'timer';
@@ -273,14 +309,50 @@ export function createUI(onRestart: () => void): GameUI {
   // first lap, the rival after it. Silent with no rival to name, and on touch,
   // where the two-row HUD has no height to spare beside the timer.
   function hudNote(): string {
-    if (isTouch) return '';
-    if (lockedBoard) return `<div class="lb-note">Finish a lap to enter</div>`;
+    // Touch normally has no room for a line here - the two-row HUD sits beside a
+    // 48px timer. The locked state is the exception, and has to be: a greyed board
+    // with no explanation is just a broken board, and on touch this is the ONLY
+    // place the reason can appear, because a first-time player never gets the full
+    // pre-race panel that carries it (showPreRaceBoard bails before their first
+    // time). The extra line is 14px, and the callout stack below is positioned to
+    // clear the taller of the two states.
+    if (isTouch) return lockedBoard ? `<div class="lb-note">Beat ${TRAINER_NAME}</div>` : '';
+    // Names the gate rather than describing it. "Finish a lap to enter" was true
+    // when any time opened the board; the door is Professor Ice now, and he is
+    // the pink cube already on track - so the line points at something the player
+    // can see rather than at an abstraction.
+    if (lockedBoard) return `<div class="lb-note">Beat ${TRAINER_NAME} to enter</div>`;
     const rival = lastRows.find((r) => r.isRival);
     return rival ? `<div class="lb-note">Try to beat ${escapeHtml(rival.name)}</div>` : '';
   }
 
+  // The corner board is a LAP RESULT now, not a permanent fixture. It used to sit
+  // in the corner for the whole lap, which made it wallpaper: nine rows that do
+  // not change while you drive, in the one part of the screen a player glances at
+  // when something has happened. Shown only at a crossing, for a beat, it is
+  // information again - and the rest of the lap is the road.
+  //
+  // Zero means "not being held", which is the state during a lap and before the
+  // first one. Pre-race is its own mode and ignores all of this: that board is
+  // the full-height clickable one, and it is deliberately up while parked.
+  let boardHoldUntil = 0;
+  let boardHideTimer = 0;
+  // Whether the pause panel is up. Everything that puts a message on screen checks
+  // this and waits rather than firing into a stopped game.
+  let uiPaused = false;
+  // Driving, as opposed to parked on the line. Only the driving state hides the
+  // board: parked, it is what the player is reading before they set off, and the
+  // pre-race mode below turns it into the full clickable field.
+  let racing = false;
+
   function renderLeaderboard() {
     if (lastRows.length === 0) {
+      leaderboardEl.classList.add('hidden');
+      return;
+    }
+    // Mid-lap, with nothing being held: away it goes. Not while parked, where the
+    // board is what the player is reading before they set off.
+    if (!preRaceMode && racing && boardHoldUntil <= Date.now()) {
       leaderboardEl.classList.add('hidden');
       return;
     }
@@ -351,18 +423,65 @@ export function createUI(onRestart: () => void): GameUI {
   root.append(ghostTagPlayer, ghostTagRival);
   const ghostTag = { player: ghostTagPlayer, rival: ghostTagRival };
 
+  // Every message that floats over the middle of the screen lives in this one
+  // column, stacked rather than each pinned to its own percentage of the height.
+  // They used to be positioned independently - the banner centred on 40%, the
+  // goal line on 50% - which only held while both stayed short. A lap boundary
+  // fires both at once, and once the banner grew its rank line and the goal line
+  // wrapped to two lines, the 10% of height between the two anchors stopped being
+  // enough: below ~535px tall they touched, and on a 560x470 window they sat 70px
+  // deep inside each other. A column cannot overlap itself at any size, so this is
+  // the fix for the whole class rather than a nudge to two magic numbers.
+  const calloutsEl = document.createElement('div');
+  calloutsEl.className = 'callouts';
+  root.appendChild(calloutsEl);
+
   // Lap-finish banner: the time delta vs the previous PB, green/red, auto-fades.
   const bannerEl = document.createElement('div');
   bannerEl.className = 'lap-banner';
-  root.appendChild(bannerEl);
+  calloutsEl.appendChild(bannerEl);
   // What the banner said before the rank line was appended, so flashRankGain can
   // add to it without re-deriving the time and medal it is joining.
   let bannerHtml = '';
 
-  // One-shot goal callout at race start ("catch the pink ghost — name").
+  // "You're on the board - name yourself", directly under the banner carrying the
+  // time and the rank it is talking about. Measured before it came back: of 5,014
+  // players only 340 - 6.78% - ever chose a name, because the nickname field lives
+  // inside the pause panel and nothing anywhere said so. A leaderboard 93% full of
+  // Guest-40150 is not somewhere anyone comes back to defend a place.
+  //
+  // It never steals focus: typing into a field mid-lap would eat the driving keys,
+  // so the button pauses first and the pause panel's own field takes it from there.
+  // On touch there is no button - every pixel is a control surface and a tap target
+  // in a thumb zone is a mis-tap waiting to pause someone mid-corner - so it points
+  // at pause instead.
+  const namePromptEl = document.createElement('div');
+  namePromptEl.className = 'name-prompt';
+  const namePromptText = document.createElement('span');
+  // NOT "you're on the leaderboard" - the rank line directly above it has just
+  // said exactly that, with the actual position. This only has to make the ask.
+  namePromptText.textContent = isTouch ? 'Pause to set a name' : 'Add your name to the board';
+  namePromptEl.appendChild(namePromptText);
+  if (!isTouch) {
+    const namePromptBtn = document.createElement('button');
+    namePromptBtn.className = 'ice-btn pause-action';
+    namePromptBtn.textContent = 'Set name';
+    namePromptBtn.addEventListener('click', () => {
+      dropCallout(namePromptEl);
+      onTogglePause(); // we're running, so this pauses
+      nameInput.focus();
+    });
+    namePromptEl.appendChild(namePromptBtn);
+  }
+  calloutsEl.appendChild(namePromptEl);
+  let namePrompted = false;
+
+
+  // One-shot goal callout at race start ("catch the pink ghost — name"). Third in
+  // the column, so it reads under the lap result it follows.
   const chaseEl = document.createElement('div');
   chaseEl.className = 'chase-hint';
-  root.appendChild(chaseEl);
+  calloutsEl.appendChild(chaseEl);
 
   // How long the drift hint stays up once the lap is under way. It's a cap, not a
   // duration: main.ts drops the hint the moment drift is actually held.
@@ -386,39 +505,158 @@ export function createUI(onRestart: () => void): GameUI {
   // and are done, this one asks the player to change how they drive a corner, and
   // it wants to still be there for the corner they try it on.
   const LIFT_HINT_MS = 11000;
-  // One plate, so one timer: a phase starting always cancels whatever the last
-  // one had pending. Nothing can arrive over the top of another lesson.
-  let hintTimer = 0;
-  // WHICH lesson that timer belongs to, from the moment it is armed until it is
-  // hidden again. Without this the only question the code could answer was "is a
-  // hint pending", so answering one lesson silently cancelled another.
+  // Quiet plate between two lessons. Their triggers are independent, so nothing
+  // stops them landing seconds apart, and two lessons back to back read as one
+  // long instruction nobody finishes.
+  const HINT_MIN_GAP_MS = 8000;
+  // Quiet screen between two CALLOUTS - the lap banner, the rank climb, the name
+  // ask, the next-map offer, the goal line.
+  //
+  // This was 220ms on touch and 250ms on desktop, which is a fade, not a gap. A
+  // first lap fires four or five of these in a row, and back to back at a fifth of
+  // a second they read as one long scroll of text rather than as separate things
+  // that each want a decision - the "bombardment" a first-time player meets at the
+  // exact moment they are also being asked to keep driving. 1.4s is long enough
+  // that the screen is visibly empty between two messages, which is what makes the
+  // next one register as new.
+  //
+  // Costs nothing on a lap that has one message, which is every lap after the
+  // second: the gap is only ever paid BETWEEN messages.
+  const CALLOUT_GAP_MS = 1400;
+  // How long the medal screen holds before handing over to the pause panel. The
+  // spin runs 1.5s and the rays turn for the whole of it, so most of this is the
+  // cube simply sitting there earned with the rays sweeping behind it.
+  //
+  // A long hold is only safe because it can be skipped - see TRAINER_WIN_SKIP_MS.
+  // Without that, five seconds of animation on every medal would be five seconds
+  // of the game holding the controls hostage on the tenth one.
+  const TRAINER_WIN_MS = 5200;
+  // When a tap or a key starts ending it early. Not from zero: the first two
+  // seconds are the spin and the impact, which are the part worth seeing, and a
+  // player whose thumb is still on the screen from the lap they just finished
+  // would skip the whole thing before it registered. After that it is theirs to
+  // cut short.
+  const TRAINER_WIN_SKIP_MS = 2000;
+  // Both remaining lessons are armed BY a lap crossing, which is the single
+  // busiest moment on screen: the delta banner, a medal, the rank climb and the
+  // name prompt all belong to it, and the last two arrive behind a fetch. armHint
+  // already refuses to show over a live callout, but the fetch means the stack can
+  // still be EMPTY at the instant the lesson asks - so it would slip in, and the
+  // rank line would then shove it off the screen. Three seconds is enough for the
+  // round trip to land and register as busy.
+  const LAP_HINT_DELAY_MS = 3000;
+  // When the lesson currently on screen frees the plate. Zero until the first one
+  // shows, so nothing delays the drift lesson at the lights.
+  let hintClearAt = 0;
+  // Two timers, because a lesson on screen and a lesson waiting to arrive are
+  // different things. One timer meant arming a DELAYED hint cancelled the hide of
+  // the one currently up and blanked the plate immediately, cutting a line off
+  // mid-sentence the moment anything queued behind it. The queued one must wait
+  // its turn without taking the screen away from the one still being read.
+  let showTimer = 0;
+  let hideTimer = 0;
+  // On screen now, versus armed and waiting. dismissHint has to be able to cancel
+  // either: a player who drifts during the drift lesson's 4.5s arming delay has
+  // answered it just as much as one who drifts while it is up.
   let liveHint: HintName | null = null;
+  let pendingHint: HintName | null = null;
+  // The cap the live lesson was given, and when it went up, so an interrupted one
+  // can be judged: re-run in full if it barely started, dropped if it had its say.
+  let liveHintCap = 0;
+  let liveHintShownAt = 0;
+  // Lessons that have already been given a second run. One replay is a rescue; two
+  // is a lesson that will not go away - and with a lap landing every 15-30s an
+  // unbounded re-queue meant "release W" was on screen more or less permanently.
+  const replayed = new Set<HintName>();
 
-  // Arm a mid-lap lesson: hide the plate, wait out whatever else the moment is
-  // already saying, then show the plate cut down to this phase and take it away
-  // again after `capMs`. delayMs 0 shows it straight away (touch drift).
+  function clearPlate() {
+    controlsEl.classList.add('hidden');
+    controlsEl.classList.remove(...HINT_PHASES);
+    liveHint = null;
+  }
+
+  // Is a lap's own message on screen, or about to be? Touch has the queue to ask;
+  // desktop overlaps rows, so it asks the clear-time instead.
+  function calloutsBusy(): boolean {
+    return isTouch ? calloutShowing !== null || calloutQueue.length > 0 : calloutsClearAt > Date.now();
+  }
+
+  // Arm a mid-lap lesson. It waits for three things, whichever is longest: the
+  // caller's own "not before", the quiet gap owed to the previous lesson, and the
+  // lap's own callouts being finished. That last one is why it re-checks rather
+  // than computing once - callouts arrive in bursts, and a lesson that measured the
+  // screen before the burst finished would land in the middle of it.
   function armHint(phase: HintName, delayMs: number, capMs: number) {
-    clearTimeout(hintTimer);
-    liveHint = phase;
+    clearTimeout(showTimer);
+    pendingHint = phase;
+
     const show = () => {
+      clearTimeout(hideTimer);
+      pendingHint = null;
+      liveHint = phase;
+      liveHintCap = capMs;
+      liveHintShownAt = Date.now();
       controlsEl.classList.remove('hidden', 'phase-steer', ...HINT_PHASES);
       controlsEl.classList.add(`phase-${phase}`);
-      hintTimer = window.setTimeout(() => {
+      hintClearAt = Date.now() + capMs;
+      hideTimer = window.setTimeout(() => {
         controlsEl.classList.add('hidden');
         liveHint = null;
       }, capMs);
     };
-    if (delayMs === 0) {
+
+    const attempt = () => {
+      // Held, not cancelled: the lesson is still owed, it just cannot be taught to
+      // someone looking at the pause panel.
+      if (uiPaused) {
+        showTimer = window.setTimeout(attempt, 400);
+        return;
+      }
+      const gap = hintClearAt + HINT_MIN_GAP_MS - Date.now();
+      if (gap > 0) {
+        showTimer = window.setTimeout(attempt, gap);
+        return;
+      }
+      if (calloutsBusy()) {
+        // Desktop knows exactly when the rows clear; touch only knows the queue is
+        // not empty, so it looks again shortly.
+        const wait = isTouch ? 300 : Math.max(250, calloutsClearAt - Date.now() + 250);
+        showTimer = window.setTimeout(attempt, wait);
+        return;
+      }
       show();
-      return;
-    }
-    controlsEl.classList.add('hidden');
-    hintTimer = window.setTimeout(show, delayMs);
+    };
+
+    // Only blank the plate if nothing is using it. Something already up keeps the
+    // screen and its own hide timer until its cap runs out.
+    if (liveHint === null) controlsEl.classList.add('hidden');
+    if (delayMs > 0) showTimer = window.setTimeout(attempt, delayMs);
+    else attempt();
+  }
+
+  // A lap message has taken the screen while a lesson was on it. The lesson does
+  // not get hidden and resumed - half a sentence before the interruption and half
+  // after is worse than either - it is pulled and re-queued to run again in full
+  // once the callouts are done.
+  function calloutsTookOver() {
+    if (liveHint === null) return;
+    const phase = liveHint;
+    const cap = liveHintCap;
+    const shownFor = Date.now() - liveHintShownAt;
+    clearTimeout(hideTimer);
+    clearPlate();
+    // Let it go if it already had most of its run - it was read - or if it has
+    // been rescued once already. Otherwise a track where laps land every 20s keeps
+    // restarting the same lesson for the whole session.
+    if (shownFor >= cap / 2 || replayed.has(phase)) return;
+    replayed.add(phase);
+    // It never had its turn, so it owes no quiet gap to itself.
+    hintClearAt = 0;
+    armHint(phase, 0, cap);
   }
 
   // Controls hint - shown while idle, hidden once the player starts driving.
   // Touch devices get the thumb-zone hint; everyone else the keyboard keys.
-  const isTouch = window.matchMedia('(pointer: coarse)').matches;
   const controlsEl = document.createElement('div');
   controlsEl.className = 'controls-hint phase-steer';
   // Keyboard keys come from the (rebindable) settings; codes render as labels.
@@ -431,6 +669,14 @@ export function createUI(onRestart: () => void): GameUI {
   // just above the parked joystick, the right one in the middle of the drift
   // half. Pointing at the control teaches faster than describing it, and the
   // icons and sub-lines this replaced were more to read, not less.
+  // Two labels on touch, not three. The lift-off line was cut: the stick's coast
+  // plateau sits behind a deadzone that WIDENS with steering angle
+  // (STICK_LIFT_TURN_GUARD, input.ts), so at full lock it needs ~43px of downward
+  // pull while already at horizontal lock - outside a thumb's arc. The plate was
+  // advertising the technique exactly where it is least reachable, on the screen
+  // where 6 in 10 players leave before the first minute. The deadzone itself is
+  // left alone: it is what fixed the arc-pivot braking, and widening the plateau
+  // to make the hint true again risks that regression.
   controlsEl.innerHTML = isTouch
     ? `<span class="touch-steer">Use joystick<br>to steer</span>` +
       `<span class="touch-drift">Hold this side<br>to drift</span>`
@@ -450,8 +696,13 @@ export function createUI(onRestart: () => void): GameUI {
       `${keyHtml(kb.drift)}<span class="controls-label">/</span>${keyHtml('ShiftLeft')}</div>` +
       `</div>` +
       `</div>` +
+      // P alone. Escape used to be offered alongside it, but the game is played
+      // in an iframe on every portal it ships to, and there the fullscreen button
+      // belongs to the portal - so Escape is how the browser leaves fullscreen,
+      // and no page can take that back. Naming a key that yanks the player out of
+      // fullscreen instead of pausing is worse than naming one key.
       `<div class="controls-row controls-pause">` +
-      `${keyHtml('Escape')}<span class="controls-label">/</span>${keyHtml('KeyP')}` +
+      `${keyHtml('KeyP')}` +
       `<span class="controls-label">to pause</span></div>` +
       // Never part of the start screen: it is a technique, not a control, and the
       // plate is already teaching three of those. Hidden until phase-lift wants it.
@@ -460,6 +711,7 @@ export function createUI(onRestart: () => void): GameUI {
       `<span class="controls-label">for more control</span></div>`;
   // PC only: with auto-accelerate enabled (home settings), the forward key
   // above is optional and the hint should say why.
+
   // Visibility by class, not by inline display: the mid-lap drift plate has to be
   // able to hide this too (it annotates the move keys, which are gone by then, and
   // the persistent auto-chip below already carries the state), and an inline
@@ -507,12 +759,107 @@ export function createUI(onRestart: () => void): GameUI {
 
   root.appendChild(resultEl);
 
+  // The moment the gate opens. Its own layer rather than a state of the pause
+  // panel: this has to land while the road is still on screen and the lap the
+  // player just drove is still what they are looking at, and the pause panel is a
+  // full-screen sheet that would wipe that away. It plays, then hands over to the
+  // panel (main.ts opens it in the callback), which is where the offer it is
+  // pointing at actually lives.
+  const winEl = document.createElement('div');
+  winEl.className = 'trainer-win hidden';
+  // The medal as a cube that fills. The empty square is the medal chip the tiles
+  // and the ladder already use, so what fills is a shape the player has been
+  // looking at all game with nothing in it - which is the point of the animation:
+  // it is that specific square, on this track, finally earned.
+  // Six faces, because the game is about a cube and a flat square would be the one
+  // thing on screen that isn't. It spins in and settles; the tier is named under
+  // it and nothing else is said - the board behind the panel that follows does the
+  // explaining, and a reward that also gives instructions stops being a reward.
+  winEl.innerHTML =
+    `<div class="tw-inner">` +
+    // Above the cube, not under it: the tier is the headline and the cube is the
+    // picture of it, so it reads title-then-object rather than object-then-caption.
+    `<span class="tw-tier"></span>` +
+    `<div class="tw-stage">` +
+    // One element, not a ring of them: the rays are a repeating conic gradient,
+    // so the alternation is exact by construction and rotating the whole sheet is
+    // one transform rather than N.
+    `<div class="tw-rays"></div>` +
+    `<div class="tw-flash"></div>` +
+    `<div class="tw-cube">` +
+    `<i class="f-front"></i><i class="f-back"></i><i class="f-right"></i>` +
+    `<i class="f-left"></i><i class="f-top"></i><i class="f-bottom"></i>` +
+    `</div>` +
+    `</div>` +
+    `<span class="tw-climb"><i class="tw-arrow"></i><span class="tw-reel-win">` +
+    `<span class="tw-reel"></span></span></span>` +
+    `</div>`;
+  root.appendChild(winEl);
+  let winTimer = 0;
+  let skipTimer = 0;
+
   const pauseEl = document.createElement('div');
   pauseEl.className = 'pause hidden';
 
   const pauseText = document.createElement('p');
   pauseText.textContent = 'Paused';
   pauseEl.appendChild(pauseText);
+
+  // The pointer that shows what to do with the board. A ring that travels to a row
+  // and presses, once, on a loop - the gesture rather than a sentence about it.
+  // Lives in the panel so it can be positioned over whichever row is chosen.
+  const pausePointer = document.createElement('div');
+  pausePointer.className = 'pause-pointer hidden';
+  pausePointer.innerHTML = `<i class="pp-dot"></i><i class="pp-ring"></i>`;
+  pauseEl.appendChild(pausePointer);
+  let pointerTimer = 0;
+
+  // Put the pointer over a row worth chasing: someone AHEAD of the player, which
+  // is the only kind of pick that makes sense as a demonstration - a pointer aimed
+  // at a slower player would be teaching the gesture on the wrong target.
+  //
+  // Two rows up rather than the one directly above, so it is visibly a choice
+  // among several rather than "the game picked your rival for you". Falls back to
+  // the top of the board when the player is already near it, and gives up quietly
+  // if there are no rows - an empty board has nothing to demonstrate on.
+  function hidePointer() {
+    clearTimeout(pointerTimer);
+    pausePointer.classList.add('hidden');
+  }
+
+  function aimPointer() {
+    const rows = [...pauseBoardRows.querySelectorAll<HTMLElement>('.lb-row')];
+    if (rows.length === 0) {
+      pausePointer.classList.add('hidden');
+      return;
+    }
+    const mine = rows.findIndex((r) => r.classList.contains('me'));
+    const target = rows[mine > 1 ? mine - 2 : Math.min(rows.length - 1, mine < 0 ? 0 : 0)];
+    const box = target.getBoundingClientRect();
+    // The element the pointer's absolute coordinates are actually resolved
+    // against, asked for rather than assumed. Assuming pauseEl put it 34px high:
+    // an absolutely positioned box is placed against its containing block's
+    // PADDING box, while getBoundingClientRect returns the border box, and the
+    // panel has both padding and a border. offsetParent is the browser's own
+    // answer to "relative to what", so it cannot drift if the panel is restyled.
+    const host = (pausePointer.offsetParent as HTMLElement | null) ?? pauseEl;
+    const panel = host.getBoundingClientRect();
+    const hostStyle = getComputedStyle(host);
+    const padTop = parseFloat(hostStyle.borderTopWidth) + parseFloat(hostStyle.paddingTop) * 0;
+    const padLeft = parseFloat(hostStyle.borderLeftWidth);
+    // A row can be scrolled out of the window the board shows; pointing at
+    // something off-screen is worse than not pointing at all.
+    const view = pauseBoardRows.getBoundingClientRect();
+    if (box.bottom < view.top || box.top > view.bottom) {
+      pausePointer.classList.add('hidden');
+      return;
+    }
+    // Right of centre, where a finger or cursor would actually land on a row -
+    // dead centre puts the ring over the name it is meant to be pointing at.
+    pausePointer.style.left = `${box.left - panel.left - padLeft + box.width * 0.68}px`;
+    pausePointer.style.top = `${box.top - panel.top - padTop + box.height / 2}px`;
+    pausePointer.classList.remove('hidden');
+  }
 
   // Name editor lives here rather than on the landing page, where a text field
   // reads as a signup gate. Persists on change (blur/Enter) and reflects back
@@ -523,12 +870,36 @@ export function createUI(onRestart: () => void): GameUI {
   nameInput.maxLength = 24;
   nameInput.spellcheck = false;
   nameInput.placeholder = 'Nickname';
+  // Labels the phone keyboard's return key "Done" instead of "return" or "Go",
+  // so the way out is named before it is pressed.
+  nameInput.enterKeyHint = 'done';
+  // No autofill dropdown over a 280px field in the middle of a pause panel.
+  nameInput.autocomplete = 'off';
   const paintName = () => {
     const name = playerName();
     nameInput.value = isAutoGuestName(name) ? '' : name;
   };
-  nameInput.addEventListener('change', () => {
-    setPlayerName(nameInput.value);
+  // Saving is its own function rather than just the `change` handler, because
+  // there are three ways out of this field now and only one of them is `change`.
+  // Enter and the Done button both blur, and blur only fires `change` when the
+  // browser considers the field user-edited - so hanging the save off that event
+  // alone meant a Done tap could dismiss the keyboard and quietly discard the
+  // name, which is worse than the keyboard that would not go away.
+  //
+  // Idempotent, so the blur that follows Enter or Done firing `change` a second
+  // time costs nothing. That matters more than it looks: without the equality
+  // check, clearing the field and committing twice would call setPlayerName('')
+  // twice, and each one drops the stored name and lets playerName() mint a FRESH
+  // Guest-#####. The player would end up under a different guest id than the row
+  // they had just been looking at.
+  function commitName() {
+    const typed = nameInput.value.trim();
+    const current = playerName();
+    // What the field would be showing for the stored name - empty for an
+    // auto-issued guest, which is the one value that is not a name.
+    const shown = isAutoGuestName(current) ? '' : current;
+    if (typed === shown) return;
+    setPlayerName(typed);
     paintName();
     void submitName(playerName()); // no-ops offline
     // Both boards hold the name they were fetched with, so redraw them here -
@@ -536,16 +907,57 @@ export function createUI(onRestart: () => void): GameUI {
     renderLeaderboard();
     // The window re-renders from pauseRows, which carries the new name.
     pauseWindow?.repaint();
+  }
+  nameInput.addEventListener('change', commitName);
+  // Enter has to blur, not just commit. The `change` handler above fires on
+  // Enter, so the name was already being saved - but focus stayed in the field,
+  // which on a phone means the keyboard stays up over the panel with no way down
+  // except tapping a gap that the layout does not really have. Blurring is what
+  // dismisses it; `change` then fires from the blur if the value actually moved.
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); // no implicit form submission / page reload
+    commitName();
+    nameInput.blur();
   });
+  // A row rather than the bare input, so the Done button below sits beside the
+  // field instead of under it. The row takes the width the input used to have and
+  // the input flexes inside it, so every breakpoint already tuned for this panel
+  // keeps working and nothing below it moves.
+  const nameRow = document.createElement('div');
+  nameRow.className = 'pause-name-row';
+  nameRow.appendChild(nameInput);
+  // Touch only. A keyboard player presses Enter and has no keyboard covering
+  // half the screen to get rid of; on a phone the return key is not a reliable
+  // way out on its own, and there was nothing visible to aim at at all.
+  if (isTouch) {
+    const nameDone = document.createElement('button');
+    nameDone.className = 'ice-btn pause-name-done';
+    nameDone.type = 'button';
+    nameDone.textContent = 'Done';
+    // pointerdown, not click: the field is still focused at this point, and on
+    // iOS the keyboard collapsing on blur reflows the page out from under a tap
+    // that has not finished, so a click listener can miss entirely.
+    nameDone.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      commitName();
+      nameInput.blur();
+    });
+    nameRow.appendChild(nameDone);
+  }
   paintName();
-  pauseEl.appendChild(nameInput);
+  pauseEl.appendChild(nameRow);
 
   // Medal ladder above the board: every tier's target time, and which of them
   // this player's best already clears. Resume/restart/home all live in the
   // top-left bar now, so the overlay itself carries only information.
+  //
+  // Appended to the board's own column further down, not to the panel: the strip
+  // is sized to the board's width so it reads as the board's header, and once the
+  // next-map tile pushed the board off the panel's centre line a strip centred on
+  // the PANEL stopped sitting over the thing it heads.
   const pauseMedals = document.createElement('div');
   pauseMedals.className = 'pause-medals hidden';
-  pauseEl.appendChild(pauseMedals);
 
   // Full board, browsable only while paused - the in-race HUD is two rows.
   // Opens scrolled to the player's own row.
@@ -561,12 +973,15 @@ export function createUI(onRestart: () => void): GameUI {
   pauseBoardRows.className = 'pause-board-rows';
   const pauseNav = document.createElement('div');
   pauseNav.className = 'pause-board-nav';
+  // Artwork arrows rather than the ⤒ / ⤓ glyphs these carried: those are typeset
+  // characters and rendered at whatever weight each platform's fallback font
+  // happened to have, next to labels in the game's own pixel face.
   const jumpTopBtn = document.createElement('button');
   jumpTopBtn.className = 'ice-btn pause-board-jump';
-  jumpTopBtn.textContent = '⤒ Top';
+  jumpTopBtn.innerHTML = `${iconArrowUp}<span>Top</span>`;
   const jumpMeBtn = document.createElement('button');
   jumpMeBtn.className = 'ice-btn pause-board-jump';
-  jumpMeBtn.textContent = '⤓ Your time';
+  jumpMeBtn.innerHTML = `${iconArrowRight}<span>Your time</span>`;
   pauseNav.append(jumpTopBtn, jumpMeBtn);
   // No heading: it would push the rows down and make pausing look like the
   // standings jumped. The rows must land exactly where the HUD's were.
@@ -577,18 +992,67 @@ export function createUI(onRestart: () => void): GameUI {
     const rowEl = (e.target as HTMLElement).closest('.lb-row') as HTMLElement | null;
     if (!rowEl) return;
     const row = pauseRows[Number(rowEl.dataset.i)];
-    if (row?.userId && row.timeMs !== null) pausePick(row);
+    if (row?.userId && row.timeMs !== null) {
+      pausePick(row);
+      // The pointer was demonstrating this exact gesture. Once it has been
+      // performed it is describing something the player has just done, which is
+      // the moment a demonstration stops teaching and starts nagging.
+      //
+      // On the successful branch only: a tap on the header, on a row with no
+      // stored lap, or on the gap between rows has not picked anything, and
+      // taking the pointer away then would remove the hint precisely when it is
+      // still needed.
+      hidePointer();
+    }
   });
 
   pauseBoard.append(pauseNote, pauseBoardRows, pauseNav);
-  pauseEl.appendChild(pauseBoard);
 
-  // Last in the panel on purpose: you read where you stand, and the way out is
-  // underneath it. Above the board it would compete with the name field, and at
-  // the top it would read as "leave" rather than "what next".
-  const nextTrackBtn = document.createElement('button');
-  nextTrackBtn.className = 'ice-btn pause-next-track hidden';
-  pauseEl.appendChild(nextTrackBtn);
+  // The standings and the way on to the next map, side by side. The tile is
+  // centred against them rather than sitting underneath: under the board it was
+  // the last thing in a tall column and so the first to fall off a short screen,
+  // and it read as a footnote to the leaderboard. Beside it, it is the other half
+  // of the panel - here is where you stand, here is where you could go next.
+  //
+  // A two-by-two grid rather than a row of columns: the medal strip shares the
+  // board's column, so the two keep one width and one centre line and the strip
+  // goes on reading as the board's header, while the tile is placed on the
+  // BOARD's row alone. In a plain flex row the tile would centre against strip
+  // and board together, which is a visibly different place from the middle of
+  // the standings it is supposed to sit beside.
+  const pauseMiddle = document.createElement('div');
+  pauseMiddle.className = 'pause-middle';
+  pauseMiddle.append(pauseMedals, pauseBoard);
+  pauseEl.appendChild(pauseMiddle);
+
+  // The way back into the race, directly above the way out of it. The top bar
+  // already resumes, but it's a small icon in the corner and the panel it opens
+  // fills the screen - by the time you've read the board your eye is in the
+  // middle of the column, not back at the button you came from. Naming the key
+  // does the job the controls plate can't, since the plate is long gone by the
+  // time anyone first pauses. No key named on touch: there is no P there, and
+  // the top bar carries the button.
+  const continueBtn = document.createElement('button');
+  continueBtn.className = 'ice-btn pause-continue';
+  // The play glyph in front of the label, matching the top bar's resume button -
+  // the two do the same thing, so they should look like they do.
+  continueBtn.innerHTML = `${iconPlay}<span>${isTouch ? 'Continue' : 'Continue (P)'}</span>`;
+  continueBtn.addEventListener('click', () => {
+    // Hand focus back before resuming. Left on the button, Enter would re-fire
+    // it and pause again the moment the player reached for anything - and Space
+    // is the handbrake, which is not a key you want re-opening a menu mid-drift.
+    continueBtn.blur();
+    onTogglePause(); // we're paused, so this resumes
+  });
+  pauseEl.appendChild(continueBtn);
+
+  // Filled by setNextTrack with a real track tile - the same one the landing page
+  // builds (createTrackTile), so the map, the name, your best and the medals all
+  // read exactly as they do there. Held in a slot of its own so the tile can be
+  // swapped without disturbing the board it sits beside.
+  const nextTrackSlot = document.createElement('div');
+  nextTrackSlot.className = 'pause-next-track hidden';
+  pauseMiddle.appendChild(nextTrackSlot);
 
   // A ten-position window over the whole field, which scrolls behind it.
   const VISIBLE_ROWS = 10;
@@ -614,10 +1078,19 @@ export function createUI(onRestart: () => void): GameUI {
     let used = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     used += gap * Math.max(0, shown.length - 1);
     for (const el of shown) {
-      // The board contributes only its frame; its rows are what we're sizing.
+      // The middle row holds the standings and the next-map tile side by side, so
+      // what it costs is its height with the rows collapsed to nothing: the medal
+      // strip and the board's frame, or the tile, whichever of the two columns is
+      // taller. Subtracting the rows outright was right while the board was alone
+      // and wrong the moment a taller tile drove the height - the rows would not
+      // have been what shrank, so the room they appear to free does not exist. A
+      // hidden tile measures zero, which collapses this back to the column.
       used +=
-        el === pauseBoard
-          ? el.getBoundingClientRect().height - pauseBoardRows.getBoundingClientRect().height
+        el === pauseMiddle
+          ? Math.max(
+              el.getBoundingClientRect().height - pauseBoardRows.getBoundingClientRect().height,
+              nextTrackSlot.getBoundingClientRect().height
+            )
           : el.getBoundingClientRect().height;
     }
     return used;
@@ -626,15 +1099,46 @@ export function createUI(onRestart: () => void): GameUI {
   function sizeToVisibleRows() {
     const h = pauseWindow?.rowHeight() ?? 0;
     if (h <= 0) return;
-    // A gap at the bottom, so the last thing in the column - the next-track
-    // button - doesn't end flush against the edge of a short embed. Without it
-    // the sums balance exactly and the button looks half cut off.
-    const room = window.innerHeight - pauseChromeHeight() - 16;
+    // A gap at the bottom, so the last thing in the column - the Continue button
+    // - doesn't end flush against the edge of a short embed. Without it the sums
+    // balance exactly and the button looks half cut off.
+    // The panel's own height, not the window's. They are the same everywhere
+    // except iOS Safari, where window.innerHeight reports the large viewport -
+    // toolbars hidden - while the panel is capped to the visible one by 100dvh
+    // (style.css). Budgeting against the window there handed the board ~83pt of
+    // screen that lives behind Safari's bottom bar, and the column's last item
+    // went with it. clientHeight includes the padding that pauseChromeHeight
+    // also counts, so the two agree; the window is only a fallback for the
+    // moment before layout when clientHeight is still 0.
+    const panelH = pauseEl.clientHeight || window.innerHeight;
+    const room = panelH - pauseChromeHeight() - 16;
     // Floored at two rows: below that the board says nothing, and .pause scrolls.
     pauseBoardRows.style.maxHeight = `${Math.max(h * 2, Math.min(h * VISIBLE_ROWS, room))}px`;
     // The height just applied changes which rows the window covers.
     pauseWindow?.repaint();
   }
+
+  // The board is the piece that yields when the panel runs out of room, but it
+  // was only ever measured at the moment the panel opened. Rotate a phone or
+  // drag a desktop window while paused and it kept a height sized for the old
+  // screen - which on a short one left the two buttons under the fold. rAF-
+  // throttled because a desktop resize fires continuously through the drag, and
+  // skipped entirely while the panel is closed, when there is nothing to size.
+  let resizePending = false;
+  const onViewportChange = () => {
+    if (resizePending || pauseEl.classList.contains('hidden')) return;
+    resizePending = true;
+    requestAnimationFrame(() => {
+      resizePending = false;
+      sizeToVisibleRows();
+    });
+  };
+  window.addEventListener('resize', onViewportChange);
+  // iOS Safari shows and hides its toolbars without ever firing a window resize -
+  // the layout viewport has not changed, only how much of it you can see. That is
+  // exactly the change this needs to hear about, and visualViewport is the only
+  // thing that reports it.
+  window.visualViewport?.addEventListener('resize', onViewportChange);
 
   // By index rather than by element: the player's row is usually outside the
   // rendered window, so there is nothing in the DOM to measure an offset from.
@@ -668,10 +1172,39 @@ export function createUI(onRestart: () => void): GameUI {
   const calloutQueue: { el: HTMLElement; ms: number }[] = [];
   let calloutShowing: HTMLElement | null = null;
   let queueTimer = 0;
+  // Desktop has no queue - rows overlap by design - so a caller that genuinely has
+  // to come AFTER the others needs to know when the last one clears. Touch answers
+  // the same question with calloutShowing/calloutQueue.
+  let calloutsClearAt = 0;
+  let calloutUpTimer = 0;
+
+  // Desktop has no queue to hang the "a message is up" flag off, so it is derived
+  // from the latest clear-time instead. The plate reads this to get out of the way.
+  function markCalloutsUp() {
+    document.body.classList.add('callout-up');
+    calloutsTookOver();
+    clearTimeout(calloutUpTimer);
+    calloutUpTimer = window.setTimeout(
+      () => document.body.classList.remove('callout-up'),
+      Math.max(0, calloutsClearAt - Date.now())
+    );
+  }
   function flashCallout(el: HTMLElement, ms: number) {
+    // A callout fired WHILE paused is dropped, on both input kinds. These are lap
+    // results - a delta, a rank, the goal line - and one held until the player
+    // resumes is a result about a lap they have stopped thinking about.
+    //
+    // Not the same rule as the lessons: armHint holds and retries, because a
+    // lesson is owed until it has been taught and nothing about it goes stale.
+    // Anything already QUEUED when the pause began still runs, from hidePause -
+    // it was going to be seen a moment later and the pause is not a reason to
+    // bin it.
+    if (uiPaused) return;
     if (!isTouch) {
       clearTimeout(calloutTimers.get(el));
       el.classList.add('show');
+      calloutsClearAt = Math.max(calloutsClearAt, Date.now() + ms);
+      markCalloutsUp();
       calloutTimers.set(el, window.setTimeout(() => el.classList.remove('show'), ms));
       return;
     }
@@ -695,6 +1228,8 @@ export function createUI(onRestart: () => void): GameUI {
       return;
     }
     clearTimeout(calloutTimers.get(el));
+    calloutsClearAt = Math.max(calloutsClearAt, Date.now() + extraMs);
+    markCalloutsUp();
     calloutTimers.set(el, window.setTimeout(() => el.classList.remove('show'), extraMs));
   }
 
@@ -740,21 +1275,34 @@ export function createUI(onRestart: () => void): GameUI {
       queueTimer = window.setTimeout(() => startNextCallout(), delayMs);
       return;
     }
+    // Same rule as the lessons: the queue stalls rather than draining into a
+    // paused game, and picks up again from hidePause.
+    if (uiPaused) {
+      queueTimer = window.setTimeout(() => startNextCallout(), 400);
+      return;
+    }
     const next = calloutQueue.shift();
     calloutShowing = next ? next.el : null;
+    // A phone shows one message at a time. armHint's own wait covers the lesson
+    // that has not started yet; this covers the one already on screen when a lap
+    // lands. Without it the lift line and a lap banner shared the same few
+    // hundred pixels of a landscape phone.
+    document.body.classList.toggle('callout-up', !!next);
+    if (next) calloutsTookOver();
     if (!next) return;
     next.el.classList.add('show');
     queueTimer = window.setTimeout(() => {
       next.el.classList.remove('show');
       calloutShowing = null;
-      // A beat of empty slot between two messages, or the second reads as the
-      // first one having changed its mind.
-      startNextCallout(220);
+      // An empty slot between two messages, or the second reads as the first one
+      // having changed its mind rather than as a new thing to read.
+      startNextCallout(CALLOUT_GAP_MS);
     }, next.ms);
   }
 
   // Pull a callout whether it's queued, showing or (on desktop) just running out.
   function dropCallout(el: HTMLElement) {
+    if (calloutShowing === el) document.body.classList.remove('callout-up');
     clearTimeout(calloutTimers.get(el));
     calloutTimers.delete(el);
     const queued = calloutQueue.findIndex((c) => c.el === el);
@@ -780,11 +1328,157 @@ export function createUI(onRestart: () => void): GameUI {
     hideResult() {
       resultEl.classList.add('hidden');
     },
+    celebrateTrainerWin(
+      tier: MedalTier,
+      climb: { from: number; to: number } | null,
+      opts: { skipAfterMs?: number },
+      onDone: () => void
+    ) {
+      clearTimeout(winTimer);
+      const cube = winEl.querySelector('.tw-cube') as HTMLElement;
+      const rays = winEl.querySelector('.tw-rays') as HTMLElement;
+      // The rays alternate the tier's colour with pale ice, so a gold win throws
+      // gold-and-frost and an ice win is frost on frost.
+      rays.className = `tw-rays ${tier}`;
+      const tierEl = winEl.querySelector('.tw-tier') as HTMLElement;
+      // The tier class carries the colour, from the same rules the ladder and the
+      // track tiles use - so the cube is the medal, in the medal's own colour.
+      cube.className = `tw-cube ${tier}`;
+      tierEl.textContent = `${tier[0].toUpperCase()}${tier.slice(1)} Medal!`;
+      // Tinted to the medal it names, from the same tier class the cube and the
+      // rays carry.
+      tierEl.className = `tw-tier ${tier}`;
+      // What the session has been worth on the board, under the medal it earned.
+      // Only when there is a climb to show: a player who has not moved gets no
+      // line rather than an arrow between two identical numbers, which would read
+      // as the game reporting that nothing happened.
+      const climbEl = winEl.querySelector('.tw-climb') as HTMLElement;
+      const reel = winEl.querySelector('.tw-reel') as HTMLElement;
+      const showClimb = climb !== null && climb.from > climb.to;
+      climbEl.classList.toggle('hidden', !showClimb);
+      if (showClimb) {
+        // A REEL of positions that scrolls up to the new one, rather than two
+        // numbers with an arrow between them. The climb is the thing being
+        // celebrated, and a printed pair states it where this one performs it -
+        // the positions visibly stream past and slow to a stop, which is what
+        // makes 340 places feel like 340 places.
+        //
+        // Sampled rather than complete: a climb of several hundred would be
+        // several hundred nodes, and at reel speed nobody reads more than the
+        // first and last anyway. Sixteen steps is enough to blur convincingly.
+        const STEPS = 16;
+        const stops = Array.from({ length: STEPS }, (_, i) => {
+          // Eased towards the destination so the numbers bunch up at the end -
+          // the reel decelerates in VALUE as well as in position, which is what
+          // stops the last few frames looking like a jump cut.
+          const p = (i + 1) / STEPS;
+          const eased = 1 - Math.pow(1 - p, 3);
+          return Math.round(climb.from + (climb.to - climb.from) * eased);
+        });
+        // Ends on the exact destination whatever the easing rounded to.
+        stops[stops.length - 1] = climb.to;
+        reel.innerHTML = [climb.from, ...stops].map((n) => `<b>${ordinal(n)}</b>`).join('');
+        // Parked at the top on the starting position; the animation below pulls it
+        // up by every row but the last.
+        reel.style.setProperty('--stops', String(stops.length));
+        reel.style.transform = 'translateY(0)';
+      }
+      // Hand the wash its duration, so the colour drains exactly as the panel
+      // takes over rather than on a number copied into the stylesheet.
+      winEl.style.setProperty('--hold', `${TRAINER_WIN_MS}ms`);
+      winEl.classList.remove('hidden');
+      // Restart the animations from zero even if this somehow re-fires.
+      void winEl.offsetWidth;
+      winEl.classList.add('show');
+
+      // One path out, whether it is the timer or the player that takes it, so the
+      // two can never both run and open the pause panel twice.
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(winTimer);
+        clearTimeout(skipTimer);
+        winEl.classList.remove('show', 'skippable');
+        winEl.removeEventListener('pointerdown', finish);
+        window.removeEventListener('keydown', finish);
+        // Matches the fade-out, so the panel opens onto a clear screen.
+        winTimer = window.setTimeout(() => {
+          winEl.classList.add('hidden');
+          onDone();
+        }, 320);
+      };
+
+      winTimer = window.setTimeout(finish, TRAINER_WIN_MS);
+      // The overlay is pointer-events: none until it is skippable, so a tap in the
+      // first two seconds falls through to the game underneath exactly as it did
+      // before this screen existed.
+      const skipAfter = opts.skipAfterMs ?? TRAINER_WIN_SKIP_MS;
+      const armSkip = () => {
+        winEl.classList.add('skippable');
+        winEl.addEventListener('pointerdown', finish);
+        window.addEventListener('keydown', finish);
+      };
+      // Immediately when the caller says so, rather than a zero-length timeout:
+      // on the pause path the player has just asked for the panel, and a frame in
+      // which their click does nothing is a frame too many.
+      if (skipAfter <= 0) armSkip();
+      else skipTimer = window.setTimeout(armSkip, skipAfter);
+    },
+    // Show a pointer demonstrating a click on the board. Nothing else changes.
+    //
+    // This dimmed the rest of the panel at first, and that was wrong twice over: it
+    // framed picking a rival as a step to complete rather than one of several
+    // things on offer, and an 18% next-track tile beside a lit board read as a
+    // missing button rather than a quiet one. The pointer alone is enough - it
+    // points without demoting everything it is not pointing at.
+    //
+    // Cleared on the next ordinary pause: it belongs to the moment the gate
+    // opened, not to the pause screen forever.
+    spotlightBoard(on: boolean) {
+      if (!on) {
+        hidePointer();
+        return;
+      }
+      clearTimeout(pointerTimer);
+      pausePointer.classList.remove('hidden');
+      // Placed after a frame: the panel has only just been shown, and a row's
+      // position is not real until it has been laid out.
+      pointerTimer = window.setTimeout(() => aimPointer(), 60);
+    },
     showPause() {
       pauseEl.classList.remove('hidden');
+      // Nothing new arrives on screen while the game is stopped. A lesson or a
+      // lap message landing over the pause panel is the game talking over itself:
+      // the player has deliberately stepped out, and the plate they were reading
+      // is not even visible any more. Anything queued waits and resumes on the way
+      // back out, so nothing is lost - it is deferred, not dropped.
+      uiPaused = true;
     },
     hidePause() {
       pauseEl.classList.add('hidden');
+      uiPaused = false;
+      // Whatever was held now gets its turn, a beat after the road comes back
+      // rather than in the same frame as it.
+      if (calloutQueue.length && !calloutShowing) startNextCallout(CALLOUT_GAP_MS);
+    },
+      // Show the corner board for a moment, then put it away again. See
+    // boardHoldUntil for why it is away at all.
+    revealBoard(ms: number) {
+      clearTimeout(boardHideTimer);
+      boardHoldUntil = Date.now() + ms;
+      renderLeaderboard();
+      boardHideTimer = window.setTimeout(() => {
+        boardHoldUntil = 0;
+        renderLeaderboard();
+      }, ms);
+    },
+    // Put it away for the lap ahead - called at the lights.
+    hideBoardForLap() {
+      racing = true;
+      clearTimeout(boardHideTimer);
+      boardHoldUntil = 0;
+      renderLeaderboard();
     },
     setLeaderboard(rows: LeaderboardRow[], locked = false) {
       lastRows = rows;
@@ -850,13 +1544,20 @@ export function createUI(onRestart: () => void): GameUI {
         // while the board is still closed to them, the gesture once it isn't.
         // Teaching a control they don't have yet only reads as a broken one.
         `<div class="lb-note">${
-          locked ? 'Finish a lap to enter' : `${isTouch ? 'Tap' : 'Click'} any user to chase them`
+          locked
+            // Short on touch: this board is 184px wide there, and the full
+            // sentence clipped - the same reason "Your time" is "You" below.
+            ? isTouch
+              ? `Beat ${TRAINER_NAME}`
+              : `Beat ${TRAINER_NAME} to enter the board`
+            : `${isTouch ? 'Tap' : 'Click'} any user to chase them`
         }</div>` +
         `<div class="lb-scroll"></div>` +
         `<div class="lb-nav">` +
-        `<button class="ice-btn lb-jump" data-jump="top">⤒ Top</button>` +
+        `<button class="ice-btn lb-jump" data-jump="top">${iconArrowUp}<span>Top</span></button>` +
         // Short form on touch: the board is 184px wide there, and "Your time" clipped.
-        `<button class="ice-btn lb-jump" data-jump="me">⤓ ${isTouch ? 'You' : 'Your time'}</button>` +
+        `<button class="ice-btn lb-jump" data-jump="me">${iconArrowRight}` +
+        `<span>${isTouch ? 'You' : 'Your time'}</span></button>` +
         `</div>`;
       const scroller = leaderboardEl.querySelector('.lb-scroll') as HTMLElement;
       setRankWidth(leaderboardEl, rows);
@@ -993,6 +1694,28 @@ export function createUI(onRestart: () => void): GameUI {
       else extendCallout(bannerEl, 1600);
       countRank(bannerEl.querySelector('.rank-now') as HTMLElement, from, to);
     },
+    promptName() {
+      if (namePrompted || !isAutoGuestName(playerName())) return;
+      namePrompted = true;
+      // Touch queues it behind the lap's own messages for free. Desktop overlaps
+      // rows instead, which put the time, the rank, the goal line and this ask on
+      // screen together - four things at a lap boundary is a wall, and the one
+      // asking for a decision is the one that loses. So it waits for the others to
+      // clear and then has the middle of the screen to itself.
+      const ms = isTouch ? 5500 : 8000;
+      if (isTouch) {
+        flashCallout(namePromptEl, ms);
+        return;
+      }
+      const wait = Math.max(0, calloutsClearAt - Date.now() + CALLOUT_GAP_MS);
+      // Book the slot now, not when the timeout fires. Until this line the prompt
+      // was invisible to calloutsBusy() for its whole wait, so a lesson armed by
+      // the same lap crossing could find the screen "clear" in the gap between the
+      // rank line clearing and this arriving - show, and then be shoved off by it.
+      // Claiming the window up front is what makes the lesson land AFTER the ask.
+      calloutsClearAt = Math.max(calloutsClearAt, Date.now() + wait + ms);
+      window.setTimeout(() => flashCallout(namePromptEl, ms), wait);
+    },
     flashChase(text: string, kind: 'rival' | 'own') {
       chaseEl.textContent = text;
       chaseEl.className = `chase-hint ${kind}`;
@@ -1002,12 +1725,14 @@ export function createUI(onRestart: () => void): GameUI {
       // rather than guessed at a breakpoint because the panel's height comes from
       // its own content. Touch has no plate (bare labels down by the joystick),
       // and there its box spans the whole viewport, so it keeps the centred row.
-      const hintBottom =
-        isTouch || controlsEl.classList.contains('hidden')
-          ? 0
-          : controlsEl.getBoundingClientRect().bottom;
-      chaseEl.classList.toggle('under-hint', hintBottom > 0);
-      chaseEl.style.top = hintBottom > 0 ? `${hintBottom + 16}px` : '';
+      // No dodging round the controls plate any more. This used to measure the
+      // plate and push the whole stack below it - which put the stack under the
+      // horizon, on the road, and worse, the inline top it wrote was never
+      // cleared: a lesson that was up for two seconds left every later message of
+      // the session hanging 388px down the screen, including the name prompt.
+      // The plate yields to callouts instead (body.callout-up), on every device,
+      // so the stack keeps the position it was designed for and nothing has to be
+      // measured at all.
       // Shorter on touch: it's second in a queue there, so its dwell is time the
       // name prompt behind it is still waiting to be seen.
       flashCallout(chaseEl, isTouch ? 2800 : 3500);
@@ -1017,22 +1742,47 @@ export function createUI(onRestart: () => void): GameUI {
       speedFill.style.strokeDasharray = `${frac * 100} 100`;
       speedValue.textContent = `${Math.round(unitsPerSecond)}`;
     },
-    setNextTrack(name: string, onGo: () => void) {
-      // "Next: X", not "Next track: X →": Stalinist One is a wide face, and the
-      // longest name (Try Not To Drift 2) wrapped the button onto two lines.
-      nextTrackBtn.textContent = `Next: ${name}`;
-      nextTrackBtn.onclick = onGo;
-      nextTrackBtn.classList.remove('hidden');
+    setNextTrack(track: TrackDef, onGo: () => void) {
+      // The landing page's own tile, not a button with the track's name on it: it
+      // draws the circuit, so the offer shows what you would be driving instead of
+      // asking you to recognise a name. onGo rather than the tile's default
+      // navigation - main.ts logs the switch and stops gameplay first.
+      //
+      // Captioned, because the tile alone does not say what it is FOR. It carries
+      // a map, a name and a medal row exactly like the six on the landing page, so
+      // beside a leaderboard it reads as another piece of information about this
+      // track rather than as the way to a different one.
+      const caption = document.createElement('span');
+      caption.className = 'pause-next-label';
+      caption.textContent = 'Next track';
+      nextTrackSlot.replaceChildren(caption, createTrackTile(track, { onPick: onGo }));
+      nextTrackSlot.classList.remove('hidden');
+      // The tile is a new box beside the board, so the board's share of the panel
+      // has changed - but only re-measure if the panel is actually open. This is
+      // normally called mid-lap, with the panel display:none, where every child
+      // measures zero: the board would be handed the whole window and the row
+      // window repainted against a height that isn't real, which emptied it. The
+      // next open re-measures anyway, via setPauseLeaderboard.
+      if (!pauseEl.classList.contains('hidden')) sizeToVisibleRows();
     },
     showControls() {
-      clearTimeout(hintTimer);
-      liveHint = null;
+      // Back on the line: the board stops being a result and goes back to being
+      // the thing you read before setting off. restartRace and the initial park
+      // both come through here.
+      racing = false;
+      clearTimeout(boardHideTimer);
+      boardHoldUntil = 0;
+      renderLeaderboard();
+      clearTimeout(showTimer);
+      clearTimeout(hideTimer);
+      liveHint = pendingHint = null;
       controlsEl.classList.remove('hidden', ...HINT_PHASES);
       controlsEl.classList.add('phase-steer');
     },
     hideControls() {
-      clearTimeout(hintTimer);
-      liveHint = null;
+      clearTimeout(showTimer);
+      clearTimeout(hideTimer);
+      liveHint = pendingHint = null;
       controlsEl.classList.add('hidden');
       controlsEl.classList.remove('phase-steer', ...HINT_PHASES);
     },
@@ -1045,11 +1795,19 @@ export function createUI(onRestart: () => void): GameUI {
     // Also deliberately not hideControls: that would blank the start screen's own
     // plate for anyone who paused before setting off, and leave it blank on resume.
     dismissHint(which: HintName) {
+      // Armed but not yet shown: just cancel the arrival, and leave the plate as it
+      // is - it may be carrying a different lesson that was not answered.
+      if (pendingHint === which) {
+        clearTimeout(showTimer);
+        pendingHint = null;
+        return;
+      }
       if (liveHint !== which) return;
-      clearTimeout(hintTimer);
-      liveHint = null;
-      controlsEl.classList.add('hidden');
-      controlsEl.classList.remove(...HINT_PHASES);
+      clearTimeout(hideTimer);
+      // Answered early, so the gap to the next lesson counts from now rather than
+      // from a cap that never ran out.
+      hintClearAt = Date.now();
+      clearPlate();
     },
     flashLiftHint() {
       // Not on touch, per the ask - and it would be wrong there anyway: the stick
@@ -1067,25 +1825,30 @@ export function createUI(onRestart: () => void): GameUI {
       // once. Marked on arming rather than on showing: 4.5s later is soon enough
       // that losing the lesson to a player who quits inside that window is a
       // better trade than risking it twice.
-      if (isTouch || autoAccelPref.get() || liftHintSeenPref.get()) return;
+      if (liftHintSeenPref.get()) return;
+      // Auto-accelerate is a keyboard preference: it pins forward to 1 when no key
+      // is held, which puts the coast state out of reach and would make this false
+      // advice. The touch stick has its own plateau and is unaffected.
+      if (!isTouch && autoAccelPref.get()) return;
       liftHintSeenPref.set(true);
-      // No arming delay, unlike drift. Drift is armed by the lights, where the
-      // goal callout already owns the screen; these two are armed by a stopwatch
-      // that has no reason to coincide with anything, and the plate sits at the
-      // top of the screen while the lap banner sits at 40% - so there is nothing
-      // to wait out, and waiting would only push the lesson further from the
-      // moment it was timed for.
-      armHint('lift', 0, LIFT_HINT_MS);
+      // Held behind the crossing that armed it. This lesson lands on the lap where
+      // a player is most likely to have just improved, so it is the one most often
+      // queued behind a rank climb and a name prompt - and it is also the longest
+      // of the three to read, so being cut in half by a banner costs the most.
+      armHint('lift', LAP_HINT_DELAY_MS, LIFT_HINT_MS);
     },
     flashPauseHint() {
       // Touch has a pause button in the top bar, and its plate is two bare labels
       // with no pause row to reveal - there is no key to name and nothing to show.
       if (isTouch || hasPausedPref.get()) return;
-      armHint('pause', 0, PAUSE_HINT_MS);
+      armHint('pause', LAP_HINT_DELAY_MS, PAUSE_HINT_MS);
     },
     flashDriftHint() {
-      clearTimeout(hintTimer);
-      liveHint = null;
+      // Fired at the lights, so the start screen's plate is what is on the way out
+      // - nothing else can be mid-lesson yet.
+      clearTimeout(showTimer);
+      clearTimeout(hideTimer);
+      liveHint = pendingHint = null;
       // Already knows the mechanic (any track, any session): nothing left to
       // teach, so the plate just goes rather than replaying the lesson.
       if (hasDriftedPref.get()) {

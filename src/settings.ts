@@ -3,7 +3,7 @@ import { autoAccelPref, keyBindingsPref, DEFAULT_BINDINGS, keyLabel } from './co
 import type { KeyBindings } from './controlprefs';
 import { applyKeyBindings, setKeyAutoAccel } from './input';
 import { setSfxMuted } from './sfx';
-import { iconClose, iconMusic, iconSound } from './icons';
+import { iconCancel, iconComplete, iconSoundOff, iconSoundOn } from './icons';
 
 // The one settings panel, shared by the home page and the in-game pause bar, so
 // there is a single place to look for a preference. Two sections, in the order
@@ -46,7 +46,7 @@ export function createSettings(hooks: SettingsHooks): Settings {
   title.textContent = 'Settings';
   const closeBtn = document.createElement('button');
   closeBtn.className = 'ice-btn pause-btn settings-close';
-  closeBtn.innerHTML = iconClose;
+  closeBtn.innerHTML = iconCancel;
   closeBtn.setAttribute('aria-label', 'Close settings');
   closeBtn.addEventListener('click', () => close());
   header.append(title, closeBtn);
@@ -71,10 +71,14 @@ export function createSettings(hooks: SettingsHooks): Settings {
 
   // One audio row: label on the left, an icon toggle on the right that paints
   // itself muted (dimmed + red slash) exactly like the old top-bar buttons.
+  // Two glyphs, not one: the artwork carries the state now. It used to be a single
+  // icon with a red slash painted over it by CSS (.audio-btn.muted::before), which
+  // these drawings would fight - soundoff is already a muted speaker and cancel is
+  // already an X, so the slash would be a second "off" laid over the first.
   function addAudioRow(
     parent: HTMLElement,
     label: string,
-    icon: string,
+    icons: { on: string; off: string },
     pref: { get(): boolean; set(on: boolean): void },
     apply: (muted: boolean) => void
   ) {
@@ -84,9 +88,10 @@ export function createSettings(hooks: SettingsHooks): Settings {
     labelEl.textContent = label;
     const btn = document.createElement('button');
     btn.className = 'ice-btn pause-btn audio-btn';
-    btn.innerHTML = icon; // trusted inline SVG from icons.ts, never user input
     const paint = () => {
       const muted = pref.get();
+      // Trusted inline SVG from icons.ts, never user input.
+      btn.innerHTML = muted ? icons.off : icons.on;
       btn.classList.toggle('muted', muted);
       btn.setAttribute('aria-label', `${muted ? 'Unmute' : 'Mute'} ${label.toLowerCase()}`);
       btn.setAttribute('aria-pressed', muted ? 'false' : 'true');
@@ -102,8 +107,20 @@ export function createSettings(hooks: SettingsHooks): Settings {
   }
 
   const audio = addSection('Audio');
-  addAudioRow(audio, 'Music', iconMusic, musicMutedPref, (muted) => hooks.onMusicMuted(muted));
-  addAudioRow(audio, 'Sound effects', iconSound, sfxMutedPref, hooks.onSfxMuted ?? setSfxMuted);
+  addAudioRow(
+    audio,
+    'Music',
+    { on: iconSoundOn, off: iconSoundOff },
+    musicMutedPref,
+    (muted) => hooks.onMusicMuted(muted)
+  );
+  addAudioRow(
+    audio,
+    'Sound effects',
+    { on: iconComplete, off: iconCancel },
+    sfxMutedPref,
+    hooks.onSfxMuted ?? setSfxMuted
+  );
 
   // True while a key button is waiting for its next keypress, so Escape cancels
   // the binding instead of closing the whole panel.

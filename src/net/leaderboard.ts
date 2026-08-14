@@ -191,6 +191,29 @@ export async function fetchMyStanding(
   }
 }
 
+// How many players hold a time on a track. One number, no rows: count=exact plus
+// limit=1 means PostgREST answers with the total in Content-Range and a single
+// row of payload, so six of these on the landing page cost about as much as one
+// small fetch.
+//
+// Separate from fetchMyStanding, which returns the same total, because that one
+// needs a time to rank against and so can only answer for a player who already
+// has one. This is the number a tile wants precisely when they do not.
+export async function fetchFieldSize(mapUrl: string, trackVersion: number): Promise<number | null> {
+  if (!leaderboardEnabled()) return null;
+  try {
+    const res = await fetch(
+      `${BASE}/rest/v1/scores?select=user_id&track_slug=eq.${trackSlug(mapUrl)}` +
+        `&track_version=eq.${trackVersion}&limit=1`,
+      { headers: { apikey: KEY!, authorization: `Bearer ${KEY}`, Prefer: 'count=exact' } }
+    );
+    if (!res.ok) return null;
+    return parseCount(res.headers.get('content-range'));
+  } catch {
+    return null; // offline: the tile just goes without
+  }
+}
+
 // Push a display-name change to every board at once (via the set-name function).
 export async function submitName(name: string): Promise<boolean> {
   if (!leaderboardEnabled()) return false;

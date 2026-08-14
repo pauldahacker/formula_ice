@@ -55,6 +55,11 @@ export type Ghost = {
   // Move the ghost to the current lap position; alpha is the render
   // interpolation factor between physics steps, same as the player's.
   sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number): void;
+  // Replay speed. 1 is the lap as driven; below 1 stretches it over more of the
+  // player's clock, which is how an eased trainer is slowed without re-recording
+  // (trainer.ts). Survives show()/hide() - it is a property of the recording
+  // being replayed, not of one appearance.
+  setRate(rate: number): void;
   // World point just above the cube for a floating name tag, or null when the
   // ghost isn't visible (so the tag hides with it).
   anchor(): THREE.Vector3 | null;
@@ -72,6 +77,8 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
   // see trailDriftOpacity below. Warm was tried twice and rejected: gold
   // collides with the gold medal chip, and amber at hue 30 deg sits between
   // bronze (22) and gold (42) and reads as both.
+  // Replay speed, see setRate. Held here so it outlives any single show().
+  let rate = 1;
   const bodyColor = style.bodyColor ?? 0x5b8cff;
   const trailColorHex = style.trailColor ?? 0x9db8ff;
   // Same rounded silhouette as the player, but a clean translucent apparition -
@@ -126,22 +133,31 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
       wrapper.visible = false;
       trail.reset();
     },
+    setRate(r: number) {
+      rate = Number.isFinite(r) && r > 0 ? r : 1;
+    },
     sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number) {
       if (!recording || !wrapper.visible) return;
       const frames = recording.frames;
+      // Where in the recording this step lands. alpha is folded in BEFORE the
+      // scaling rather than used as the interpolation factor afterwards: at a
+      // rate below 1 a whole player step is a fraction of a recorded one, so the
+      // fraction has to come out of the scaled position or the ghost advances in
+      // visible stairs instead of gliding.
+      const pos = (lapStep + Math.min(Math.max(alpha, 0), 1)) * rate;
       // Ghost has run out its recording (it finished): if we're slower we
       // haven't crossed yet, so hide it rather than let it loiter at the line.
       // show() re-reveals it at the next lap's start.
-      if (lapStep >= frames.length) {
+      if (pos >= frames.length) {
         wrapper.visible = false;
         trail.reset();
         return;
       }
-      const i = Math.min(lapStep, frames.length - 1);
+      const i = Math.min(Math.floor(pos), frames.length - 1);
       const j = Math.min(i + 1, frames.length - 1);
       const a = frames[i];
       const b = frames[j];
-      const t = i === j ? 0 : Math.min(Math.max(alpha, 0), 1);
+      const t = i === j ? 0 : pos - i;
       wrapper.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
       wrapper.rotation.set(0, a.heading + (b.heading - a.heading) * t, 0);
 
@@ -154,8 +170,13 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
 
       // Trail: velocity from the two frames being interpolated (zero at the
       // end, where i === j, so the trail stops).
-      mover.vx = (b.x - a.x) / PHYSICS_TIMESTEP;
-      mover.vz = (b.z - a.z) / PHYSICS_TIMESTEP;
+      // Scaled by rate: the gap between two recorded frames is now covered in
+      // 1/rate of a physics step, so the ghost is genuinely moving that much
+      // slower. Without this the trail (and the drift test below it, which reads
+      // the same vector) would describe the lap as it was driven rather than as
+      // it is being replayed - a slowed ghost throwing full-speed spray.
+      mover.vx = ((b.x - a.x) * rate) / PHYSICS_TIMESTEP;
+      mover.vz = ((b.z - a.z) * rate) / PHYSICS_TIMESTEP;
       // Recordings store no drift flag, so recover it the way the sim defines a
       // slide: the angle between where the ghost points and where it moves,
       // past the same threshold that sustains the player's slide.
