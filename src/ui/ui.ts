@@ -1,3 +1,4 @@
+import { formatTime, formatTarget, escapeHtml } from './format';
 import { MAX_SPEED } from '../core/constants';
 import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from '../data/controlprefs';
 import { MEDAL_ORDER, medalFor } from '../data/medals';
@@ -9,6 +10,30 @@ import { createTrackTile } from './menu';
 import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
 import type { TrackDef } from '../data/tracks';
 import { TRAINER_NAME } from '../data/trainer';
+
+// ---------------------------------------------------------------------------
+// WHY THIS FILE IS STILL ~1900 LINES, ON PURPOSE
+//
+// Every other oversized file in src/ turned out to be several jobs sharing a
+// namespace, and split cleanly. This one did not, and the difference was
+// measured rather than guessed: createUI declares 106 locals, and the pause
+// panel alone - about 1,000 lines of it - reads 69 of them that are declared
+// outside it and never redeclared inside. It reaches into the leaderboard
+// renderer (renderLeaderboard, createRowWindow, lastRows, boardWidth,
+// setRankWidth, jumpToOwnRow), the hint state machine (armHint, clearPlate,
+// liveHint, pendingHint, hintClearAt) and the callout queue.
+//
+// Extracting it therefore means one of two things: threading a 69-field context
+// object, which is strictly worse than the closure it replaces, or a real
+// component redesign with defined interfaces. The second is the right answer
+// eventually - but it is days of work on the ONE surface with no test coverage,
+// because all of it is visual and npm test cannot see any of it.
+//
+// So: left whole, deliberately. If you do redesign it, the seam to cut on is
+// the leaderboard renderer - it is what the pause panel, the pre-race board and
+// the two-row HUD all share, and pulling THAT out first shrinks the coupling
+// before anything else is moved.
+// ---------------------------------------------------------------------------
 
 // The mid-lap lessons the controls plate can carry, one at a time. Named rather
 // than boolean so answering one can never cancel another - see dismissHint.
@@ -1875,23 +1900,5 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
 }
 
 // Names come from other players, so escape before going through innerHTML.
-function escapeHtml(s: string): string {
-  const div = document.createElement('div');
-  div.textContent = s;
-  return div.innerHTML;
-}
 
-// Medal targets drop an empty minutes field: four chips have to fit the board's
-// width, and "13.500" is unambiguous for a lap time. Falls back to the full
-// clock on a track long enough to pass a minute.
-function formatTarget(ms: number): string {
-  const full = formatTime(ms);
-  return full.startsWith('00:') ? full.slice(3) : full;
-}
 
-function formatTime(ms: number): string {
-  const minutes = Math.floor(ms / 60000);
-  const seconds = Math.floor((ms % 60000) / 1000);
-  const millis = Math.floor(ms % 1000);
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
-}

@@ -24,3 +24,24 @@ export function escapeHtml(s: string): string {
   return div.innerHTML;
 }
 
+// The HUD's own clock, and why there are two time formats here rather than one.
+// formatMs above is for prose - a tile, a board row - where "5:30.123" reads
+// naturally. formatTime pads the minutes to two digits because the HUD timer is
+// rendered as one fixed-width cell PER CHARACTER (Rubik Maps has no tabular
+// figures), and an unpadded minute would resize the whole readout every time the
+// clock crossed ten minutes. Merging them would break one or the other.
+
+export function formatTime(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  const seconds = Math.floor((ms % 60000) / 1000);
+  const millis = Math.floor(ms % 1000);
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+// Medal targets drop an empty minutes field: four chips have to fit the board's
+// width, and "13.500" is unambiguous for a lap time. Falls back to the full
+// clock on a track long enough to pass a minute.
+export function formatTarget(ms: number): string {
+  const full = formatTime(ms);
+  return full.startsWith('00:') ? full.slice(3) : full;
+}
