@@ -112,15 +112,9 @@ async function init() {
   // download - let alone parse, which is the slower half of it on a phone.
   const [
     THREE,
-    {
-      createPlayerObject,
-      createPlayerState,
-      stepPlayer,
-      syncPlayerObject,
-      snapPlayerPrev,
-      updateCamera,
-      resetPlayer,
-    },
+    { createPlayerState, stepPlayer, snapPlayerPrev },
+    { createPlayerObject, syncPlayerObject, resetPlayer },
+    { updateCamera },
     { createWorld },
     { createAurora },
     { createCubeEffects },
@@ -138,6 +132,8 @@ async function init() {
   ] = await Promise.all([
     import('three'),
     import('../sim/player'),
+    import('../render/cube'),
+    import('../render/chasecamera'),
     import('../render/world'),
     import('../render/aurora'),
     import('../render/effects'),

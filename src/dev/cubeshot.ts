@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createPlayerObject } from '../sim/player';
+import { createPlayerObject } from '../render/cube';
 import { createAurora } from '../render/aurora';
 import { PLAYER_SIZE } from '../core/constants';
 

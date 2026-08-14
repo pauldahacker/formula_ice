@@ -7,7 +7,7 @@ import {
   SLIP_PEAK_DEG,
   DRIFT_SLIP_PEAK_SCALE,
 } from '../core/constants';
-import { orientBodyToSurface } from '../sim/player';
+import { orientBodyToSurface } from './cube';
 import type { PlayerState } from '../sim/player';
 import { surfaceNormal, followTrackIndex } from '../sim/track';
 import { createCubeEffects } from './effects';
