@@ -105,7 +105,7 @@ const paris = (iso: unknown) => {
 };
 
 async function page(since: string): Promise<string> {
-  const [funnel, conv, gate, recent, playtime, byHour, loadFunnel] = await Promise.all([
+  const [funnel, conv, gate, recent, playtime, byHour, loadFunnel, outcome] = await Promise.all([
     view(`v_funnel_users_daily?day=gte.${since}&order=day.desc`),
     view(`v_gameplay_conversion_daily?source=eq.crazygames&day=gte.${since}&order=day.desc`),
     view(`v_trainer_gate`),
@@ -113,6 +113,7 @@ async function page(since: string): Promise<string> {
     view(`v_playtime_daily?day=gte.${since}&order=day.desc`),
     view(`v_plays_by_hour?day=gte.${since}`),
     view(`v_load_funnel_daily?order=day.desc&limit=30`),
+    view(`v_trainer_outcome?day=gte.${since}`),
   ]);
 
   const sum = (rows: Row[], k: string) => rows.reduce((a, r) => a + Number(r[k] ?? 0), 0);
@@ -190,8 +191,7 @@ section{margin-bottom:30px;display:flex;flex-direction:column;gap:10px}
 h2{margin:0;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
 .note{margin:0;color:var(--muted);font-size:13px;max-width:62ch}
 .empty{margin:0;color:var(--muted);font-size:13px;font-style:italic}
-.tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-@media(min-width:560px){.tiles{grid-template-columns:repeat(4,1fr)}}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px}
 .tile{background:var(--tile);border:1px solid var(--line);border-radius:10px;padding:12px}
 .tile .v{font:600 26px/1.1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;
 letter-spacing:-.02em}
@@ -268,6 +268,15 @@ background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);word-b
       'avg driving play',
       `median ${pt.median_s ?? '–'}s`
     )}
+    ${tile(n(sum(playtime, 'plays')), 'total plays', `since ${since}`)}
+    ${tile(
+      n(sum(playtime, 'played')),
+      'that drove',
+      // The gap between the two is the plays that opened a track and never moved.
+      sum(playtime, 'plays')
+        ? `${((100 * sum(playtime, 'played')) / sum(playtime, 'plays')).toFixed(0)}% of plays`
+        : ''
+    )}
   </div>
 </section>
 
@@ -334,18 +343,61 @@ background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);word-b
   <h2>The Professor Ice gate</h2>
   <p class="note">Red where the typical player's best is slower than the trainer.</p>
   ${table(
-    ['track', 'started', 'cleared', 'of starters', 'median', 'trainer'],
+    ['track', 'finished a lap', 'cleared', 'of finishers', 'median', 'trainer'],
     gate.map((r) => {
       const hard = r.median_best_ms != null && r.trainer_ms != null && Number(r.median_best_ms) > Number(r.trainer_ms);
       return [
         esc(r.display_name ?? r.track_slug),
-        n(r.started),
+        n(r.players_finished_a_lap),
         n(r.beat_trainer),
-        `<span class="chip ${hard ? 'bad' : 'good'}">${pct(r.pct_of_starters)}</span>`,
+        `<span class="chip ${hard ? 'bad' : 'good'}">${pct(r.pct_of_finishers_beat_trainer)}</span>`,
         secs(r.median_best_ms),
         secs(r.trainer_ms),
       ];
     })
+  )}
+</section>
+
+<section>
+  <h2>Either side of the gate</h2>
+  <p class="note">Of the players who finished a lap and so actually met Professor Ice: who gave up in
+  front of him, and of those who beat him, what they did next. <b>Kept</b> and <b>moved on</b> overlap
+  - doing both is the best outcome there is and is not worth hiding to make the columns sum.
+  Today this is the gate opening in SILENCE; the medal celebration is not deployed yet, so this is the
+  baseline to read the same table against once it is.</p>
+  ${table(
+    ['track', 'met him', 'gave up', 'beat him', 'kept', 'moved on', 'stopped', 'carried on'],
+    [...outcome
+      .reduce((m, r) => {
+        const k = String(r.display_name);
+        const a = m.get(k) ?? { met: 0, gave: 0, beat: 0, kept: 0, moved: 0, stopped: 0 };
+        a.met += Number(r.finished_a_lap ?? 0);
+        a.gave += Number(r.gave_up ?? 0);
+        a.beat += Number(r.beat_trainer ?? 0);
+        a.kept += Number(r.kept_racing ?? 0);
+        a.moved += Number(r.moved_on ?? 0);
+        a.stopped += Number(r.stopped ?? 0);
+        return m.set(k, a);
+      }, new Map<string, { met: number; gave: number; beat: number; kept: number; moved: number; stopped: number }>())
+      .entries()]
+      .sort((a, b) => b[1].met - a[1].met)
+      .map(([name, a]) => {
+        // Carried on = beat him and did SOMETHING afterwards, which is the winners
+        // minus the ones who stopped. Derived that way rather than kept+moved, which
+        // would double-count anyone who did both.
+        const carried = a.beat - a.stopped;
+        const gaveUpHard = a.met && (100 * a.gave) / a.met > 45;
+        return [
+          esc(name),
+          n(a.met),
+          `<span class="chip ${gaveUpHard ? 'bad' : 'dim'}">${a.met ? ((100 * a.gave) / a.met).toFixed(0) : '–'}%</span>`,
+          n(a.beat),
+          n(a.kept),
+          n(a.moved),
+          n(a.stopped),
+          `<b>${a.beat ? ((100 * carried) / a.beat).toFixed(0) : '–'}%</b>`,
+        ];
+      })
   )}
 </section>
 
