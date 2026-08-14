@@ -23,7 +23,8 @@ import { createSfx, installEventSfx, playSound, setSfxMuted } from '../audio/sfx
 import { renderHome, createTopBar, goHome } from '../ui/menu';
 import { createSettings } from '../ui/settings';
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
-import { TRACKS, selectedTrack, firstVisitTrack, nextTrack, openTrack } from '../data/tracks';
+import { TRACKS } from '../data/tracks';
+import { selectedTrack, firstVisitTrack, nextTrack, openTrack } from '../data/trackselect';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 // The first thing this file does, before init and before a single module of the

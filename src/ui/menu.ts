@@ -17,7 +17,7 @@ import { crazyGamesMuted, watchCrazyGamesAudio } from '../net/crazygames';
 import { createPrivacyLink } from './legal';
 import { projectTrack } from './trackmap';
 import type { TrackProjection } from './trackmap';
-import { defaultTrack, openTrack } from '../data/tracks';
+import { defaultTrack, openTrack } from '../data/trackselect';
 import type { TrackDef } from '../data/tracks';
 
 // The home/landing page (track select) and the in-game back-to-menu button.
