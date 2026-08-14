@@ -361,12 +361,15 @@ background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);word-b
 <section>
   <h2>Either side of the gate</h2>
   <p class="note">Of the players who finished a lap and so actually met Professor Ice: who gave up in
-  front of him, and of those who beat him, what they did next. <b>Kept</b> and <b>moved on</b> overlap
-  - doing both is the best outcome there is and is not worth hiding to make the columns sum.
-  Today this is the gate opening in SILENCE; the medal celebration is not deployed yet, so this is the
+  front of him, and of those who beat him, what they did next.
+  <b>More laps</b> = finished another lap on that same track after the winning one.
+  <b>Other track</b> = opened a different track after it. The two overlap - doing both is the best
+  outcome there is, and hiding it to make the columns sum would be the wrong trade - so
+  <b>carried on</b> is winners minus stopped, not the two added.
+  Today this is the gate opening in SILENCE: the medal celebration is not deployed yet, so this is the
   baseline to read the same table against once it is.</p>
   ${table(
-    ['track', 'met him', 'gave up', 'beat him', 'kept', 'moved on', 'stopped', 'carried on'],
+    ['track', 'met him', 'gave up', 'beat him', 'more laps', 'other track', 'stopped', 'carried on'],
     [...outcome
       .reduce((m, r) => {
         const k = String(r.display_name);
