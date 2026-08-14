@@ -1,11 +1,11 @@
-import './style.css';
-import { moveInput, resetAutoDrive, setKeyAutoAccel } from './input';
-import { autoAccelPref, hasDriftedPref, hasPausedPref, liftHintSeenPref, medalShownPref, visitHintsFired } from './controlprefs';
-import type { GhostRecording } from './ghost';
-import { loadRecord, saveRecord } from './records';
-import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from './net/leaderboard';
-import type { LeaderboardRow } from './net/leaderboard';
-import { trackEvent } from './net/analytics';
+import '../style.css';
+import { moveInput, resetAutoDrive, setKeyAutoAccel } from '../input/input';
+import { autoAccelPref, hasDriftedPref, hasPausedPref, liftHintSeenPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
+import type { GhostRecording } from '../render/ghost';
+import { loadRecord, saveRecord } from '../data/records';
+import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from '../net/leaderboard';
+import type { LeaderboardRow } from '../net/leaderboard';
+import { trackEvent } from '../net/analytics';
 import {
   initCrazyGames,
   cgLoadingStart,
@@ -14,16 +14,16 @@ import {
   cgGameplayStop,
   crazyGamesMuted,
   watchCrazyGamesAudio,
-} from './net/crazygames';
-import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
-import type { MedalTargets, MedalTier } from './medals';
-import { loadTrainer, exportTrainer } from './trainer';
-import { playerName, isAutoGuestName } from './net/identity';
-import { createSfx, installEventSfx, playSound, setSfxMuted } from './sfx';
-import { renderHome, createTopBar, goHome } from './menu';
-import { createSettings } from './settings';
-import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { TRACKS, selectedTrack, firstVisitTrack, nextTrack, openTrack } from './tracks';
+} from '../net/crazygames';
+import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
+import type { MedalTargets, MedalTier } from '../data/medals';
+import { loadTrainer, exportTrainer } from '../data/trainer';
+import { playerName, isAutoGuestName } from '../net/identity';
+import { createSfx, installEventSfx, playSound, setSfxMuted } from '../audio/sfx';
+import { renderHome, createTopBar, goHome } from '../ui/menu';
+import { createSettings } from '../ui/settings';
+import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
+import { TRACKS, selectedTrack, firstVisitTrack, nextTrack, openTrack } from '../data/tracks';
 import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
 
 // The first thing this file does, before init and before a single module of the
@@ -55,7 +55,7 @@ async function init() {
   // ?cube=1 renders the hero cube alone as a downloadable PNG (store covers).
   // Dev-only, so it's tree-shaken out of the published build.
   if (import.meta.env.DEV && params.has('cube')) {
-    const { renderCubeShot } = await import('./cubeshot');
+    const { renderCubeShot } = await import('../dev/cubeshot');
     renderCubeShot(params);
     hideLoading();
     return;
@@ -136,17 +136,17 @@ async function init() {
     { OutputPass },
   ] = await Promise.all([
     import('three'),
-    import('./player'),
-    import('./world'),
-    import('./aurora'),
-    import('./effects'),
-    import('./ghost'),
-    import('./map'),
-    import('./minimap'),
+    import('../sim/player'),
+    import('../render/world'),
+    import('../render/aurora'),
+    import('../render/effects'),
+    import('../render/ghost'),
+    import('../sim/map'),
+    import('../ui/minimap'),
     import('./quality'),
-    import('./ui'),
-    import('./music'),
-    import('./spray'),
+    import('../ui/ui'),
+    import('../audio/music'),
+    import('../render/spray'),
     import('three/addons/postprocessing/EffectComposer.js'),
     import('three/addons/postprocessing/RenderPass.js'),
     import('three/addons/postprocessing/UnrealBloomPass.js'),

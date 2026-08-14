@@ -1,4 +1,4 @@
-import type { BuiltTrack } from './track';
+import type { BuiltTrack } from '../sim/track';
 import { projectTrack } from './trackmap';
 
 export type MinimapDot = { x: number; z: number } | null;

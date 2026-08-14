@@ -1,5 +1,5 @@
-import { keyBindingsPref } from './controlprefs';
-import type { KeyBindings } from './controlprefs';
+import { keyBindingsPref } from '../data/controlprefs';
+import type { KeyBindings } from '../data/controlprefs';
 
 export type MoveInput = {
   forward: number; // -1..1

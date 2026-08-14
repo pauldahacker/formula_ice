@@ -1,7 +1,7 @@
 // Compact GhostRecording <-> base64. Frames are Float32 and downsampled by
 // STRIDE to keep a lap to a few KB; decode re-expands to per-step frames so the
 // replayer (ghost.ts) is unchanged. Bump FORMAT if the layout ever changes.
-import type { GhostRecording, GhostFrame } from '../ghost';
+import type { GhostRecording, GhostFrame } from '../render/ghost';
 
 const FORMAT = 1;
 const STRIDE = 2; // store every Nth physics step

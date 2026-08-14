@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createPlayerObject } from './player';
-import { createAurora } from './aurora';
-import { PLAYER_SIZE } from './constants';
+import { createPlayerObject } from '../sim/player';
+import { createAurora } from '../render/aurora';
+import { PLAYER_SIZE } from '../core/constants';
 
 // Store-cover renderer: the real in-game ice cube, big and centred, on a solid
 // or transparent background, saved as a PNG at exact pixel dimensions. Dev-only

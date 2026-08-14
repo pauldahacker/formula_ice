@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
-import { lateralOffset } from './track';
-import type { BuiltTrack } from './track';
+import { lateralOffset } from '../sim/track';
+import type { BuiltTrack } from '../sim/track';
 
 // Everything about the landscape's look in one place - change and reload.
 // The style follows the classic three.js terrain example: sunlight and

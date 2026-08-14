@@ -6,7 +6,7 @@
 
 import { musicMutedPref } from './audioprefs';
 import { audioUrl } from './audiofmt';
-import { afterLoad } from './afterload';
+import { afterLoad } from '../core/afterload';
 
 export type MenuMusic = { setMuted(on: boolean): void; dispose(): void };
 

@@ -1,4 +1,4 @@
-import type { GhostRecording } from './ghost';
+import type { GhostRecording } from '../render/ghost';
 
 // Per-map personal record (best time + the ghost to race against), persisted
 // in localStorage so it survives reloads. Every access is wrapped: storage can

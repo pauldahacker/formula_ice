@@ -1,8 +1,8 @@
-import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { autoAccelPref, keyBindingsPref, DEFAULT_BINDINGS, keyLabel } from './controlprefs';
-import type { KeyBindings } from './controlprefs';
-import { applyKeyBindings, setKeyAutoAccel } from './input';
-import { setSfxMuted } from './sfx';
+import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
+import { autoAccelPref, keyBindingsPref, DEFAULT_BINDINGS, keyLabel } from '../data/controlprefs';
+import type { KeyBindings } from '../data/controlprefs';
+import { applyKeyBindings, setKeyAutoAccel } from '../input/input';
+import { setSfxMuted } from '../audio/sfx';
 import { iconCancel, iconComplete, iconSoundOff, iconSoundOn } from './icons';
 
 // The one settings panel, shared by the home page and the in-game pause bar, so

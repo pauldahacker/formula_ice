@@ -7,9 +7,9 @@
 // lap 2 can realistically beat its time - which is the point, since that time is
 // what lets them onto the board. A _lap2.json (flying) asset is only a fallback
 // for a track that has no standing lap authored yet.
-import { decodeGhost, encodeGhost } from './net/ghostcodec';
-import { trackSlug } from './net/leaderboard';
-import type { GhostRecording } from './ghost';
+import { decodeGhost, encodeGhost } from '../net/ghostcodec';
+import { trackSlug } from '../net/leaderboard';
+import type { GhostRecording } from '../render/ghost';
 
 // `rate` is how fast the recording is replayed: 1 is as driven, below 1 slows the
 // ghost down. It is how a trainer is EASED. The obvious alternative - editing

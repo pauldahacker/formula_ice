@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import type { BuiltTrack } from './track';
+import type { BuiltTrack } from '../sim/track';
 import { createWorld } from './world';
 import { createAurora } from './aurora';
-import { loadMap } from './map';
-import { buildMap } from './map';
-import type { MapData } from './map';
+import { loadMap } from '../sim/map';
+import { buildMap } from '../sim/map';
+import type { MapData } from '../sim/map';
 
 // A slow 3D flythrough of a track, rendered full-page behind the home menu.
 // Reuses the game's own world builders; a dark overlay on .home (style.css)

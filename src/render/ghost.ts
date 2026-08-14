@@ -6,13 +6,13 @@ import {
   BODY_TILT_SMOOTHING,
   SLIP_PEAK_DEG,
   DRIFT_SLIP_PEAK_SCALE,
-} from './constants';
-import { orientBodyToSurface } from './player';
-import type { PlayerState } from './player';
-import { surfaceNormal, followTrackIndex } from './track';
+} from '../core/constants';
+import { orientBodyToSurface } from '../sim/player';
+import type { PlayerState } from '../sim/player';
+import { surfaceNormal, followTrackIndex } from '../sim/track';
 import { createCubeEffects } from './effects';
 import type { Mover } from './effects';
-import type { MapSystem } from './map';
+import type { MapSystem } from '../sim/map';
 
 // Ghost of the best lap. One frame is captured per physics step, so a
 // recording is exactly as deterministic as the sim itself: replaying frame

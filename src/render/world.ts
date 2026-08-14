@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { buildRoadGeometry, buildBarrierGeometry, gateSampleIndex, pathViews } from './track';
-import type { BuiltTrack } from './track';
+import { buildRoadGeometry, buildBarrierGeometry, gateSampleIndex, pathViews } from '../sim/track';
+import type { BuiltTrack } from '../sim/track';
 import { createTerrain } from './terrain';
 
 // Half-cylinder ice-wall dimensions (world units).

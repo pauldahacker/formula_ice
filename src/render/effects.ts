@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { surfaceNormal, followTrackIndex, sampleGroundHeight } from './track';
-import type { MapSystem } from './map';
-import { PLAYER_SIZE } from './constants';
+import { surfaceNormal, followTrackIndex, sampleGroundHeight } from '../sim/track';
+import type { MapSystem } from '../sim/map';
+import { PLAYER_SIZE } from '../core/constants';
 import { TERRAIN_STYLE } from './terrain';
 
 // Stylized ground effects for the ice cube - flat decals floating just above

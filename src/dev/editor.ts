@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { buildTrack, buildTracks, buildRoadGeometry, buildBarrierGeometry, pathViews } from './track';
-import type { TrackPoint, BuiltTrack } from './track';
-import type { MapData } from './map';
-import { BARRIER_HEIGHT } from './constants';
+import { buildTrack, buildTracks, buildRoadGeometry, buildBarrierGeometry, pathViews } from '../sim/track';
+import type { TrackPoint, BuiltTrack } from '../sim/track';
+import type { MapData } from '../sim/map';
+import { BARRIER_HEIGHT } from '../core/constants';
 
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 60;

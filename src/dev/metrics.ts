@@ -3,7 +3,7 @@
 // player: metrics.html is not a build input (vite.config.ts ships index.html
 // only), and the guard below makes an accidental production build fail loudly
 // rather than hand out the key.
-import { TRACKS } from './tracks';
+import { TRACKS } from '../data/tracks';
 
 if (import.meta.env.PROD) {
   throw new Error('metrics.html is a local tool - never build or deploy it');

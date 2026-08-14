@@ -1,24 +1,24 @@
-import { loadRecord } from './records';
-import { playerName, currentUserId } from './net/identity';
-import { fetchFieldSize, fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from './net/leaderboard';
-import { computeTargets, medalFor, MEDAL_ORDER } from './medals';
-import type { MedalTargets, MedalTier } from './medals';
-import { loadTrainer } from './trainer';
-import type { Trainer } from './trainer';
-import type { LeaderboardEntry } from './net/leaderboard';
-import { playSound, setSfxMuted } from './sfx';
+import { loadRecord } from '../data/records';
+import { playerName, currentUserId } from '../net/identity';
+import { fetchFieldSize, fetchLeaderboardPage, fetchMyStanding, fetchTimeDistribution } from '../net/leaderboard';
+import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
+import type { MedalTargets, MedalTier } from '../data/medals';
+import { loadTrainer } from '../data/trainer';
+import type { Trainer } from '../data/trainer';
+import type { LeaderboardEntry } from '../net/leaderboard';
+import { playSound, setSfxMuted } from '../audio/sfx';
 import { createSettings } from './settings';
 import { iconPause, iconRestart, iconHome, iconSettings } from './icons';
-import type { MenuBackground } from './menubg';
-import { afterLoad } from './afterload';
-import { createMenuMusic } from './menumusic';
-import { musicMutedPref, sfxMutedPref } from './audioprefs';
-import { crazyGamesMuted, watchCrazyGamesAudio } from './net/crazygames';
+import type { MenuBackground } from '../render/menubg';
+import { afterLoad } from '../core/afterload';
+import { createMenuMusic } from '../audio/menumusic';
+import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
+import { crazyGamesMuted, watchCrazyGamesAudio } from '../net/crazygames';
 import { createPrivacyLink } from './legal';
 import { projectTrack } from './trackmap';
 import type { TrackProjection } from './trackmap';
-import { defaultTrack, openTrack } from './tracks';
-import type { TrackDef } from './tracks';
+import { defaultTrack, openTrack } from '../data/tracks';
+import type { TrackDef } from '../data/tracks';
 
 // The home/landing page (track select) and the in-game back-to-menu button.
 // Picking a track loads the game at ?track=<url> - a fresh scene per track.
@@ -62,7 +62,7 @@ async function getPreview(url: string): Promise<{ proj: TrackProjection; start: 
   // Imported here rather than at the top: buildMap reaches three.js through
   // track.ts, and that is ~150 kB gzipped the landing page must not download just
   // to draw five SVG thumbnails. Already async, so nothing else has to change.
-  const { loadMap, buildMap } = await import('./map');
+  const { loadMap, buildMap } = await import('../sim/map');
   const map = await loadMap(url);
   // fitBox: every tile draws into the same square viewBox, so the maps come out
   // the same size instead of each one letterboxing by its own aspect ratio.
@@ -412,7 +412,7 @@ export function renderHome(tracks: TrackDef[]): void {
     else pendingBgTrack = url;
   };
   void afterLoad()
-    .then(() => import('./menubg'))
+    .then(() => import('../render/menubg'))
     .then(({ createMenuBackground }) => {
       menuBg = createMenuBackground();
       if (pendingBgTrack) menuBg.showTrack(pendingBgTrack);

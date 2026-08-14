@@ -1,10 +1,10 @@
 // Client calls into the leaderboard. Reads go straight to PostgREST (public
 // data, anon key); the score write goes through the submit-score edge function
 // so it can validate and hold secrets. No-ops cleanly when env vars are unset.
-import type { GhostRecording } from '../ghost';
+import type { GhostRecording } from '../render/ghost';
 import { encodeGhost, decodeGhost } from './ghostcodec';
 import { authFields, currentUserId } from './identity';
-import { PHYSICS_TIMESTEP } from '../constants';
+import { PHYSICS_TIMESTEP } from '../core/constants';
 
 const BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 // Publishable key (legacy name: anon key). Public on purpose - RLS gates it.

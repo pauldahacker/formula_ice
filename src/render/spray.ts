@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER_SIZE } from './constants';
+import { PLAYER_SIZE } from '../core/constants';
 
 // Ice-spray particles: a rooster-tail of frozen flecks kicked from the cube's
 // contact patch while sliding. Additive points so bloom makes them sparkle.

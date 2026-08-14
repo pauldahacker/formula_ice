@@ -1,14 +1,14 @@
-import { MAX_SPEED } from './constants';
-import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from './controlprefs';
-import { MEDAL_ORDER, medalFor } from './medals';
-import type { MedalTargets, MedalTier } from './medals';
-import { submitName } from './net/leaderboard';
-import type { LeaderboardRow } from './net/leaderboard';
-import { playerName, setPlayerName, isAutoGuestName } from './net/identity';
+import { MAX_SPEED } from '../core/constants';
+import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from '../data/controlprefs';
+import { MEDAL_ORDER, medalFor } from '../data/medals';
+import type { MedalTargets, MedalTier } from '../data/medals';
+import { submitName } from '../net/leaderboard';
+import type { LeaderboardRow } from '../net/leaderboard';
+import { playerName, setPlayerName, isAutoGuestName } from '../net/identity';
 import { createTrackTile } from './menu';
 import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
-import type { TrackDef } from './tracks';
-import { TRAINER_NAME } from './trainer';
+import type { TrackDef } from '../data/tracks';
+import { TRAINER_NAME } from '../data/trainer';
 
 // The mid-lap lessons the controls plate can carry, one at a time. Named rather
 // than boolean so answering one can never cancel another - see dismissHint.

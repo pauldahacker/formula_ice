@@ -1,4 +1,4 @@
-import type { BuiltTrack } from './track';
+import type { BuiltTrack } from '../sim/track';
 
 // A top-down (x/z) 2D fit of a track, shared by the menu preview and the in-game
 // minimap so both draw the same shape. `to()` maps any world x/z into the same

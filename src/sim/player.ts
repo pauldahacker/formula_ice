@@ -50,9 +50,9 @@ import {
   PLAYER_SIZE,
   CAMERA_SMOOTHING,
   BODY_TILT_SMOOTHING,
-} from './constants';
+} from '../core/constants';
 import type { MapSystem, TrackQuery } from './map';
-import type { MoveInput } from './input';
+import type { MoveInput } from '../input/input';
 import { surfaceNormal, lateralOffset } from './track';
 
 export type Start = { x: number; z: number; rotation: number };
