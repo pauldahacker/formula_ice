@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Formula Ice — Survival Mode concept</title>
+
+<style>
+  @font-face {
+    font-family: 'Rubik Dirt';
+    src: url('/src/assets/fonts/rubik-dirt-latin.woff2') format('woff2');
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Rubik Maps';
+    src: url('/src/assets/fonts/rubik-maps-latin.woff2') format('woff2');
+    font-display: block;
+  }
+
+  /* A volcano is not a light-mode subject. This page commits to one world, so
+     every colour is painted explicitly rather than inherited from the host. */
+  :root {
+    --ash: #140a0b;
+    --basalt: #2b1a1b;
+    --basalt-lo: #1d1213;
+    --ember: #ff5a1f;
+    --magma: #ffc24a;
+    --frost: #8fe3ff;
+    --rime: #f2ede9;
+    --rime-dim: #a89b95;
+    --edge: #3d2724;
+
+    --display: 'Rubik Dirt', Impact, sans-serif;
+    --hud: 'Rubik Maps', 'SFMono-Regular', Menlo, monospace;
+    --body: ui-sans-serif, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+    --heat: 0; /* 0 safe -> 1 melting. Set from JS; the page reads it. */
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    /* The page itself heats as you fall behind - the same argument the mode
+       makes, applied to the document it is pitched in. */
+    background:
+      radial-gradient(120% 90% at 50% 108%,
+        rgba(255, 90, 31, calc(0.05 + var(--heat) * 0.42)) 0%,
+        transparent 62%),
+      var(--ash);
+    color: var(--rime);
+    font-family: var(--body);
+    line-height: 1.6;
+    transition: background 400ms linear;
+  }
+
+  .wrap {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 40px 24px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 56px;
+  }
+
+  /* ---- masthead ---- */
+  .masthead { display: flex; flex-direction: column; gap: 14px; }
+
+  .eyebrow {
+    font-family: var(--hud);
+    font-size: 11px;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--ember);
+  }
+
+  h1 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: clamp(38px, 7vw, 76px);
+    line-height: 0.94;
+    margin: 0;
+    text-wrap: balance;
+    color: var(--rime);
+  }
+  h1 .hot { color: var(--ember); }
+
+  .standfirst {
+    max-width: 62ch;
+    font-size: 17px;
+    color: var(--rime-dim);
+    margin: 0;
+  }
+
+  /* ---- the stage ---- */
+  .stage {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    min-height: 320px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    overflow: hidden;
+    background: #0b0607;
+  }
+  .stage canvas { display: block; width: 100%; height: 100%; }
+
+  .hud {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    font-family: var(--hud);
+  }
+
+  .hud-score {
+    position: absolute;
+    top: 14px; left: 0; right: 0;
+    text-align: center;
+    font-size: clamp(26px, 4.6vw, 46px);
+    letter-spacing: 0.04em;
+    color: var(--rime);
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-score small {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.24em;
+    color: var(--rime-dim);
+    margin-top: 2px;
+  }
+
+  /* The gap IS the health bar, so it gets the prominent readout and the meter
+     is the thin secondary thing hugging the edge. */
+  .hud-gap {
+    position: absolute;
+    top: 16px; right: 16px;
+    text-align: right;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-gap b { display: block; font-size: 24px; font-weight: 400; }
+  .hud-gap.safe b { color: var(--frost); }
+  .hud-gap.warn b { color: var(--magma); }
+  .hud-gap.hot  b { color: var(--ember); }
+  .hud-gap span { color: var(--rime-dim); font-size: 10px; letter-spacing: 0.2em; }
+
+  .meltbar {
+    position: absolute;
+    left: 14px; top: 50%;
+    transform: translateY(-50%);
+    width: 5px; height: 42%;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.09);
+    overflow: hidden;
+  }
+  .meltbar i {
+    position: absolute;
+    left: 0; bottom: 0; width: 100%;
+    background: linear-gradient(to top, var(--ember), var(--magma));
+    height: 0%;
+  }
+
+  .verdict {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    background: rgba(12, 5, 6, 0.72);
+    opacity: 0;
+    transition: opacity 260ms ease;
+  }
+  .verdict.on { opacity: 1; }
+  .verdict h2 {
+    font-family: var(--display);
+    font-size: clamp(28px, 5vw, 52px);
+    margin: 0 0 6px;
+    color: var(--ember);
+  }
+  .verdict p { margin: 0; font-family: var(--hud); color: var(--rime); font-size: 15px; }
+
+  /* ---- controls ---- */
+  .rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+
+  button {
+    font-family: var(--hud);
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--rime);
+    background: var(--basalt);
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    padding: 12px 20px;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+  button:hover { border-color: var(--ember); color: var(--magma); }
+  button:focus-visible { outline: 2px solid var(--frost); outline-offset: 2px; }
+
+  #ease {
+    flex: 1 1 340px;
+    background: linear-gradient(var(--basalt), var(--basalt-lo));
+    border-color: #5a2f22;
+    padding: 16px 20px;
+  }
+  #ease.held {
+    background: linear-gradient(var(--ember), #c9400f);
+    border-color: var(--magma);
+    color: #1a0b06;
+  }
+  .rail .hint {
+    font-family: var(--hud);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--rime-dim);
+  }
+
+  /* ---- annotated breakdown ---- */
+  h2.sec {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 24px;
+    margin: 0 0 6px;
+    color: var(--rime);
+  }
+  .sec-lede { margin: 0 0 22px; color: var(--rime-dim); max-width: 62ch; }
+
+  .notes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
+    gap: 1px;
+    background: var(--edge);
+    border: 1px solid var(--edge);
+  }
+  .note { background: var(--basalt-lo); padding: 20px; display: flex; flex-direction: column; gap: 8px; }
+  .note h3 {
+    font-family: var(--hud);
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    margin: 0;
+    color: var(--magma);
+  }
+  .note p { margin: 0; font-size: 14px; color: var(--rime-dim); }
+  .note .why { color: var(--rime); }
+
+  .costs { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .costs th, .costs td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--edge); }
+  .costs th {
+    font-family: var(--hud); font-size: 10px; letter-spacing: 0.18em;
+    text-transform: uppercase; color: var(--rime-dim); font-weight: 400;
+  }
+  .costs td:last-child { font-family: var(--hud); color: var(--frost); white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+
+  .caveat {
+    border-left: 2px solid var(--ember);
+    padding: 4px 0 4px 18px;
+    color: var(--rime-dim);
+    max-width: 62ch;
+  }
+  .caveat strong { color: var(--rime); font-weight: 600; }
+
+  @media (prefers-reduced-motion: reduce) {
+    body, .verdict, button { transition: none; }
+  }
+</style>
+  </head>
+  <body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="eyebrow">Formula Ice · mode concept · not shipped</div>
+    <h1>Stay in the cold.<br />The world behind you is <span class="hot">molten</span>.</h1>
+    <p class="standfirst">
+      A pursuer you can see the consequences of but never the face of. Fall behind and the
+      road you are standing on turns to lava, and the cube starts going with it. Hold the
+      button below to ease off and watch what losing looks like.
+    </p>
+  </header>
+
+  <div>
+    <div class="stage">
+      <canvas id="scene"></canvas>
+      <div class="hud">
+        <div class="hud-score"><span id="score">0</span><small>metres survived</small></div>
+        <div class="hud-gap safe" id="gapbox">
+          <b id="gap">+4.0s</b>
+          <span>ahead of the melt</span>
+        </div>
+        <div class="meltbar"><i id="melt"></i></div>
+        <div class="verdict" id="verdict">
+          <h2>Melted</h2>
+          <p id="verdict-score">0 m · 0.0s</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="rail" style="margin-top:14px">
+      <button id="ease">Hold to ease off — or hold <b>Space</b></button>
+      <button id="reset">Reset</button>
+      <span class="hint" id="state">holding pace</span>
+    </div>
+  </div>
+
+  <section>
+    <h2 class="sec">What you are looking at</h2>
+    <p class="sec-lede">
+      Four things carry the mechanic, and only one of them is a HUD element. That split is
+      deliberate: at 375&nbsp;px the readouts are the first thing to become unreadable.
+    </p>
+    <div class="notes">
+      <div class="note">
+        <h3>Professor Ice</h3>
+        <p class="why">The pursuer is never drawn. The pace is, and it is ahead of you.</p>
+        <p>
+          A melt line painted on the road was tried first and cut — it read as an
+          unexplained change of surface. Putting the pace in front solves the same problem
+          better: the chase camera already looks that way, so no new rendering is needed,
+          and &ldquo;don't lose him&rdquo; needs no explaining. He brightens as you slip.
+        </p>
+      </div>
+      <div class="note">
+        <h3>The cube</h3>
+        <p class="why">It shrinks, slumps and loses its edges as it melts.</p>
+        <p>
+          Melt never touches the physics. A cube that also handles worse would spiral, and
+          the players who melt are the ones who can least afford it. The consequence is the
+          run ending, not the car getting harder to drive.
+        </p>
+      </div>
+      <div class="note">
+        <h3>The world</h3>
+        <p class="why">Heat rises because you are losing, not because the map is hot.</p>
+        <p>
+          Fog closes in, the ground glows, the page itself warms. Tying the theme to the
+          mechanic means one set of art serves all six existing tracks — the ice identity
+          stays, and the volcano is what failure looks like.
+        </p>
+      </div>
+      <div class="note">
+        <h3>The number</h3>
+        <p class="why">Seconds of slack, not a percentage.</p>
+        <p>
+          &ldquo;+4.0s ahead&rdquo; is a thing a player can act on. The melt meter is the thin bar
+          hugging the edge, because the gap is the real health bar and the meter is only
+          confirming it.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="sec">What it would take</h2>
+    <p class="sec-lede">
+      Rough build cost against the code as it stands today, not a from-scratch estimate.
+    </p>
+    <div class="scroll">
+      <table class="costs">
+        <thead>
+          <tr><th>Piece</th><th>How it lands in the existing code</th><th>Cost</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Lava ground &amp; sky</td>
+            <td>Procedural — two scrolling noise fields distorting each other. No texture files, no new assets.</td>
+            <td>~1 day</td>
+          </tr>
+          <tr>
+            <td>Showing the pace</td>
+            <td>Already built. The pink rival cube, the recorded lap and the rate-adjusted playback all exist — survival points them at a different number.</td>
+            <td>~0 days</td>
+          </tr>
+          <tr>
+            <td>Melting cube</td>
+            <td>Scale, slump and material on the existing cube. Physics untouched.</td>
+            <td>~1 day</td>
+          </tr>
+          <tr>
+            <td>The pursuer itself</td>
+            <td>Professor Ice's recorded lap already exists per track, and easing it is a rate multiplier.</td>
+            <td>~3 days</td>
+          </tr>
+          <tr>
+            <td>Heat driven by lag</td>
+            <td>Fog, background and bloom lerped from one number.</td>
+            <td>~0.5 day</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="sec">Read this the right way</h2>
+    <p class="caveat">
+      <strong>This is a look, not a build.</strong> The cube here drives itself round a
+      hand-made loop with fake physics — none of the real handling, none of the six tracks,
+      no Professor Ice. What it is good for is deciding whether the visual language reads:
+      whether you can tell at a glance that you are losing, and whether a melting ice cube
+      in a lava world is a hook worth three or four weeks. What it cannot tell you is
+      whether the mode is fun, and nothing short of the real thing will.
+    </p>
+  </section>
+
+</div>
+    <script type="module" src="/concept/survival.js"></script>
+  </body>
+</html>
