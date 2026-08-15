@@ -3,19 +3,21 @@ import { gateSampleIndex, pathViews } from '../sim/track';
 import { buildRoadGeometry, buildBarrierGeometry } from './trackgeometry';
 import type { BuiltTrack } from '../sim/track';
 import { createTerrain } from './terrain';
+import { ICE } from './palette';
+import type { Palette } from './palette';
 
 // Half-cylinder ice-wall dimensions (world units).
 const WALL_HALF_WIDTH = 0.28; // half the rounded base's width
 const WALL_HEIGHT = 0.6; // how tall the rounded rail stands
 
-export function createWorld(scene: THREE.Scene, track: BuiltTrack) {
+export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Palette = ICE) {
   // One ribbon and one pair of rails per path: a route is continuous along its
   // own path and ends at a junction, where the next one picks up.
   const views = pathViews(track);
   // Deep frozen-slate blue: dark enough that the pale drift streak still pops,
   // cold enough to read as a frozen lake. Smooth normals (no flatShading) keep
   // the twisted ribbon quads from shading into a zig-zag on banked sections.
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x263445, side: THREE.DoubleSide });
+  const roadMat = new THREE.MeshStandardMaterial({ color: palette.road, side: THREE.DoubleSide });
   for (const view of views) scene.add(new THREE.Mesh(buildRoadGeometry(view), roadMat));
 
   // Continuous rounded ice rails down both edges - same frosted-crystal recipe
@@ -37,10 +39,10 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack) {
     }
   }
 
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+  const ambientLight = new THREE.AmbientLight(palette.ambient, palette.ambientIntensity);
   scene.add(ambientLight);
 
-  const light = new THREE.DirectionalLight(0xffffff, 1);
+  const light = new THREE.DirectionalLight(palette.sun, 1);
   light.position.set(5, 10, 5);
   scene.add(light);
 

@@ -21,6 +21,13 @@ export const TERRAIN_STYLE = {
   octaves: 3, // noise layers; more = more detail per hill
   baseScale: 16, // first layer's feature size (bigger = broader hills)
   ridged: true, // true = sharp ridges (canyon), false = soft rolling dunes
+  // Lowers the FREE landscape without touching the road junction: the carve sets
+  // heights near the track explicitly, so dropping this sinks the hills away from
+  // the circuit and leaves the shoulder where it was. 0 in the ice world.
+  // A lava world needs it, because the height field is noise * maxHeight and so
+  // sits entirely ABOVE y=0 - with no ground below the road, a lava plane has
+  // nothing to fill and hides under the landscape completely.
+  drop: 0,
 
   // --- Baked sunlight ---
   sunDirection: [1, 1, 1], // where the light comes from (x, y, z)

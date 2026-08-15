@@ -41,7 +41,7 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack) {
       scale *= 3;
       amp *= 2;
     }
-    vertices[i * 3 + 1] = height * S.maxHeight;
+    vertices[i * 3 + 1] = height * S.maxHeight - S.drop;
   }
 
   carveTerrainAlongTrack(geometry, track);

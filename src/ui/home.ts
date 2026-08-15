@@ -7,6 +7,7 @@ import { fetchLeaderboardPage, fetchMyStanding } from '../net/leaderboard';
 import { computeTargets } from '../data/medals';
 import { setSfxMuted } from '../audio/sfx';
 import { createSettings } from './settings';
+import { createModeToggle } from './modetoggle';
 import { iconSettings } from './icons';
 import type { MenuBackground } from '../render/menubg';
 import { afterLoad } from '../core/afterload';
@@ -84,6 +85,8 @@ export function renderHome(tracks: TrackDef[]): void {
   const subtitle = document.createElement('p');
   subtitle.className = 'home-subtitle';
   home.appendChild(subtitle);
+
+  home.append(...createModeToggle());
 
   // Where they left off, so the eye lands on it without a redundant shortcut.
   const lastPlayed = defaultTrack();

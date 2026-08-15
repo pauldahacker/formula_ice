@@ -73,10 +73,6 @@ export function bakeTerrainTexture(heights: Float32Array): THREE.CanvasTexture {
     const r = (S.baseColor[0] + light * S.sunColor[0]) * brightness;
     const g = (S.baseColor[1] + light * S.sunColor[1]) * brightness;
     const b = (S.baseColor[2] + light * S.sunColor[2]) * brightness;
-    // A lit peak reaches ~435 here. Letting the array clip that per channel
-    // turned crests into pure white - which is linear 1.0, well over the bloom
-    // threshold, so the snow glared. Compress the top end instead, scaling all
-    // three channels together so the colour keeps its hue on the way up.
     const scale = softCeiling(Math.max(r, g, b));
     data[i] = r * scale;
     data[i + 1] = g * scale;

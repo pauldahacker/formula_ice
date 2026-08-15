@@ -1,5 +1,12 @@
 // lint-exempt:size init() is one closure over 92 locals; RaceSession extraction is Phase 3 work.
 import { bootPage } from './boot';
+import { currentMode } from '../data/mode';
+import { createSurvival } from '../sim/survival';
+import { createSurvivalHud } from '../ui/survivalhud';
+import { loadSurvivalBest, saveSurvivalBest } from '../data/survivalrecords';
+import { ICE, EMBER, applyPalette } from '../render/palette';
+import { createMeltWater } from '../render/meltwater';
+import { createLava } from '../render/lava';
 import { hideLoading } from './loading';
 import '../style.css';
 import { moveInput, resetAutoDrive } from '../input/input';
@@ -137,7 +144,83 @@ async function init() {
   // sky instead of ending in a visible hard line.
   scene.fog = new THREE.Fog(0x2A0B4D, 100, 400);
   const mapSystem = createMapSystem(mapData);
-  const world = createWorld(scene, mapSystem.builtTrack);
+  // PROTOTYPE, and null in time trial - which is what keeps time trial from
+  // being able to notice this feature exists at all.
+  const survival =
+    currentMode() === 'survival' && trainer
+      ? createSurvival(mapSystem.builtTrack, trainer)
+      : null;
+  const survivalHud = survival ? createSurvivalHud() : null;
+  if (survival) document.body.classList.add('survival-mode');
+
+  // Same maps, different world. Applied BEFORE anything is built, because the
+  // terrain texture is baked once from these numbers.
+  const palette = survival ? EMBER : ICE;
+  applyPalette(palette);
+
+  const world = createWorld(scene, mapSystem.builtTrack, palette);
+  // Pool, bubbles and the wet streak. Cosmetic only, and only in survival.
+  const meltWater = survival ? createMeltWater(scene) : null;
+
+  // Liquid lava the whole circuit sits in. Sized off the track's own bounds so
+  // it always reaches past the horizon, and dropped below the lowest point of
+  // road so the dips fill and read as pools rather than a flat floor.
+  let lava: { update(s: number): void } | null = null;
+  if (survival && palette.lavaLevel !== undefined) {
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let minX = Infinity;
+    let maxZ = -Infinity;
+    let minZ = Infinity;
+    for (const smp of mapSystem.builtTrack.samples) {
+      minY = Math.min(minY, smp.y);
+      minX = Math.min(minX, smp.x);
+      maxX = Math.max(maxX, smp.x);
+      minZ = Math.min(minZ, smp.z);
+      maxZ = Math.max(maxZ, smp.z);
+    }
+    const span = Math.max(maxX - minX, maxZ - minZ) + 1200;
+    lava = createLava(scene, span, minY - palette.lavaLevel);
+  }
+
+  // Survival's visible half. The cube shrinks and slumps as it melts, and the
+  // world warms as you lose Professor Ice - both driven by the same numbers the
+  // HUD reads, so what you see and what is happening cannot disagree.
+  //
+  // Melt NEVER touches the physics: a cube that also handles worse would spiral,
+  // and the players who melt are the ones least able to afford it.
+  const fogRef = scene.fog;
+  const coldFog = new THREE.Color(palette.fog);
+  const coldFar = fogRef && 'far' in fogRef ? fogRef.far : 220;
+  const bgRef = scene.background instanceof THREE.Color ? scene.background : null;
+  const coldBg = new THREE.Color(palette.background);
+  const hotFog = new THREE.Color(0x3d1108);
+  const hotBg = new THREE.Color(0x1a0705);
+
+  if (survival) {
+    if (fogRef) fogRef.color.copy(coldFog);
+    bgRef?.copy(coldBg);
+  }
+
+  function applyMelt(melt: number, lagSec: number) {
+    const body = player.userData.body as { scale: { set(x: number, y: number, z: number): void }; position: { y: number }; material: { emissive?: { setHex(h: number): void }; emissiveIntensity?: number } } | undefined;
+    if (body) {
+      // Slumps faster than it narrows, so it reads as melting, not shrinking.
+      body.scale.set(1 - melt * 0.35, 1 - melt * 0.62, 1 - melt * 0.35);
+      body.position.y = -melt * 0.55;
+      if (body.material?.emissive) {
+        body.material.emissive.setHex(0xff5a1f);
+        body.material.emissiveIntensity = melt * 0.85;
+      }
+    }
+    // The world heats because you are LOSING, not because the map is hot.
+    const heat = Math.min(1, Math.max(0, lagSec / 8));
+    if (fogRef) {
+      fogRef.color.copy(coldFog).lerp(hotFog, heat);
+      if ('far' in fogRef) fogRef.far = coldFar - heat * (coldFar * 0.45);
+    }
+    bgRef?.copy(coldBg).lerp(hotBg, heat);
+  }
   createAurora(scene);
   const music = createMusicPlayer();
   const sfx = createSfx();
@@ -301,6 +384,9 @@ async function init() {
   // No gameplayStop here: a restart puts the cube back on the same line of the
   // same track, which is still gameplay. Only leaving for the menu ends it.
   function restartRace() {
+    survival?.reset();
+    meltWater?.reset();
+    survivalHud?.hide();
     resetPlayer(player, playerState, mapData.start, camera);
     mapSystem.reset();
     settleCube();
@@ -376,6 +462,17 @@ async function init() {
   // Reveal the ghosts for the next lap: blue is the player's own best, pink is
   // the rival above - except during the newcomer warm-up, which races Professor Ice.
   function showGhosts() {
+    // Survival: he is the pace, so he is on screen for every lap, not just the
+    // newcomer warm-up. Without this he vanished after lap one and the mode lost
+    // the only thing it asks you to do.
+    if (survival && trainer) {
+      ghost.hide();
+      rivalGhost.show(trainer.recording);
+      // Opens below his eased pace and climbs every lap - see survival.ts.
+      rivalGhost.setRate(trainer.rate * survival.state.paceScale);
+      shownRivalName = trainer.name;
+      return;
+    }
     if (inNewcomerWarmup() && trainer) {
       ghost.hide();
       rivalGhost.show(trainer.recording);
@@ -947,6 +1044,19 @@ async function init() {
         while (accumulator >= PHYSICS_TIMESTEP) {
           accumulator -= PHYSICS_TIMESTEP;
           stepPlayer(playerState, mapSystem, moveInput, PHYSICS_TIMESTEP);
+          if (survival && !survival.state.over) {
+            survival.step(playerState, PHYSICS_TIMESTEP);
+            survivalHud?.update(survival.state);
+            applyMelt(survival.state.melt, survival.state.lagSec);
+            if (survival.state.over) {
+              freezeForWin();
+              const metres = Math.round(survival.state.metres);
+              const isBest = saveSurvivalBest(MAP_URL, metres);
+              survivalHud?.showResult(survival.state, loadSurvivalBest(MAP_URL), isBest, () => restartRace());
+              // Distance is the score, so that is what the event carries.
+              trackEvent('survival_end', trackSlug(MAP_URL), metres);
+            }
+          }
 
           // Wall hit sound fires once, on the frame contact begins; rubbing
           // along the wall keeps touchingWall true, so it won't repeat.
@@ -979,7 +1089,16 @@ async function init() {
                   playerState.y,
                   playerState.z
                 );
-          if (crossed !== null) {
+          // Survival never books a lap: no time, no best, no medal, no ghost,
+          // no leaderboard row. This one guard is what makes the mode unable to
+          // disturb time trial.
+          if (crossed !== null && survival) {
+            elapsedMs = (1 - crossed) * PHYSICS_TIMESTEP * 1000;
+            lapStep = 0;
+            world.flashStartLine(true);
+            // Survival counts its own laps (see survival.ts) - this branch only
+            // does the visual flash.
+          } else if (crossed !== null) {
             // The cube passed the gate partway through this step, so the rest
             // of the step belongs to the next lap, not this one. Rounded to the
             // millisecond the board stores; without it a lap could only ever be
@@ -1145,7 +1264,9 @@ async function init() {
             }
           }
         }
-        ui.setTime(elapsedMs);
+        // Survival's readout is distance and lives in its own HUD; the lap clock
+        // is hidden by CSS in that mode rather than being repurposed.
+        if (!survival) ui.setTime(elapsedMs);
       }
       ui.setSpeed(Math.hypot(playerState.vx, playerState.vz));
     }
@@ -1157,7 +1278,14 @@ async function init() {
     sfx.update(playerState);
     spray.update(player, playerState, paused ? 0 : delta);
     ghost.sync(mapSystem, lapStep, alpha, delta);
-    rivalGhost.sync(mapSystem, lapStep, alpha, delta);
+    // In survival he is replayed on HIS clock, looped, so he never runs out
+    // of recording and vanishes mid-lap.
+    if (survival && survival.takeLapped()) {
+      // He restarted the lap with the player, at his new speed.
+      world.flashStartLine(true);
+      if (trainer) rivalGhost.setRate(trainer.rate * survival.state.paceScale);
+    }
+    rivalGhost.sync(mapSystem, survival ? survival.ghostStep() : lapStep, alpha, delta);
     const ownA = ghost.anchor();
     const rivalA = rivalGhost.anchor();
     minimap.update(
@@ -1166,6 +1294,8 @@ async function init() {
       ownA ? { x: ownA.x, z: ownA.z } : null,
       rivalA ? { x: rivalA.x, z: rivalA.z } : null
     );
+    lava?.update((timestamp ?? 0) / 1000);
+    meltWater?.update(survival ? survival.state.melt : 0, player.position.x, player.position.y - PLAYER_SIZE / 2, player.position.z, paused ? 0 : delta);
     updateCamera(camera, player, delta, Math.hypot(playerState.vx, playerState.vz));
     // Tags are placed AFTER the camera moves, against freshly inverted camera
     // matrices - project() reads matrixWorldInverse, which the renderer only
