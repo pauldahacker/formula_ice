@@ -55,6 +55,8 @@ export type CubeEffectsOptions = {
 
 export type CubeEffects = {
   update(object: THREE.Object3D, state: Mover, mapSystem: MapSystem, delta: number): void;
+  /** How wide the ribbon is from now on, 1 = the cube's full width. */
+  setTrailWidth(scale: number): void;
   reset(): void;
 };
 
@@ -150,13 +152,15 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
   scene.add(trail);
 
   let distanceSinceDrop = 0;
+  // Survival narrows this as the cube melts; 1 everywhere else.
+  let widthScale = 1;
   const travelDir = new THREE.Vector3();
   const rightVec = new THREE.Vector3();
 
   function rebuildTrail() {
     for (let i = 0; i < points.length; i++) {
       const p = points[i];
-      const half = TRAIL_WIDTH / 2;
+      const half = (TRAIL_WIDTH * p.w) / 2;
       trailPositions[i * 6] = p.x - p.rx * half;
       trailPositions[i * 6 + 1] = p.y - p.ry * half;
       trailPositions[i * 6 + 2] = p.z - p.rz * half;
@@ -243,6 +247,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
           b: style.color.b,
           opacity: style.opacity,
           life: style.life,
+          w: widthScale,
         });
       }
     }
@@ -253,10 +258,17 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
   function reset() {
     points.length = 0;
     distanceSinceDrop = 0;
+    widthScale = 1;
     shadowHint = 0;
     trailHint = 0;
     trailGeometry.setDrawRange(0, 0);
   }
 
-  return { update, reset };
+  return {
+    update,
+    setTrailWidth(scale: number) {
+      widthScale = Math.max(0, scale);
+    },
+    reset,
+  };
 }

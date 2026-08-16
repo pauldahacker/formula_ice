@@ -5,7 +5,9 @@ import { createSurvival } from '../sim/survival';
 import { createSurvivalHud } from '../ui/survivalhud';
 import { loadSurvivalBest, saveSurvivalBest } from '../data/survivalrecords';
 import { ICE, EMBER, applyPalette } from '../render/palette';
-import { createMeltWater } from '../render/meltwater';
+import { createMeltVisual } from '../render/melt';
+import type { MeltVisual } from '../render/melt';
+import { createSnowflakes } from '../render/snowflake';
 import { createLava } from '../render/lava';
 import { hideLoading } from './loading';
 import '../style.css';
@@ -159,8 +161,12 @@ async function init() {
   applyPalette(palette);
 
   const world = createWorld(scene, mapSystem.builtTrack, palette);
-  // Pool, bubbles and the wet streak. Cosmetic only, and only in survival.
-  const meltWater = survival ? createMeltWater(scene) : null;
+  // The cube's melting - shape, wetness and drips. Built once the cube exists,
+  // below; the handle is declared here so applyMelt can close over it.
+  let meltVisual: MeltVisual | null = null;
+  // The floating pickups. Cosmetic only - survival.ts owns where they are and
+  // whether one has been taken.
+  const snowflakes = survival ? createSnowflakes(scene) : null;
 
   // Liquid lava the whole circuit sits in. Sized off the track's own bounds so
   // it always reaches past the horizon, and dropped below the lowest point of
@@ -202,24 +208,29 @@ async function init() {
     bgRef?.copy(coldBg);
   }
 
-  function applyMelt(melt: number, lagSec: number) {
-    const body = player.userData.body as { scale: { set(x: number, y: number, z: number): void }; position: { y: number }; material: { emissive?: { setHex(h: number): void }; emissiveIntensity?: number } } | undefined;
-    if (body) {
-      // Slumps faster than it narrows, so it reads as melting, not shrinking.
-      body.scale.set(1 - melt * 0.35, 1 - melt * 0.62, 1 - melt * 0.35);
-      body.position.y = -melt * 0.55;
-      if (body.material?.emissive) {
-        body.material.emissive.setHex(0xff5a1f);
-        body.material.emissiveIntensity = melt * 0.85;
-      }
-    }
-    // The world heats because you are LOSING, not because the map is hot.
-    const heat = Math.min(1, Math.max(0, lagSec / 8));
+  function applyMelt(melt: number) {
+    // The cube itself rounds off, slumps and goes glossy - see render/melt.ts.
+    meltVisual?.apply(melt);
+    // The ribbon is as wide as the cube that laid it down, so it has to narrow
+    // with it - a full-width streak behind a half-melted lump reads as somebody
+    // else's trail. Only new points are affected, so the ribbon tapers.
+    if (survival) effects.setTrailWidth(1 - melt * 0.55);
+    // The world heats with the cube. It used to track how far behind the pace
+    // you were; there is no pace any more, and the melt is the same signal
+    // anyway - the closer you are to gone, the hotter the place looks.
+    const heat = Math.min(1, Math.max(0, melt));
     if (fogRef) {
       fogRef.color.copy(coldFog).lerp(hotFog, heat);
       if ('far' in fogRef) fogRef.far = coldFar - heat * (coldFar * 0.45);
     }
     bgRef?.copy(coldBg).lerp(hotBg, heat);
+  }
+  // Dev-only handle on the melt, so its look can be judged at any fraction
+  // without driving a run badly enough to get there: __melt(0.6) in the console.
+  // Overwritten by the next physics step, so it is a look, not a cheat.
+  // Tree-shaken out of the published build.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __melt?: (m: number) => void }).__melt = applyMelt;
   }
   createAurora(scene);
   const music = createMusicPlayer();
@@ -294,6 +305,9 @@ async function init() {
 
   resetPlayer(player, playerState, mapData.start, camera);
   settleCube();
+  // Needs the cube's geometry to build its morph target, so it cannot be made
+  // with the rest of survival's visuals above.
+  if (survival) meltVisual = createMeltVisual(scene, player);
   scene.add(player);
   scene.add(camera);
 
@@ -385,7 +399,12 @@ async function init() {
   // same track, which is still gameplay. Only leaving for the menu ends it.
   function restartRace() {
     survival?.reset();
-    meltWater?.reset();
+    // Melt is only applied while a run is LIVE, so nothing was putting the look
+    // back: a retry re-armed the run and left a half-melted cube on the start
+    // line. reset() takes the cube and its drips, applyMelt the heated world.
+    meltVisual?.reset();
+    applyMelt(0);
+    snowflakes?.reset();
     survivalHud?.hide();
     resetPlayer(player, playerState, mapData.start, camera);
     mapSystem.reset();
@@ -462,15 +481,14 @@ async function init() {
   // Reveal the ghosts for the next lap: blue is the player's own best, pink is
   // the rival above - except during the newcomer warm-up, which races Professor Ice.
   function showGhosts() {
-    // Survival: he is the pace, so he is on screen for every lap, not just the
-    // newcomer warm-up. Without this he vanished after lap one and the mode lost
-    // the only thing it asks you to do.
-    if (survival && trainer) {
+    // Survival shows NO ghost at all. There is nobody to race here: the mode is
+    // you against a countdown, and a cube on the road ahead only ever suggested
+    // otherwise. His recorded lap survives inside survival.ts as a lap
+    // coordinate and as the line the flakes are placed along, and that is all.
+    if (survival) {
       ghost.hide();
-      rivalGhost.show(trainer.recording);
-      // Opens below his eased pace and climbs every lap - see survival.ts.
-      rivalGhost.setRate(trainer.rate * survival.state.paceScale);
-      shownRivalName = trainer.name;
+      rivalGhost.hide();
+      shownRivalName = null;
       return;
     }
     if (inNewcomerWarmup() && trainer) {
@@ -680,6 +698,10 @@ async function init() {
   // any line naming the pink cube must be pink, or it reads as being about the
   // blue one.
   function chaseHint(): { text: string; kind: 'rival' | 'own' } {
+    // Survival's one line is an instruction, not an introduction: it names the
+    // only thing on the road that helps. Blue, because there is no pink cube
+    // any more for the pink wording to refer to.
+    if (survival) return { text: 'grab the snowflakes to refreeze', kind: 'own' };
     if (lapIndex === 0) {
       return racingTrainer && trainer
         ? { text: `Warm-up: try to beat ${trainer.name}`, kind: 'rival' }
@@ -1047,11 +1069,15 @@ async function init() {
           if (survival && !survival.state.over) {
             survival.step(playerState, PHYSICS_TIMESTEP);
             survivalHud?.update(survival.state);
-            applyMelt(survival.state.melt, survival.state.lagSec);
+            applyMelt(survival.state.melt);
+            // Borrowed from the lap-beaten chime rather than shipping another
+            // audio file for a prototype - it is the right shape of sound: a
+            // short confirmation, not a reward fanfare.
+            if (survival.takeCollected()) playSound('newBest');
             if (survival.state.over) {
               freezeForWin();
               const metres = Math.round(survival.state.metres);
-              const isBest = saveSurvivalBest(MAP_URL, metres);
+              const isBest = saveSurvivalBest(MAP_URL, { metres, laps: survival.state.lap });
               survivalHud?.showResult(survival.state, loadSurvivalBest(MAP_URL), isBest, () => restartRace());
               // Distance is the score, so that is what the event carries.
               trackEvent('survival_end', trackSlug(MAP_URL), metres);
@@ -1278,14 +1304,10 @@ async function init() {
     sfx.update(playerState);
     spray.update(player, playerState, paused ? 0 : delta);
     ghost.sync(mapSystem, lapStep, alpha, delta);
-    // In survival he is replayed on HIS clock, looped, so he never runs out
-    // of recording and vanishes mid-lap.
-    if (survival && survival.takeLapped()) {
-      // He restarted the lap with the player, at his new speed.
-      world.flashStartLine(true);
-      if (trainer) rivalGhost.setRate(trainer.rate * survival.state.paceScale);
-    }
-    rivalGhost.sync(mapSystem, survival ? survival.ghostStep() : lapStep, alpha, delta);
+    // Survival has no ghosts to sync - there is nobody to race. All that is left
+    // of the lap event is the line going green.
+    if (survival && survival.takeLapped()) world.flashStartLine(true);
+    if (!survival) rivalGhost.sync(mapSystem, lapStep, alpha, delta);
     const ownA = ghost.anchor();
     const rivalA = rivalGhost.anchor();
     minimap.update(
@@ -1295,7 +1317,20 @@ async function init() {
       rivalA ? { x: rivalA.x, z: rivalA.z } : null
     );
     lava?.update((timestamp ?? 0) / 1000);
-    meltWater?.update(survival ? survival.state.melt : 0, player.position.x, player.position.y - PLAYER_SIZE / 2, player.position.z, paused ? 0 : delta);
+    // The melt is constant now, so the drips are too - they stop only in the
+    // moment after a refill, which the rate gate inside handles on its own.
+    meltVisual?.update(
+      survival ? survival.state.melt : 0,
+      player.position.x,
+      player.position.y - PLAYER_SIZE / 2,
+      player.position.z,
+      paused ? 0 : delta
+    );
+    // The cube is passed in because a flake being eaten flies into it, and it
+    // keeps driving while that happens.
+    if (survival && snowflakes) {
+      snowflakes.update(survival.state.flakes, player.position, paused ? 0 : delta);
+    }
     updateCamera(camera, player, delta, Math.hypot(playerState.vx, playerState.vz));
     // Tags are placed AFTER the camera moves, against freshly inverted camera
     // matrices - project() reads matrixWorldInverse, which the renderer only

@@ -1,74 +1,85 @@
+// lint-exempt:size the mode is one rule, and its constants are only defensible next to the paragraphs saying what was measured and what it broke.
 // Survival: you are melting from the moment you start, and it only gets worse.
-// PROTOTYPE.
 //
-// THE LADDER. Professor Ice's recorded lap is the same every time, so on its own
-// he is a fixed bar a good player clears forever. What escalates instead is the
-// SPEED he is replayed at: on lap one he runs slower than his eased self and is
-// easy to hold, and every completed lap winds him up. The melt winds up with him.
+// THE RULE, in one line: the ice always melts, snowflakes on the road refill it,
+// and every lap it melts faster. There is nothing to chase and nowhere to hide -
+// what you are managing is a countdown you can only ever reset, never stop.
 //
-// Finishing a lap refreezes part of the cube, and that is the whole reward loop:
-// the only way to buy time is to keep completing laps against a pace that is
-// getting away from you. Every run ends. The question is how far you got.
+// THIS REPLACED A CHASE. Earlier versions measured you against Professor Ice's
+// recorded lap: ahead of his pace was safe, behind it melted. It was legible on
+// paper and unreadable in the car - the thing that decided your fate was an
+// invisible line whose position you could only infer from a HUD word, and every
+// attempt to draw it (a pink ghost, then a green wash, then a frost zone on the
+// road) either cluttered the road or read as decoration. Snowflakes solve the
+// same problem with an object: a thing you can see, aim at and take.
 //
-// WHY TIME AND NOT DISTANCE for the pace comparison: arcLength restarts at zero
-// on every path, so on the two forked maps it is not a lap coordinate at all.
-// Asking "what time did he pass this spot" sidesteps that entirely.
+// LAPS ARE LEVELS. A completed lap fully refreezes the cube and winds the melt
+// up, so the run is a ladder of laps rather than one long decline - which is
+// also why the end screen leads with the lap you died on.
 //
 // Writes nothing time trial can see - no lap times, no bests, no leaderboard,
 // no medals. main.ts guards all of it.
-import { followTrackIndex } from './trackquery';
+import { followTrackIndex, findContainingSampleIndex } from './trackquery';
 import type { BuiltTrack } from './track';
 import type { PlayerState } from './player';
 import type { Trainer } from '../data/trainer';
 
-// AHEAD OF HIM IS SAFE. Not "melting slower" - not melting at all. That makes
-// the rule something a player can hold in their head at speed: get in front, stay
-// in front. A constant drain regardless of position said the opposite, that
-// position barely mattered.
+// Seconds to melt away completely from full, at LAP ONE speed and with every
+// flake missed. Under a new player's lap time on every map, so lap one cannot be
+// finished by driving alone - the flakes are the lap, not a bonus on top of it.
+const MELT_FULL_S = 19;
+// Multiplied into that rate per completed lap. 1.28 doubles it by lap three and
+// triples it by lap five, which is where the flakes stop being a comfort and
+// start being the only way through.
+const MELT_LAP_RAMP = 1.28;
+// The wall. At 4.5x a full cube is gone in under six seconds, so nobody rides
+// the ladder forever no matter how cleanly they drive.
+const MELT_RATE_MAX = 4.5;
+
+// Per lap. Two, so a lap is one decision and then one more - three left enough
+// slack that missing one barely registered, and a refill you can shrug off is
+// not a refill worth driving for.
+const FLAKES_PER_LAP = 2;
+// Metres either side of his racing line, so a flake is something you steer at
+// rather than something you collect by driving normally.
+const FLAKE_SPREAD = 2.4;
+// Metres of road that must stay between a flake and the wall. He drives the
+// racing line, which on most corners IS the wall, so an offset measured from his
+// line alone put flakes in places you cannot reach without crashing. This is
+// measured from the road instead and clamps the offset into it.
+const WALL_MARGIN = 3.5;
+// Metres, and this is the WHOLE rule: inside it the flake is yours, on the
+// frame you get there. Generous enough to forgive a slide, small enough that
+// you have to drive at it.
 //
-// Runs still end, because what escalates is HIM: every completed lap winds his
-// replay speed up, so the position that was safe last lap is not safe this one.
-// The ceiling comes from the ladder, not from an unavoidable drain.
-//
-// Seconds to melt away completely when a full LAG_SPAN_S behind, at lap-one
-// intensity. Closer than that melts proportionally slower.
-const MELT_FULL_S = 14;
-// How far behind counts as fully in trouble.
-const LAG_SPAN_S = 8;
+// A homing version was tried and cut. The flake latched on within 4m and flew
+// at the cube at 42m/s, which sounds fast until the cube is doing 35 in the
+// other direction - the flake closed at walking pace, trailed behind for half a
+// lap, and the player melted waiting for the refill they had already earned.
+// Anything that makes collection depend on the two speeds is broken the same
+// way. Collection is a distance test and nothing else; the flying-in is drawn
+// afterwards (render/snowflake.ts) and cannot change the outcome.
+const FLAKE_REACH = 4;
+const FLAKE_REACH_SQ = FLAKE_REACH * FLAKE_REACH;
+// How high above the cube's own centre line a flake floats.
+const FLAKE_HOVER = 0.55;
 
-// How fast he is replayed on lap one, as a multiple of his eased rate. Below 1
-// so the mode opens gently - the players who cannot finish a lap today have to
-// get a score out of this, and the first thing it does must not punish them.
-const PACE_START = 0.72;
-// Added per completed lap, and the ceiling. He passes his own eased pace around
-// lap three and keeps going.
-const PACE_STEP = 0.11;
-const PACE_MAX = 1.45;
-
-// The melt winds up alongside him, so late laps bite even if you are holding him.
-const INTENSITY_STEP = 0.14;
-const INTENSITY_MAX = 2.2;
-
-// A completed lap FULLY refreezes the cube. The ladder still closes, because
-// what escalates is how fast the next lap drains you and how quickly he pulls
-// away - not a health bar you can never top up. Full heal also makes the lap
-// line the thing you are driving at, which is the point.
+/** One pickup, in world space. Plain numbers: sim/ does not know about meshes. */
+export type Flake = { x: number; y: number; z: number; taken: boolean };
 
 export type SurvivalState = {
-  /** Seconds behind his CURRENT pace, at the point of track you are on. */
-  lagSec: number;
   /** 0 intact .. 1 gone. */
   melt: number;
-  /** Current melt speed. Zero whenever you are in front of him. */
+  /** Melt speed right now, as a multiple of the lap-one rate. */
   meltRate: number;
-  /** In front of Professor Ice, and therefore not melting at all. */
-  safe: boolean;
-  /** Laps completed this run. */
+  /** Laps completed this run - the level you are on. */
   lap: number;
-  /** His replay speed right now, as a multiple of his eased rate. */
-  paceScale: number;
+  /** This lap's pickups, in track order. */
+  flakes: Flake[];
+  /** How many of them are still out there. */
+  flakesLeft: number;
   elapsedMs: number;
-  /** Metres travelled - the score. */
+  /** Metres travelled - the distance score. */
   metres: number;
   over: boolean;
 };
@@ -76,24 +87,26 @@ export type SurvivalState = {
 export type Survival = {
   state: SurvivalState;
   step(player: PlayerState, dt: number): void;
-  /**
-   * The lapStep to replay his ghost at, LOOPED. ghost.sync hides the cube once
-   * playback runs past the recording, so driving it from the player's lapStep
-   * made him vanish part-way through every lap - earlier each time, as his pace
-   * climbed. Feeding his own clock back keeps him on track forever.
-   */
-  ghostStep(): number;
   /** True once per completed lap, for the caller to flash the line. Clears when read. */
   takeLapped(): boolean;
+  /** True once per flake collected, for the caller to sound it. Clears when read. */
+  takeCollected(): boolean;
   reset(): void;
 };
 
-// Seconds AS HE DROVE IT at which he passed each track sample. Kept unscaled, so
-// his replay speed can change mid-run without rebuilding the table.
-//
-// Uses followTrackIndex with its own hint rather than mapSystem.query, because
-// that query owns a hint shared with the physics.
-function buildPaceTable(track: BuiltTrack, trainer: Trainer): Float32Array {
+// Deterministic in both arguments and nothing else - no Math.random anywhere in
+// here. Every player driving lap one of a track finds the same three flakes in
+// the same three places, which is the only way two runs are comparable.
+function hash01(a: number, b: number): number {
+  const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+// A lap coordinate that survives forks. arcLength restarts at zero on every path
+// and totalLength is the first path only, so neither is one; the seconds at
+// which the trainer passed each sample are monotone along a real lap, so they
+// are. Only used to notice the line being crossed.
+function buildLapClock(track: BuiltTrack, trainer: Trainer): Float32Array {
   const frames = trainer.recording.frames;
   const table = new Float32Array(track.samples.length).fill(-1);
   let hint = 0;
@@ -112,21 +125,71 @@ function buildPaceTable(track: BuiltTrack, trainer: Trainer): Float32Array {
 }
 
 export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
-  const pace = buildPaceTable(track, trainer);
+  const lapClock = buildLapClock(track, trainer);
   const drivenLapS = trainer.recording.frames.length / 120;
+  const frames = trainer.recording.frames;
+  const frameCount = frames.length;
+
+  // Spread around HIS RECORDED LAP rather than around the sample array. The
+  // recording is a complete, drivable lap on every map, so no flake can strand
+  // itself on a fork leg nobody takes - and it puts them on the racing line by
+  // construction, which is what makes a detour to one an actual decision.
+  function placeFlakes(lap: number): Flake[] {
+    const out: Flake[] = [];
+    for (let i = 0; i < FLAKES_PER_LAP; i++) {
+      const spread = (i + 0.5) / FLAKES_PER_LAP + (hash01(lap, i) - 0.5) * 0.12;
+      const f = frames[Math.floor((((spread % 1) + 1) % 1) * frameCount)];
+      out.push(place(f, (hash01(lap + 7, i) - 0.5) * 2 * FLAKE_SPREAD));
+    }
+    return out;
+  }
+
+  // One flake: his recorded position, shifted `want` metres across the road and
+  // then clamped to leave WALL_MARGIN either side.
+  //
+  // The sample is found by a GLOBAL containing search, never by a hinted walk.
+  // followTrackIndex only ever walks the path its hint is already on, so asking
+  // it about a point a third of a lap from the last one lands on the wrong path
+  // on the two forked maps - which is how an earlier version put a flake 80
+  // metres off a 28-metre road. The search here is O(samples) and runs three
+  // times a lap.
+  function place(f: { x: number; y: number; z: number }, want: number): Flake {
+    const idx = findContainingSampleIndex(track, f.x, f.z, f.y, 3);
+    const s = idx >= 0 ? track.samples[idx] : null;
+    const rightSq = s ? s.right.x * s.right.x + s.right.z * s.right.z : 0;
+    if (!s || rightSq < 1e-6) {
+      // No road found under a recorded position should be impossible - but if it
+      // ever is, his own line is the one place guaranteed to be drivable.
+      return { x: f.x, y: f.y + FLAKE_HOVER, z: f.z, taken: false };
+    }
+    const lat = ((f.x - s.x) * s.right.x + (f.z - s.z) * s.right.z) / rightSq;
+    const room = Math.max(0, s.width / 2 - WALL_MARGIN);
+    const at = Math.min(room, Math.max(-room, lat + want));
+    return {
+      x: s.x + s.right.x * at,
+      y: f.y + FLAKE_HOVER,
+      z: s.z + s.right.z * at,
+      taken: false,
+    };
+  }
 
   const state: SurvivalState = {
-    lagSec: 0, melt: 0, meltRate: 0, safe: true, lap: 0,
-    paceScale: PACE_START, elapsedMs: 0, metres: 0, over: false,
+    melt: 0, meltRate: 1, lap: 0, flakes: placeFlakes(0), flakesLeft: FLAKES_PER_LAP,
+    elapsedMs: 0, metres: 0, over: false,
   };
-  let intensity = 1;
-  let hisElapsed = 0; // his own clock, advanced at his current speed
-  // Lap detection is done HERE, by unwrapping the pace table, not by lapFinish -
-  // which refuses a lap driven untidily, correct for a leaderboard and wrong for
-  // a mode where untidy laps are the norm.
+  // Lap detection is done HERE, off the lap clock, not by lapFinish - which
+  // refuses a lap driven untidily, correct for a leaderboard and wrong for a
+  // mode where untidy laps are the norm.
   let prevAt = -1;
   let lapped = false;
-  const frameCount = trainer.recording.frames.length;
+  let collected = false;
+
+  function startLap(lap: number) {
+    state.lap = lap;
+    state.melt = 0;
+    state.flakes = placeFlakes(lap);
+    state.flakesLeft = FLAKES_PER_LAP;
+  }
 
   return {
     state,
@@ -137,57 +200,39 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
       // Straight-line travel, which keeps counting through a spin.
       state.metres += Math.hypot(player.x - player.prevX, player.z - player.prevZ);
 
-      // His clock runs at trainer.rate * paceScale of real time.
-      hisElapsed += dt * trainer.rate * state.paceScale;
-
       const q = player.lastTrackQuery;
       if (q) {
-        // TOTAL progress on both sides, never lap-relative. The previous version
-        // compared his position-within-a-lap against mine and then "corrected"
-        // the wrap, which reported a player a full lap AHEAD as being behind -
-        // the modulo had thrown away the only thing that distinguished them.
-        const at = pace[q.index] ?? 0;
-        // A big jump backwards through the pace table is the line crossed.
+        const at = lapClock[q.index] ?? 0;
+        // A big jump backwards through the lap clock is the line crossed.
         if (prevAt >= 0 && prevAt - at > drivenLapS * 0.5) {
-          state.lap++;
-          state.melt = 0;
-          state.paceScale = Math.min(PACE_MAX, state.paceScale + PACE_STEP);
-          intensity = Math.min(INTENSITY_MAX, intensity + INTENSITY_STEP);
-          // HE RESTARTS THE LAP WITH YOU, wherever he happened to be. Each lap is
-          // a fresh race against a faster him, rather than a deficit that
-          // compounds until it is unrecoverable - and no accumulated surplus to
-          // coast on either. Nothing carries over but his speed.
-          hisElapsed = 0;
+          startLap(state.lap + 1);
           lapped = true;
         }
         prevAt = at;
-        // Both sides are now within the SAME lap, so no lap counting is needed.
-        const lag = hisElapsed - at;
-        // In real seconds rather than his stretched ones. Positive = behind him.
-        state.lagSec = lag / Math.max(0.01, trainer.rate * state.paceScale);
       }
 
-      // In front of him: safe, full stop. Behind: melt in proportion to how far.
-      state.safe = state.lagSec <= 0;
-      const depth = Math.min(1, Math.max(0, state.lagSec / LAG_SPAN_S));
-      state.meltRate = state.safe ? 0 : depth * intensity;
-      state.melt += (dt / MELT_FULL_S) * state.meltRate;
+      // Flat XZ distance: a flake hovering above the road should be catchable
+      // from a bank or a crest without asking the player to judge height.
+      for (const f of state.flakes) {
+        if (f.taken) continue;
+        const dx = player.x - f.x;
+        const dz = player.z - f.z;
+        if (dx * dx + dz * dz > FLAKE_REACH_SQ) continue;
+        f.taken = true;
+        state.flakesLeft--;
+        // A FULL refill, not a top-up. Partial credit turns every flake into
+        // arithmetic mid-corner; full means the decision is simply whether the
+        // detour is worth it, which is a decision you can make at speed.
+        state.melt = 0;
+        collected = true;
+      }
 
+      state.meltRate = Math.min(MELT_RATE_MAX, Math.pow(MELT_LAP_RAMP, state.lap));
+      state.melt += (dt / MELT_FULL_S) * state.meltRate;
       if (state.melt >= 1) {
         state.melt = 1;
         state.over = true;
       }
-    },
-
-    ghostStep() {
-      // pos inside ghost.sync is (lapStep + alpha) * rate, and rate is
-      // trainer.rate * paceScale, so invert that and wrap into the recording.
-      const rate = Math.max(0.01, trainer.rate * state.paceScale);
-      // Kept a whisker short of the end: ghost.sync adds alpha before scaling and
-      // HIDES once playback reaches the last frame, so landing exactly on the
-      // boundary made him blink out for a frame at the top of every lap.
-      const frames = Math.min((hisElapsed * 120) % frameCount, frameCount - 2);
-      return frames / rate;
     },
 
     takeLapped() {
@@ -196,20 +241,21 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
       return was;
     },
 
+    takeCollected() {
+      const was = collected;
+      collected = false;
+      return was;
+    },
+
     reset() {
-      state.lagSec = 0;
-      state.melt = 0;
-      state.meltRate = 0;
-      state.safe = true;
-      state.lap = 0;
-      state.paceScale = PACE_START;
+      startLap(0);
+      state.meltRate = 1;
       state.elapsedMs = 0;
       state.metres = 0;
       state.over = false;
-      intensity = 1;
-      hisElapsed = 0;
       prevAt = -1;
       lapped = false;
+      collected = false;
     },
   };
 }

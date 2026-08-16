@@ -61,4 +61,9 @@ export type TrailPoint = {
   b: number;
   opacity: number;
   life: number;
+  // Half-width multiplier captured at drop time, so a melting cube's ribbon
+  // narrows FROM THE HEAD as it goes: points laid down when the cube was whole
+  // stay wide, which is what makes the taper read as the cube losing size
+  // rather than as the whole ribbon being resized under you.
+  w: number;
 };

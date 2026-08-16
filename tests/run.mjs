@@ -24,6 +24,12 @@
 //   advancing the sector chain out of order ........ 4 failures
 //   shrinking GATE_REACH_MARGIN to 0.01 ....... NOT CAUGHT
 //
+// And the survival half, checked the same way:
+//
+//   placing flakes across the road's `right` ....... 3 failures (a real bug)
+//   dropping the flake wall margin ................. 4 failures
+//   shrinking the flake reach to 1m ................ 1 failure
+//
 // That last one is a known blind spot: every trainer crossing lands near the
 // centre of the line, so the margin that decides how far off-centre still counts
 // is never exercised. It matters where a circuit folds back over the gate plane
@@ -69,6 +75,7 @@ const { mapPaths } = await load('/src/sim/map.ts');
 const { decodeGhost, encodeGhost } = await load('/src/net/ghostcodec.ts');
 const { TRACKS } = await load('/src/data/tracks.ts');
 const { buildTracks } = await load('/src/sim/track.ts');
+const { createSurvival } = await load('/src/sim/survival.ts');
 
 // Every shipped map paired with the trainer recorded on it.
 const MAPS = [
@@ -262,6 +269,150 @@ check('medal ladders descend', () => {
     }
   }
 });
+
+// --- Survival --------------------------------------------------------------
+// The mode is a countdown plus three pickups, and every one of its failures is
+// silent: a flake placed off the road is simply never collected, a melt rate
+// that stops ramping just makes lap nine feel like lap one, and a lap that stops
+// being noticed freezes the ladder AND the refill. None of that throws.
+const SURVIVAL_MAPS = MAPS.map(([mapFile, tutFile]) => [mapFile, tutFile, trainerOf(mapFile)]);
+
+function trainerOf(mapFile) {
+  const slug = mapFile.replace(/^maps\//, '').replace(/\.json$/, '');
+  const asset = pub(`tutors/${slug}_lap1.json`);
+  const track = TRACKS.find((t) => t.url === mapFile);
+  const raw = Math.round(Number(asset.timeMs));
+  const eased = raw + (track?.trainerEaseMs ?? 0);
+  return {
+    name: 'Professor Ice',
+    recording: decodeGhost(String(asset.blob)),
+    rate: raw / eased,
+  };
+}
+
+// A PlayerState is plain numbers by contract (sim/ imports no three), which is
+// exactly what makes stepping the mode without a game possible.
+function fakePlayer(x, z, index) {
+  return { x, y: 0, z, prevX: x, prevZ: z, lastTrackQuery: { index } };
+}
+
+// Every flake must be somewhere a car can actually be. This is the one that
+// catches a placement bug on the forked maps, where the obvious ways to pick a
+// spot round a lap (arcLength, sample index) both quietly land off-route.
+// Measured through the map system's own query, NOT followTrackIndex from a cold
+// hint: that window search only walks the path its hint is already on, so on the
+// forked maps it answers with a sample 100m away and reports a flake sitting
+// dead centre as being off-road. (It cost an hour to notice the test was the
+// thing that was wrong. The mutable-hint warning in map.ts is about this.)
+function assertFlakesOnRoad(sys, flakes, where) {
+  if (flakes.length < 2) throw new Error(`${where}: a lap with fewer than two flakes is not the mode`);
+  for (const f of flakes) {
+    const s = sys.builtTrack.samples[sys.query(f.x, f.z).index];
+    const lateral = Math.abs((f.x - s.x) * s.right.x + (f.z - s.z) * s.right.z);
+    // Not merely ON the road: far enough from the wall to be taken without
+    // putting the cube into it. A flake you can only reach by crashing is worse
+    // than no flake, because you try. The margin is 3.5m at placement; the
+    // sample the query lands on here can be a neighbour of the one used there,
+    // so this asserts the intent with a metre of slack.
+    if (lateral > s.width / 2 - 2.5) {
+      throw new Error(`${where}: flake ${lateral.toFixed(2)}m off centre on a ${s.width.toFixed(1)}m road - too close to the wall`);
+    }
+  }
+}
+
+for (const [mapFile, , trainer] of SURVIVAL_MAPS) {
+  check(`survival flakes land on the road: ${mapFile}`, () => {
+    const sys = createMapSystem(pub(mapFile));
+    assertFlakesOnRoad(sys, createSurvival(sys.builtTrack, trainer).state.flakes, 'lap 1');
+  });
+}
+
+check('survival flakes are identical for every player', () => {
+  const [mapFile, , trainer] = SURVIVAL_MAPS[0];
+  const built = buildTracks(mapPaths(pub(mapFile)));
+  const a = createSurvival(built, trainer).state.flakes.map((f) => [f.x, f.z]);
+  const b = createSurvival(built, trainer).state.flakes.map((f) => [f.x, f.z]);
+  eq(a, b, 'two runs of the same track placed different flakes');
+});
+
+check('survival melts, refills on a flake, and ramps per lap', () => {
+  const [mapFile, , trainer] = SURVIVAL_MAPS[0];
+  const built = buildTracks(mapPaths(pub(mapFile)));
+  const sv = createSurvival(built, trainer);
+  const dt = 1 / 120;
+
+  // Melting is unconditional: standing still on the line still kills you.
+  const parked = fakePlayer(built.samples[0].x, built.samples[0].z, 0);
+  for (let i = 0; i < 120; i++) sv.step(parked, dt);
+  if (!(sv.state.melt > 0)) throw new Error('a second of standing still did not melt anything');
+
+  // Driving onto a flake refills the cube completely and takes it off the road.
+  const f = sv.state.flakes[0];
+  const before = sv.state.flakesLeft;
+  sv.step(fakePlayer(f.x, f.z, 0), dt);
+  eq(sv.state.flakesLeft, before - 1, 'flake was not consumed');
+  if (!(sv.state.melt < 0.01)) throw new Error(`melt was ${sv.state.melt} after a pickup, not ~0`);
+  if (!sv.takeCollected()) throw new Error('pickup did not report itself to the caller');
+  // And it stays taken - one flake, one refill.
+  sv.step(fakePlayer(f.x, f.z, 0), dt);
+  eq(sv.state.flakesLeft, before - 1, 'the same flake was collected twice');
+
+  // The grab radius, and both halves of it matter. Inside: taken on the frame
+  // you get there, no chase and no conditions - a pickup that arrives later than
+  // the moment you earned it is the bug this replaced. Outside: you missed it,
+  // and missing has to be possible or there is no skill in the mode at all.
+  const passAt = (metres) => {
+    const s2 = createSurvival(built, trainer);
+    const g = s2.state.flakes[1];
+    const by = fakePlayer(g.x + metres, g.z, 0);
+    by.y = g.y;
+    s2.step(by, dt); // ONE step: immediately, or it is broken
+    return s2.state.flakes[1].taken;
+  };
+  if (!passAt(2.5)) throw new Error('a flake passed at 2.5m was not taken on the spot');
+  if (passAt(6)) throw new Error('a flake was collected from 6m away - the reach is a vacuum');
+
+  // The ladder: later laps melt strictly faster, and it stops at the ceiling.
+  const rates = [];
+  for (const lap of [0, 1, 3, 20]) {
+    const s = createSurvival(built, trainer);
+    s.state.lap = lap;
+    s.step(parked, dt);
+    rates.push(s.state.meltRate);
+  }
+  if (!(rates[0] < rates[1] && rates[1] < rates[2])) {
+    throw new Error(`melt rate does not ramp per lap: ${rates.join(', ')}`);
+  }
+  if (!(rates[3] <= 5)) throw new Error(`melt rate is unbounded: lap 20 melts at ${rates[3]}`);
+});
+
+for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {
+  check(`survival counts a lap: ${mapFile}`, () => {
+    const sys = createMapSystem(pub(mapFile));
+    const built = buildTracks(mapPaths(pub(mapFile)));
+    const one = decodeGhost(String(pub(tutFile).blob)).frames;
+    // Twice round, because most recordings stop AT the line rather than through
+    // it - the same reason the two-lap check above exists.
+    const frames = [...one, ...one];
+    const sv = createSurvival(built, trainer);
+    let prev = frames[0];
+    for (const f of frames) {
+      const p = { x: f.x, z: f.z, prevX: prev.x, prevZ: prev.z, lastTrackQuery: sys.query(f.x, f.z) };
+      // A run this long melts out; the mode stops stepping then, and lap
+      // counting with it. Distance and laps are what is being asserted here, so
+      // keep it alive.
+      sv.state.melt = 0;
+      sv.state.over = false;
+      sv.step(p, 1 / 120);
+      prev = f;
+    }
+    if (sv.state.lap < 1) throw new Error('two laps of the recording counted no laps at all');
+    if (!(sv.state.metres > 100)) throw new Error(`distance did not accumulate: ${sv.state.metres}`);
+    // Placement is re-seeded on every crossing, so this is the check that a
+    // lap-two flake is as reachable as a lap-one flake.
+    assertFlakesOnRoad(sys, sv.state.flakes, `lap ${sv.state.lap + 1}`);
+  });
+}
 
 // --- Ghost codec -----------------------------------------------------------
 check('ghost codec round-trips to the same frame count', () => {

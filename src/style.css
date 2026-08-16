@@ -4434,7 +4434,7 @@ body.survival-mode .sv {
   display: block;
 }
 
-/* The gap to Professor Ice is the health bar, so it gets the readout. */
+/* Flakes left on this lap - the one number the player can act on. */
 .sv-gap {
   position: absolute;
   top: 16px;
@@ -4487,10 +4487,10 @@ body.survival-mode .timer {
   color: #ff5a1f;
 }
 
-/* SAFE is the resting state and should feel like it - cold, quiet. MELTING is
-   the one that has to catch the eye mid-corner. */
+/* A count, so it gets the size of a count rather than of a word. */
 .sv-gap b {
   letter-spacing: 0.1em;
+  font-size: 26px;
 }
 
 .sv:not(.warn):not(.hot) .sv-gap b {
@@ -4550,6 +4550,14 @@ body.survival-mode .timer {
 .sv-result p {
   margin: 0;
   font-size: 16px;
+}
+
+/* Laps are levels, so the lap you died on is the headline and the distance is
+   the detail underneath it. */
+.sv-result-lap {
+  font-size: clamp(20px, 4vw, 30px);
+  letter-spacing: 0.1em;
+  color: #8fe3ff;
 }
 
 /* The ice you have left, and how fast it is going. Constant melt means this is
