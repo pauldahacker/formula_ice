@@ -7,7 +7,14 @@ import { currentMode, setMode } from '../data/mode';
 import type { Mode } from '../data/mode';
 import { playSound } from '../audio/sfx';
 
-export function createModeToggle(): HTMLElement[] {
+// The body class the whole ember theme hangs off (style.css). In game main.ts
+// sets it; at home it has to follow the toggle, or the menu stays ice-blue
+// while the mode underneath it is survival.
+export function applyModeTheme(): void {
+  document.body.classList.toggle('survival-mode', currentMode() === 'survival');
+}
+
+export function createModeToggle(onChange?: () => void): HTMLElement[] {
   // Mode toggle. Above the grid rather than inside a tile, because it changes
   // what ALL six tracks are - the same maps played by different rules - and a
   // per-tile control would say the opposite.
@@ -41,9 +48,12 @@ export function createModeToggle(): HTMLElement[] {
       setMode(id);
       playSound('button');
       paintModes();
+      applyModeTheme();
+      onChange?.();
     });
     modeBar.appendChild(btn);
   }
   paintModes();
+  applyModeTheme();
   return [modeBar, modeNote];
 }

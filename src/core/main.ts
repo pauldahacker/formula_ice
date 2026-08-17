@@ -77,10 +77,10 @@ async function init() {
   const [
     THREE,
     { createPlayerState, stepPlayer, snapPlayerPrev },
-    { createPlayerObject, syncPlayerObject, resetPlayer },
+    { createPlayerObject, syncPlayerObject, resetPlayer, lightCube, muteCubeEnvironment },
     { updateCamera },
     { createWorld },
-    { createAurora },
+    { createAurora, setSkyHeat },
     { createCubeEffects },
     { createGhost, createGhostRecorder },
     { createMapSystem, loadMap },
@@ -232,7 +232,13 @@ async function init() {
   if (import.meta.env.DEV) {
     (window as unknown as { __melt?: (m: number) => void }).__melt = applyMelt;
   }
-  createAurora(scene);
+  const skyDome = createAurora(scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain);
+  // Same idea for the sky: __heat(0.6) in the console instead of surviving to
+  // lap five to find out what lap five looks like. Held until the next survival
+  // step overwrites it, and tree-shaken out of the published build.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __heat?: (h: number) => void }).__heat = (h) => setSkyHeat(skyDome, h);
+  }
   const music = createMusicPlayer();
   const sfx = createSfx();
   // Mute state is restored from the saved preferences; the toggles themselves
@@ -291,6 +297,10 @@ async function init() {
   const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
 
   const player = createPlayerObject();
+  // Its own white lights, so the ice keeps its colour under the ember sky and
+  // the drift trail still looks like it came off this cube - see cube.ts.
+  lightCube(scene, camera);
+  if (survival) muteCubeEnvironment(player);
   const playerState = createPlayerState(mapData.start);
 
   // Sits the cube on the road without running physics - used while idle so
@@ -1069,6 +1079,9 @@ async function init() {
           if (survival && !survival.state.over) {
             survival.step(playerState, PHYSICS_TIMESTEP);
             survivalHud?.update(survival.state);
+            // The sky is the ladder, told in colour: hotter every lap, and the
+            // same number the melt rate comes from.
+            setSkyHeat(skyDome, survival.state.heat);
             applyMelt(survival.state.melt);
             // Borrowed from the lap-beaten chime rather than shipping another
             // audio file for a prototype - it is the right shape of sound: a
@@ -1314,7 +1327,8 @@ async function init() {
       player.position.x,
       player.position.z,
       ownA ? { x: ownA.x, z: ownA.z } : null,
-      rivalA ? { x: rivalA.x, z: rivalA.z } : null
+      rivalA ? { x: rivalA.x, z: rivalA.z } : null,
+      survival?.state.flakes
     );
     lava?.update((timestamp ?? 0) / 1000);
     // The melt is constant now, so the drips are too - they stop only in the

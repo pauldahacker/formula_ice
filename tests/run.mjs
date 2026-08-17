@@ -327,6 +327,35 @@ for (const [mapFile, , trainer] of SURVIVAL_MAPS) {
   });
 }
 
+// The one flake that has to be free. It is the only place the mode explains
+// itself: a player who has not yet worked out what a flake is drives through
+// this one, sees the bar refill, and NOW knows. If it drifts off his line or
+// deeper into the lap, first runs go back to melting having been taught
+// nothing - and nothing throws, the mode just quietly stops onboarding.
+for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {
+  check(`survival teaches the refill on lap one: ${mapFile}`, () => {
+    const built = buildTracks(mapPaths(pub(mapFile)));
+    const frames = decodeGhost(String(pub(tutFile).blob)).frames;
+    const f = createSurvival(built, trainer).state.flakes[0];
+    let off = Infinity;
+    let at = -1;
+    frames.forEach((fr, i) => {
+      const d = Math.hypot(fr.x - f.x, fr.z - f.z);
+      if (d < off) {
+        off = d;
+        at = i;
+      }
+    });
+    // On his line, not merely near it - the whole point is that following the
+    // road collects it. Measured at 0.01-0.38m across the six maps; the metre
+    // here is the wall clamp's room to nudge it, not slack for a jitter.
+    if (!(off <= 1)) throw new Error(`first flake is ${off.toFixed(2)}m off his racing line`);
+    // And early, so it lands well inside the first melt rather than after it.
+    const third = at / frames.length;
+    if (!(third < 0.34)) throw new Error(`first flake sits ${(third * 100).toFixed(0)}% into the lap, too late to teach`);
+  });
+}
+
 check('survival flakes are identical for every player', () => {
   const [mapFile, , trainer] = SURVIVAL_MAPS[0];
   const built = buildTracks(mapPaths(pub(mapFile)));
@@ -372,18 +401,25 @@ check('survival melts, refills on a flake, and ramps per lap', () => {
   if (!passAt(2.5)) throw new Error('a flake passed at 2.5m was not taken on the spot');
   if (passAt(6)) throw new Error('a flake was collected from 6m away - the reach is a vacuum');
 
-  // The ladder: later laps melt strictly faster, and it stops at the ceiling.
-  const rates = [];
-  for (const lap of [0, 1, 3, 20]) {
+  // The ladder, and where it starts biting. Lap one is flat so the mode can
+  // teach itself; lap two is already hotter. Asserted rather than left to feel,
+  // because where the ramp begins is invisible in the code and decides whether
+  // the run has any shape at all - it has been moved once already.
+  const rateAt = (lap) => {
     const s = createSurvival(built, trainer);
     s.state.lap = lap;
     s.step(parked, dt);
-    rates.push(s.state.meltRate);
+    return s.state.meltRate;
+  };
+  const rates = [0, 1, 2, 3, 20].map(rateAt);
+  eq(rates[0], 1, 'lap one does not melt at the base rate');
+  if (!(rates[1] > rates[0])) {
+    throw new Error(`lap two is not harder than lap one: ${rates.join(', ')}`);
   }
-  if (!(rates[0] < rates[1] && rates[1] < rates[2])) {
-    throw new Error(`melt rate does not ramp per lap: ${rates.join(', ')}`);
+  if (!(rates[2] > rates[1] && rates[3] > rates[2])) {
+    throw new Error(`melt rate stops ramping after lap two: ${rates.join(', ')}`);
   }
-  if (!(rates[3] <= 5)) throw new Error(`melt rate is unbounded: lap 20 melts at ${rates[3]}`);
+  if (!(rates[4] <= 5)) throw new Error(`melt rate is unbounded: lap 20 melts at ${rates[4]}`);
 });
 
 for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {

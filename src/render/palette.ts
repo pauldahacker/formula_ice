@@ -7,6 +7,8 @@
 // through createTerrain -> bake -> carve would touch four signatures to achieve
 // the same thing. Applied before createWorld runs, so nothing sees a half-swap.
 import { TERRAIN_STYLE } from './terrainstyle';
+import { ICE_CURTAIN } from './aurora';
+import type { CurtainColors } from './aurora';
 
 export type Palette = {
   road: number;
@@ -22,6 +24,8 @@ export type Palette = {
   terrain?: { maxHeight?: number; octaves?: number; baseScale?: number; seed?: number; drop?: number };
   /** World units below the track that the liquid lava surface sits at. */
   lavaLevel?: number;
+  /** The sky dome: its gradient, the aurora colours, and how hard they burn. */
+  sky: { horizon: number; zenith: number; curtain: CurtainColors; boost: number };
 };
 
 export const ICE: Palette = {
@@ -34,6 +38,8 @@ export const ICE: Palette = {
   terrainBase: [39, 65, 112],
   terrainSun: [150, 160, 160],
   ridged: true,
+  // Horizon matches the fog so the terrain's far edge dissolves with no seam.
+  sky: { horizon: 0x2a0b4d, zenith: 0x0b0d22, curtain: ICE_CURTAIN, boost: 1 },
 };
 
 // Cooled basalt in shadow, sodium glare on the lit slopes - the crust of a lava
@@ -67,6 +73,30 @@ export const EMBER: Palette = {
   // its dips, shallow enough that the molten plain still reads as the ground the
   // circuit is threaded through.
   lavaLevel: 10,
+  // THE SAME SKY, BURNING. The curtains keep their shape, their drift and their
+  // three-stop gradient - what changes is only what colour they are, which is
+  // what makes the two worlds read as the same place under different weather
+  // rather than as two unrelated games.
+  //
+  // Red low, orange through the middle, deep ember red at the top - fire all
+  // the way up. The violet that used to sit at the top was there to echo the
+  // time-trial aurora, and it read as a bruise over a fire rather than as
+  // either one; the purple that remains is in the zenith and the fog, which is
+  // enough of the old sky. Zenith is nearly black and the horizon is the ember
+  // fog, so the fire hangs in a dark band and the distance falls away.
+  sky: {
+    horizon: 0x2a0b06,
+    zenith: 0x050108,
+    // The top red is DEEPER than the bottom one, not brighter. A vivid red up
+    // there fills the whole upper sky and the frame goes flat - the same thing
+    // the bright purple did before it. The fire needs somewhere to be bright
+    // against, so the gradient burns hottest through the middle and cools into
+    // the dark at the top.
+    curtain: { low: 0xff1a04, mid: 0xff7000, high: 0x8c1204 },
+    // Burning harder than the ice sky: against a near-black dome the same
+    // curtain strength reads as a dusty sunset rather than as a sky on fire.
+    boost: 1.6,
+  },
 };
 
 export function applyPalette(p: Palette): void {

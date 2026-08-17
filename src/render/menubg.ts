@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { BuiltTrack } from '../sim/track';
 import { createWorld } from './world';
 import { createAurora } from './aurora';
+import { ICE, EMBER, applyPalette } from './palette';
+import { currentMode } from '../data/mode';
 import { loadMap } from '../sim/map';
 import { buildMap } from '../sim/map';
 import type { MapData } from '../sim/map';
@@ -37,13 +39,20 @@ export function createMenuBackground(): MenuBackground {
   let wantUrl = ''; // guards against a slow load overwriting a newer hover
   let head = 0; // float sample index the camera rides along
 
+  // The preview is the world you are about to play, not a fixed ice one: pick
+  // survival on the toggle and the same six maps fly past as lava fields. It is
+  // the only place the choice can be SEEN before it is made.
   function build(mapData: MapData): Built {
+    const palette = currentMode() === 'survival' ? EMBER : ICE;
+    // Mutates TERRAIN_STYLE, which the terrain bake reads - so it has to land
+    // before createWorld, exactly as main.ts does it.
+    applyPalette(palette);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x08114c);
-    scene.fog = new THREE.Fog(0x2a0b4d, 100, 400);
+    scene.background = new THREE.Color(palette.background);
+    scene.fog = new THREE.Fog(palette.fog, 100, 400);
     const track = buildMap(mapData);
-    createAurora(scene);
-    createWorld(scene, track);
+    createAurora(scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain);
+    createWorld(scene, track, palette);
     // Bake the sky + world into an env map so the ice rails reflect like in-game.
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(scene, 0, 0.1, 1000).texture;
@@ -52,19 +61,22 @@ export function createMenuBackground(): MenuBackground {
   }
 
   function showTrack(url: string): void {
-    wantUrl = url;
-    const cached = cache.get(url);
+    // Keyed by mode too: the same map is two different worlds, and without this
+    // the first one built wins forever.
+    const key = `${url}|${currentMode()}`;
+    wantUrl = key;
+    const cached = cache.get(key);
     if (cached) {
       activate(cached);
       return;
     }
     void loadMap(url)
       .then((mapData) => {
-        if (wantUrl !== url) return; // a newer hover won the race
-        let built = cache.get(url);
+        if (wantUrl !== key) return; // a newer hover won the race
+        let built = cache.get(key);
         if (!built) {
           built = build(mapData);
-          cache.set(url, built);
+          cache.set(key, built);
         }
         activate(built);
       })

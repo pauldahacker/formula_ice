@@ -70,17 +70,44 @@ textarea {
    Defined before the per-button rules so they can still set size and padding.
    The sheet is a background layer rather than a ::before, so a button whose
    label is a bare text node still paints above it without a wrapper span. */
+/* The whole ice look as seven numbers, so survival can be the same buttons cast
+   in ember rather than a second set of rules to keep in step with these. Set on
+   :root, overridden on body.survival-mode - which main.ts puts on in game and
+   the mode toggle puts on at home, so the theme follows the mode everywhere. */
+:root {
+  --btn-face: #7ab7c6;
+  --btn-sheet: #94bcc6;
+  --btn-edge: rgba(28, 80, 107, 0.7);
+  --btn-edge-solid: rgba(28, 80, 107, 1);
+  --btn-ink: #0c2c3a;
+  --btn-ink-hover: rgb(0, 14, 66);
+  --btn-light: rgba(200, 235, 253, 0.7);
+}
+
+/* Cooling ember rather than ice: hot clay face, charred edges, and a light that
+   is firelight instead of a cold sky. Same bevel, same motion - only the hue
+   says which world you are in. */
+body.survival-mode {
+  --btn-face: #b8563a;
+  --btn-sheet: #d2764a;
+  --btn-edge: rgba(78, 22, 10, 0.75);
+  --btn-edge-solid: rgba(78, 22, 10, 1);
+  --btn-ink: #2a0b06;
+  --btn-ink-hover: rgb(48, 8, 2);
+  --btn-light: rgba(255, 198, 150, 0.7);
+}
+
 .ice-btn {
   position: relative;
   --bevel: 6px;
-  border: 3px solid rgba(28, 80, 107, 0.7);
+  border: 3px solid var(--btn-edge);
   border-radius: 0;
-  background-color: #7ab7c6;
-  background-image: linear-gradient(#94bcc6, #94bcc6);
+  background-color: var(--btn-face);
+  background-image: linear-gradient(var(--btn-sheet), var(--btn-sheet));
   background-repeat: no-repeat;
   background-position: right center;
   background-size: 0% 100%;
-  color: #0c2c3a;
+  color: var(--btn-ink);
   text-align: center;
   cursor: pointer;
   overflow: hidden; /* keeps the hover sheet inside the button */
@@ -101,16 +128,16 @@ textarea {
   /* Raised: lit from the top-left, shadowed at the bottom-right. Exactly two
      shadows, and the hover state has two as well, so they interpolate pairwise
      instead of one of them fading out on the spot. */
-  box-shadow: inset var(--bevel) var(--bevel) 0 rgba(200, 235, 253, 0.7),
-    inset calc(-1 * var(--bevel)) calc(-1 * var(--bevel)) 0 rgba(28, 80, 107, 0.7);
+  box-shadow: inset var(--bevel) var(--bevel) 0 var(--btn-light),
+    inset calc(-1 * var(--bevel)) calc(-1 * var(--bevel)) 0 var(--btn-edge);
   /* Starts moving before the sheet, so it reads as dragging the colour across. */
   transition: box-shadow 140ms ease-out;
 }
 
 .ice-btn:hover {
-  color: rgb(0, 14, 66);
-  border-left-color: rgba(28, 80, 107, 1);
-  border-top-color: rgba(28, 80, 107, 1);
+  color: var(--btn-ink-hover);
+  border-left-color: var(--btn-edge-solid);
+  border-top-color: var(--btn-edge-solid);
   background-size: 100% 100%;
 }
 
@@ -119,8 +146,8 @@ textarea {
    through zero on the way, so the button reads as one object being pushed in
    rather than as the light source jumping somewhere else. */
 .ice-btn:hover::after {
-  box-shadow: inset calc(-1 * var(--bevel)) calc(-1 * var(--bevel)) 0 rgba(200, 235, 253, 0.7),
-    inset var(--bevel) var(--bevel) 0 rgba(28, 80, 107, 0.7);
+  box-shadow: inset calc(-1 * var(--bevel)) calc(-1 * var(--bevel)) 0 var(--btn-light),
+    inset var(--bevel) var(--bevel) 0 var(--btn-edge);
 }
 
 #app {
@@ -684,6 +711,19 @@ body.callout-up .controls-hint {
 
 .mm-rival {
   fill: #ff5fb0;
+}
+
+/* Survival's pickups. Ice blue against the ember world, which is the same
+   colour they are on the road - the map should not need its own legend. */
+.mm-flake {
+  fill: #8fe3ff;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 0.5;
+}
+
+.mm-flake.spent {
+  fill: #4a6b78;
+  opacity: 0.45;
 }
 
 .speed {
@@ -4434,15 +4474,6 @@ body.survival-mode .sv {
   display: block;
 }
 
-/* Flakes left on this lap - the one number the player can act on. */
-.sv-gap {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 .sv-dist {
   position: absolute;
   top: 12px;
@@ -4471,35 +4502,52 @@ body.survival-mode .timer {
   display: none;
 }
 
-.sv-gap b {
-  display: block;
-  font-size: 20px;
-  font-weight: 400;
-  color: #8fe3ff;
-  transition: color 200ms ease;
+/* The red closing in. Not a wash that gets stronger - a HOLE that gets smaller:
+   the clear centre shrinks as the cube does, so the screen is progressively
+   clouded from the corners inward until the only thing you can still see
+   properly is the cube in the middle of it.
+   All four stops are driven per frame from the melt (survivalhud.ts). The
+   defaults here are the fully-clear state, so the element is inert until the
+   first update lands rather than flashing red on the first frame. */
+.sv-panic {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  --panic-inner: 120%;
+  --panic-mid: 130%;
+  --panic-a1: 0;
+  --panic-a2: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(255 40 0 / 0) var(--panic-inner),
+    rgb(255 30 0 / var(--panic-a1)) var(--panic-mid),
+    rgb(120 4 0 / var(--panic-a2)) 100%
+  );
 }
 
-.sv.warn .sv-gap b {
-  color: #ffc24a;
+/* The pulse. Off entirely until the cube is far enough gone (the .beating class
+   is set from the melt), then it breathes at a period the HUD drives down as
+   the cube shrinks - so the effect is not just brighter late, it is faster.
+   Opacity rather than brightness: the gradient already carries the intensity,
+   and dimming the whole layer keeps the beat readable at every stage instead of
+   only where the red is already strong. */
+@keyframes sv-panic-beat {
+  50% {
+    opacity: var(--panic-dim, 0.55);
+  }
 }
 
-.sv.hot .sv-gap b {
-  color: #ff5a1f;
+.sv.beating .sv-panic {
+  animation-name: sv-panic-beat;
+  animation-duration: var(--panic-beat, 1.6s);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
 }
 
-/* A count, so it gets the size of a count rather than of a word. */
-.sv-gap b {
-  letter-spacing: 0.1em;
-  font-size: 26px;
-}
-
-.sv:not(.warn):not(.hot) .sv-gap b {
-  color: #8fe3ff;
-}
-
-.sv.warn .sv-gap b,
-.sv.hot .sv-gap b {
-  animation: sv-pulse 0.9s ease-in-out infinite;
+@media (prefers-reduced-motion: reduce) {
+  .sv.beating .sv-panic {
+    animation-name: none;
+  }
 }
 
 @keyframes sv-pulse {
@@ -4508,18 +4556,12 @@ body.survival-mode .timer {
   }
 }
 
+/* Followed the flake counter here when that readout was removed - the bar is
+   the only thing left that animates, and it must still hold still on request. */
 @media (prefers-reduced-motion: reduce) {
-  .sv.warn .sv-gap b,
-  .sv.hot .sv-gap b {
+  .sv.melting .sv-ice-fill {
     animation: none;
   }
-}
-
-.sv-gap span {
-  font-size: 10px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  opacity: 0.55;
 }
 
 
@@ -4560,49 +4602,69 @@ body.survival-mode .timer {
   color: #8fe3ff;
 }
 
-/* The ice you have left, and how fast it is going. Constant melt means this is
-   the number the player is actually managing, so it gets a real readout rather
-   than the unlabelled sliver the old gap-based version had. */
+/* The ice you have left. Constant melt means this is the thing the player is
+   actually managing, so it is named - but it stands VERTICALLY up the left edge,
+   because a column that drains downward is the cube shrinking and a bar that
+   drains sideways is a loading strip.
+   Thick, and square-cornered. The 10px rounded sliver this replaced read as trim
+   along the edge of the screen rather than as the resource the whole mode is
+   about; at this width it is an object on the screen. */
 .sv-ice {
   position: absolute;
-  left: 16px;
+  left: calc(16px + env(safe-area-inset-left, 0px));
   top: 50%;
   transform: translateY(-50%);
-  width: 10px;
-  height: 44%;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.1);
-  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 
+/* The track the column drains inside. The FILL's colour is set per frame from
+   the melt (survivalhud.ts) - ice at full, fire at empty - so the gradient here
+   is only what shows before the first update lands. */
+.sv-ice-track {
+  width: 52px;
+  height: min(46vh, 320px);
+  background: rgba(8, 22, 34, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(143, 227, 255, 0.22);
+  overflow: hidden;
+  position: relative;
+}
+
+/* Anchored to the bottom, so what is left settles rather than hangs. */
 .sv-ice-fill {
   position: absolute;
   left: 0;
   bottom: 0;
   width: 100%;
-  height: 100%;
-  border-radius: 5px;
   background: linear-gradient(to top, #7ec8ff, #d8f2ff);
-  transition: background 300ms ease;
 }
 
+/* The only state left on the bar: past two thirds gone it breathes. */
 .sv.melting .sv-ice-fill {
-  background: linear-gradient(to top, #ff5a1f, #ffc24a);
+  animation: sv-pulse 0.9s ease-in-out infinite;
+}
+
+.sv-ice-name {
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  color: #8fe3ff;
 }
 
 .sv-rate {
-  position: absolute;
-  left: 16px;
-  bottom: -22px;
   font-size: 11px;
   letter-spacing: 0.1em;
   opacity: 0.55;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .sv.melting .sv-rate {
   opacity: 1;
-  color: #ff8a4a;
+  color: #8fe3ff;
 }
 
 .sv-result.best h2 {

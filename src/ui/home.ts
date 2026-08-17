@@ -35,8 +35,8 @@ export function renderHome(tracks: TrackDef[]): void {
   let menuBg: MenuBackground | null = null;
   let pendingBgTrack: string | null = null;
   const showBgTrack = (url: string) => {
+    pendingBgTrack = url; // remembered, so a mode switch can rebuild this one
     if (menuBg) menuBg.showTrack(url);
-    else pendingBgTrack = url;
   };
   void afterLoad()
     .then(() => import('../render/menubg'))
@@ -86,7 +86,11 @@ export function renderHome(tracks: TrackDef[]): void {
   subtitle.className = 'home-subtitle';
   home.appendChild(subtitle);
 
-  home.append(...createModeToggle());
+  // Switching mode re-shows whatever is hovered, so the flythrough behind the
+  // menu becomes the other world on the spot rather than at the next hover.
+  home.append(...createModeToggle(() => {
+    if (pendingBgTrack) showBgTrack(pendingBgTrack);
+  }));
 
   // Where they left off, so the eye lands on it without a redundant shortcut.
   const lastPlayed = defaultTrack();

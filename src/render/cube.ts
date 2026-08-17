@@ -31,6 +31,19 @@ function frostJitter(x: number, y: number, z: number): number {
   return s / 1.5;
 }
 
+// The cube lives on its OWN LIGHTING LAYER, and this is the number of it.
+//
+// It is made of ice in both worlds. Lit by the scene's own lights it took the
+// palette with everything else, so in survival it came out clay-orange - and
+// the drift trail, which stays icy because it is ice melting off the cube,
+// then looked like it belonged to a different object entirely.
+//
+// Layers rather than a second material: a light only touches objects whose
+// layers it shares, so moving the cube off layer 0 takes it out of the ember
+// ambient and sun in one move and leaves every other object exactly as it was.
+// The camera has to be told to draw the layer as well (main.ts).
+export const CUBE_LAYER = 1;
+
 export function createPlayerObject(): THREE.Object3D {
   const player = new THREE.Object3D();
   // Stylized ice: a rounded box with enough segments to carve, each vertex
@@ -127,7 +140,33 @@ export function createPlayerObject(): THREE.Object3D {
   outerCube.add(innerCube);
   outerCube.add(bubbles);
 
+  player.traverse((o) => o.layers.set(CUBE_LAYER));
   return player;
+}
+
+// The white lights that replace the scene's tinted pair for the cube alone.
+// Matched to the ICE palette's ambient and sun, so time trial is pixel-for-
+// pixel what it was and only survival sees any difference.
+export function lightCube(scene: THREE.Scene, camera: THREE.Camera): void {
+  camera.layers.enable(CUBE_LAYER);
+  const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+  ambient.layers.set(CUBE_LAYER);
+  scene.add(ambient);
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  sun.position.set(5, 10, 5);
+  sun.layers.set(CUBE_LAYER);
+  scene.add(sun);
+}
+
+// Lights obey layers; the environment map does not - every PBR material samples
+// it, so the ember sky still washed orange over the ice through reflections
+// after the lights were dealt with. Survival gives that up; time trial keeps it,
+// where the blue sky in that map is part of how the cube looks.
+export function muteCubeEnvironment(player: THREE.Object3D): void {
+  player.traverse((o) => {
+    const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (mat && 'envMapIntensity' in mat) mat.envMapIntensity = 0;
+  });
 }
 
 export function resetPlayer(

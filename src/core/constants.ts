@@ -74,6 +74,11 @@ export const CENTRIPETAL_REFERENCE_SPEED = 100;
 // a tap at high speed snaps hard, at a crawl does almost nothing. Lower =
 // a gentle tap makes a small, controllable drift instead of snapping loose.
 export const DRIFT_KICK_STRENGTH = 0.15;
+// ...but the kick is computed at no less than this speed, so a drift at a
+// crawl still breaks traction. Purely proportional, the kick at 15 m/s was
+// about 2 m/s of slide, which the tires erased inside a couple of frames -
+// which is why drifting under about 20 m/s did visibly nothing.
+export const DRIFT_KICK_FLOOR_SPEED = 26;
 // Pressing drift while going dead straight has no side to kick toward, so the
 // kick is held ARMED and fires the moment steering picks one - drift-then-turn
 // works, not just turn-then-drift. Stays armed for as long as drift is held,
@@ -86,17 +91,32 @@ export const DRIFT_KICK_ARM_TIME = 0.3;
 export const DRIFT_KICK_MIN_LATERAL = 2;
 // Steering is this much stronger while drift is held.
 export const DRIFT_ROTATION_MULTIPLIER = 2.2;
-// While sliding, the full-grip slip range (SLIP_PEAK_DEG) shrinks to this
-// fraction, so the slide keeps sliding. Smaller = slides tip in sooner and
-// hold longer. Higher = a released (tapped) drift recovers grip sooner, so
-// small drifts stay controllable; held drifts still deepen via the hold-ramp.
-export const DRIFT_SLIP_PEAK_SCALE = 0.5;
-// Keep holding drift and the slide deepens: over DRIFT_HOLD_RAMP_TIME
-// seconds the slip range shrinks further, down to this fraction of its
-// already-lowered value. Releasing stops the deepening but not the slide -
-// it runs on until the cube straightens out on its own.
-export const DRIFT_HOLD_MIN_SCALE = 0.7;
-export const DRIFT_HOLD_RAMP_TIME = 0.6;
+// The full-grip slip range (SLIP_PEAK_DEG) shrinks toward this fraction as the
+// charge builds, which is what lets a slide keep sliding. Reached only at full
+// charge, so a tap tips in shallow and a hold tips in deep.
+export const DRIFT_SLIP_PEAK_SCALE = 0.35;
+// THE DRIFT IS A CHARGE, NOT A LATCH. Holding builds it toward 1 over
+// DRIFT_CHARGE_TIME; letting go bleeds it to 0 at 1/DRIFT_RELEASE_TIME per
+// second. Because the bleed starts from wherever the build got to, the length
+// of a drift is the length of the press.
+//
+// WHAT THIS REPLACED: a boolean that latched on the kick and sustained itself
+// while slip stayed above SLIP_PEAK_DEG * DRIFT_SLIP_PEAK_SCALE - while holding
+// the grip peak down at exactly that value. The condition kept its own cause
+// alive, so drift length had nothing to do with press length. Measured on the
+// shipped build, a 0.15s tap slid for 0.79s and a 2s hold for 0.22s: the less
+// you asked for, the more you got, which is how a mechanic comes to feel like
+// something that happens TO you.
+//
+// The build is deliberately slower than a normal press, so press length is
+// still being measured when you let go, and the bleed is short so the drift
+// ends with the button rather than a second later.
+export const DRIFT_CHARGE_TIME = 0.9;
+export const DRIFT_RELEASE_TIME = 0.35;
+// A press is worth at least this much charge on the frame it lands, however
+// briefly it is held. Without it a build-from-zero flick is cancelled by the
+// tires before it becomes anything, and traces identically to no drift at all.
+export const DRIFT_TAP_CHARGE = 0.45;
 // While drift is HELD, the tire pull that straightens a slide is cut to this
 // fraction. This is what makes a held drift keep sliding: without it the tires
 // cancel the slide in a fraction of a second no matter how long you hold the
@@ -106,6 +126,13 @@ export const DRIFT_HELD_GRIP_SCALE = 0.12;
 // is all-or-nothing, so without this cap holding drift through a corner spins
 // the cube to a stop. Higher = wilder angles allowed (and easier to spin).
 export const DRIFT_MAX_SLIP_DEG = 42;
+// When that cap bites, this fraction of the shed sideways speed is redirected
+// into forward speed instead of being deleted. 0 = the old behaviour, where the
+// cap was a silent velocity sink and a held drift bled 45 m/s down to 20; 1 =
+// the cap only ever changes your DIRECTION, never your speed, which makes
+// drifting strictly better than gripping. In between, a drift keeps most of
+// what it carries into the corner and still pays something for the angle.
+export const DRIFT_SLIP_RECOVERY = 0.7;
 
 // --- Hills and walls -----------------------------------------------------
 

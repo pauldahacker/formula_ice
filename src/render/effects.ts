@@ -101,9 +101,18 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
   const castAngle = castLen > 1e-6 ? Math.atan2(-shadowOffsetZ / castLen, shadowOffsetX / castLen) : 0;
   const stretchRotation = new THREE.Quaternion().setFromAxisAngle(faceZ, castAngle);
 
+  // A SQUARE, because the thing casting it is a cube - a disc read as a blob
+  // that belonged to no particular object, and never turned with the body.
+  //
+  // Two objects, not one. The stretch has to stay pinned to the sun while the
+  // square turns with the cube, and a single mesh cannot do both: its scale is
+  // applied in its own frame, so rotating it to the heading drags the stretch
+  // round with it. The parent holds the surface tilt, the cast direction and
+  // the stretch; the quad inside it carries the heading.
+  const shadowRoot = drawShadow ? new THREE.Object3D() : null;
   const shadow = drawShadow
     ? new THREE.Mesh(
-        new THREE.CircleGeometry(SHADOW_RADIUS, 20),
+        new THREE.PlaneGeometry(SHADOW_RADIUS * 2, SHADOW_RADIUS * 2),
         new THREE.MeshBasicMaterial({
           color: 0x1a0833, // deep sky-purple, not black, to sit in the palette
           transparent: true,
@@ -112,9 +121,10 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
         })
       )
     : null;
-  if (shadow) {
-    shadow.scale.set(SHADOW_STRETCH, 1, 1);
-    scene.add(shadow);
+  if (shadowRoot && shadow) {
+    shadowRoot.scale.set(SHADOW_STRETCH, 1, 1);
+    shadowRoot.add(shadow);
+    scene.add(shadowRoot);
   }
 
   // --- Trail --------------------------------------------------------------
@@ -189,13 +199,16 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
     const track = mapSystem.builtTrack;
 
     // Shadow: cast onto the road away from the sun, tilted with the surface.
-    if (shadow) {
+    if (shadowRoot && shadow) {
       const sx = object.position.x + shadowOffsetX;
       const sz = object.position.z + shadowOffsetZ;
       shadowHint = followTrackIndex(track, sx, sz, shadowHint);
       normal.copy(surfaceNormal(track, shadowHint, sx, sz));
-      shadow.position.set(sx, sampleGroundHeight(track, shadowHint, sx, sz) + SURFACE_LIFT, sz);
-      shadow.quaternion.setFromUnitVectors(faceZ, normal).multiply(stretchRotation);
+      shadowRoot.position.set(sx, sampleGroundHeight(track, shadowHint, sx, sz) + SURFACE_LIFT, sz);
+      shadowRoot.quaternion.setFromUnitVectors(faceZ, normal).multiply(stretchRotation);
+      // Heading measured against the cast direction, since the parent already
+      // turned the plane by castAngle - otherwise the square counts that twice.
+      shadow.rotation.z = -object.rotation.y - castAngle;
     }
 
     // Trail points dry up; expired ones fall off the tail.

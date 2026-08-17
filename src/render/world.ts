@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gateSampleIndex, pathViews } from '../sim/track';
 import { buildRoadGeometry, buildBarrierGeometry } from './trackgeometry';
+import { buildJunctionFill } from './junctionfill';
 import type { BuiltTrack } from '../sim/track';
 import { createTerrain } from './terrain';
 import { ICE } from './palette';
@@ -19,6 +20,9 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
   // the twisted ribbon quads from shading into a zig-zag on banked sections.
   const roadMat = new THREE.MeshStandardMaterial({ color: palette.road, side: THREE.DoubleSide });
   for (const view of views) scene.add(new THREE.Mesh(buildRoadGeometry(view), roadMat));
+  // ...and a patch over the sliver a fork leaves between its two branches.
+  const junctions = buildJunctionFill(track);
+  if (junctions) scene.add(new THREE.Mesh(junctions, roadMat));
 
   // Continuous rounded ice rails down both edges - same frosted-crystal recipe
   // as the player cube: flat-shaded facets and a baked deep-blue-to-frosted
