@@ -4,9 +4,12 @@ import { MAX_SPEED } from '../core/constants';
 import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from '../data/controlprefs';
 import { MEDAL_ORDER, medalFor } from '../data/medals';
 import type { MedalTargets, MedalTier } from '../data/medals';
+import { survivalMedalFor } from '../data/survivalmedals';
+import type { SurvivalTargets } from '../data/survivalmedals';
 import { submitName } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from '../net/identity';
+import { playSound, playSoundFor } from '../audio/oneshots';
 import { createTrackTile } from './menu';
 import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
 import type { TrackDef } from '../data/tracks';
@@ -101,6 +104,14 @@ export type GameUI = {
   ): void;
   // Medal ladder above the pause board; null targets hide the strip entirely.
   setPauseMedals(targets: MedalTargets | null, bestMs: number | null): void;
+  /** Survival's ladder in the same strip: lap targets, and the best lap reached. */
+  setPauseSurvivalMedals(targets: SurvivalTargets | null, bestLap: number | null): void;
+  /** Survival's board in the pause panel, as rendered rows. HTML rather than a
+   *  row type because survival's rows are not this board's rows - no time, no
+   *  rival, nothing clickable - and the only thing shared is the frame. */
+  setPauseSurvivalBoard(rowsHtml: string): void;
+  /** Survival's lap, in the centre column under the callouts. */
+  setSurvivalLap(text: string): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
   hideGhostTag(which: GhostTagId): void;
   flashLapDelta(deltaMs: number | null, medal?: MedalTier | null): void;
@@ -122,7 +133,9 @@ export type GameUI = {
   // The drift lesson, once the lap is under way: touch shades and names the drift
   // half immediately; PC cuts the plate down to the drift keys, on a delay, and
   // only for a player who has never drifted.
-  flashDriftHint(): void;
+  /** `force` shows it even for a player who has drifted before - survival's own
+   *  one-shot lesson, which has its own pref (see controlprefs). */
+  flashDriftHint(force?: boolean): void;
   // The pause lesson, fired once the player has driven for a while. PC only, and
   // one-shot for good: pause is where the full board, the rival picker and the way
   // to another track live, so never finding it hides all three.
@@ -242,6 +255,64 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     rowHeight(): number;
   };
 
+  // The board sounding as it moves, ONE TICK PER ROW THAT PASSES.
+  //
+  // Not per unit of time, which is what this was first: a ratchet on a timer
+  // ticks at the same rate whether the board crawled or flew, so one flick that
+  // coasted a long way sounded like a machine gun while a careful drag of two
+  // rows sounded the same. Rows are what the player sees going by, so rows are
+  // what should click - and it falls out of the geometry for free, because every
+  // row in this list is the same height.
+  //
+  // ARMED BY A GESTURE, and only then. The scroll event cannot tell a flick from
+  // a jump the game performed itself, and this list scrolls itself often: it
+  // jumps to your row when it opens, restores its position on every redraw, and
+  // moves when a jump button is pressed. Sounding those would put a ratchet under
+  // opening the pause menu. `wheel` and `touchstart` only ever come from a
+  // player, so one of those has to have happened recently for a tick to fire.
+  //
+  // That also ends the sound when the FINGER does: a fling on touch keeps
+  // scrolling after the finger has gone, and those rows travel in silence, which
+  // is the half of this that reads as letting go. A trackpad is the exception -
+  // its inertia arrives as more wheel events, so a coast there keeps ticking.
+  const SCROLL_ARM_MS = 140;
+  // Never faster than this, however quickly the rows go by: past about twenty a
+  // second the ticks stop being separable and become a tone again, which is the
+  // thing this whole mechanism exists to avoid.
+  const SCROLL_MIN_GAP_MS = 45;
+
+  function soundScrolling(scroller: HTMLElement, rowHeight: () => number): void {
+    let armedUntil = 0;
+    let lastTop = 0;
+    let lastTick = 0;
+    const arm = () => {
+      armedUntil = performance.now() + SCROLL_ARM_MS;
+    };
+    scroller.addEventListener('wheel', arm, { passive: true });
+    scroller.addEventListener('touchstart', arm, { passive: true });
+    scroller.addEventListener('touchmove', arm, { passive: true });
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        const now = performance.now();
+        const top = scroller.scrollTop;
+        // Unarmed means the game moved the board, not the player: follow the
+        // position so the next real gesture measures from where it starts.
+        if (now > armedUntil) {
+          lastTop = top;
+          return;
+        }
+        const h = rowHeight();
+        if (h <= 0 || Math.abs(top - lastTop) < h) return;
+        lastTop = top;
+        if (now - lastTick < SCROLL_MIN_GAP_MS) return;
+        lastTick = now;
+        playSound('scroll');
+      },
+      { passive: true }
+    );
+  }
+
   function createRowWindow(
     scroller: HTMLElement,
     html: (rows: LeaderboardRow[], offset: number) => string
@@ -285,6 +356,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     }
 
     scroller.addEventListener('scroll', () => paint(), { passive: true });
+    soundScrolling(scroller, () => rowH || measure());
 
     return {
       setRows(rows) {
@@ -441,7 +513,14 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     const rowEl = target.closest('.lb-row');
     if (!rowEl) return;
     const row = preRaceRows[Number((rowEl as HTMLElement).dataset.i)];
-    if (row?.userId && row.timeMs !== null) pickHandler(row);
+    if (row?.userId && row.timeMs !== null) {
+      // Same sound as the climb: the board is about to redraw around a different
+      // name, and it is the one gesture where the player moves the list rather
+      // than earning their way up it. One shot, not playSoundFor - a redraw has
+      // no duration to match.
+      playSound('scroll');
+      pickHandler(row);
+    }
   });
 
   // Floating name tags positioned each frame over their ghosts (main.ts).
@@ -469,6 +548,24 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   const bannerEl = document.createElement('div');
   bannerEl.className = 'lap-banner';
   calloutsEl.appendChild(bannerEl);
+
+  // Survival's lap, LAST in the callout column so it sits under whatever the
+  // column is currently saying. Permanent rather than a callout: the messages
+  // above it arrive and leave, this is a readout and has to be there for the
+  // whole run - and being the last child is what keeps "grab the snowflakes to
+  // refreeze" from ever printing over it, which is what a fixed offset could not
+  // promise against a message that grows a second line.
+  // Built here even in time trial (one empty div) rather than behind a flag: the
+  // column's order is the guarantee, and an element inserted later would have to
+  // re-establish it.
+  const svLapEl = document.createElement('div');
+  svLapEl.className = 'sv-lap-banner';
+  calloutsEl.appendChild(svLapEl);
+  // Long enough to read at speed, short enough that it is gone before the next
+  // thing needs the column. The lap-delta plate the survival banner is modelled
+  // on holds for about this long.
+  const SV_LAP_MS = 2200;
+  let svLapTimer = 0;
   // What the banner said before the rank line was appended, so flashRankGain can
   // add to it without re-deriving the time and medal it is joining.
   let bannerHtml = '';
@@ -559,6 +656,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // A long hold is only safe because it can be skipped - see TRAINER_WIN_SKIP_MS.
   // Without that, five seconds of animation on every medal would be five seconds
   // of the game holding the controls hostage on the tenth one.
+  // The climb reel's CSS animation, mirrored so the sound can match it:
+  // `tw-reel-climb 1.5s ... 1.9s` in style.css. If either moves there, it moves
+  // here - a scroll that starts before the rows do is worse than none.
+  const REEL_DELAY_MS = 1900;
+  const REEL_RUN_MS = 1500;
+
   const TRAINER_WIN_MS = 5200;
   // When a tap or a key starts ending it early. Not from zero: the first two
   // seconds are the spin and the impact, which are the part worth seeing, and a
@@ -826,6 +929,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   root.appendChild(winEl);
   let winTimer = 0;
   let skipTimer = 0;
+  let reelTimer = 0;
 
   const pauseEl = document.createElement('div');
   pauseEl.className = 'pause hidden';
@@ -1022,6 +1126,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     if (!rowEl) return;
     const row = pauseRows[Number(rowEl.dataset.i)];
     if (row?.userId && row.timeMs !== null) {
+      playSound('scroll'); // as on the pre-race board above
       pausePick(row);
       // The pointer was demonstrating this exact gesture. Once it has been
       // performed it is describing something the player has just done, which is
@@ -1285,6 +1390,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       return;
     }
     const ms = Math.min(1100, 400 + Math.abs(from - to) * 1.2);
+    // The other climb in time trial, and the one players actually see most: the
+    // reel only appears on a medal win, this fires on every lap that gains a
+    // place. Sounded for its own length, which is already computed above.
+    playSoundFor('scroll', ms);
     const t0 = performance.now();
     const step = () => {
       const p = Math.min(1, (performance.now() - t0) / ms);
@@ -1341,6 +1450,32 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       calloutShowing = null;
       startNextCallout(220);
     }
+  }
+
+  // One strip, two ladders. The markup, the earned-up-to rule and the tier
+  // classes are identical for a lap ladder and a time one - only what a chip says
+  // underneath it differs - so the two setters below share this and cannot drift
+  // into disagreeing about what "earned" looks like.
+  function drawMedalStrip(
+    targets: { [k in MedalTier]?: number } | null,
+    earned: MedalTier | null,
+    label: (tier: MedalTier) => string
+  ) {
+    pauseMedals.classList.toggle('hidden', targets === null);
+    if (!targets) return;
+    // Everything up to the earned tier counts as won, matching the home tiles.
+    const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
+    pauseMedals.innerHTML = MEDAL_ORDER.filter((t) => targets[t] !== undefined)
+      .map((t) => {
+        const won = MEDAL_ORDER.indexOf(t) <= earnedRank;
+        return (
+          `<div class="pause-medal${won ? ' earned' : ''}">` +
+          `<span class="medal ${t}${won ? ' earned' : ''}"></span>` +
+          `<span class="pause-medal-time">${label(t)}</span>` +
+          `</div>`
+        );
+      })
+      .join('');
   }
 
   return {
@@ -1428,6 +1563,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
         done = true;
         clearTimeout(winTimer);
         clearTimeout(skipTimer);
+        clearTimeout(reelTimer);
         winEl.classList.remove('show', 'skippable');
         winEl.removeEventListener('pointerdown', finish);
         window.removeEventListener('keydown', finish);
@@ -1437,6 +1573,14 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
           onDone();
         }, 320);
       };
+
+      // Only when there is a climb to hear: a win with no places gained shows no
+      // reel, and a scroll over a still board is a sound about nothing.
+      if (showClimb) {
+        reelTimer = window.setTimeout(() => {
+          if (!done) playSoundFor('scroll', REEL_RUN_MS);
+        }, REEL_DELAY_MS);
+      }
 
       winTimer = window.setTimeout(finish, TRAINER_WIN_MS);
       // The overlay is pointer-events: none until it is skippable, so a tap in the
@@ -1622,6 +1766,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       } else jumpToOwnRow();
     },
     setPauseLeaderboard(rows: LeaderboardRow[], onPick?: (row: LeaderboardRow) => void, keepScroll = false) {
+      pauseNav.classList.remove('hidden'); // survival hides them - see below
       pauseRows = rows;
       pausePick = onPick ?? null;
       pauseBoard.classList.toggle('hidden', rows.length === 0);
@@ -1651,26 +1796,43 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       requestAnimationFrame(() => requestAnimationFrame(settle));
       void document.fonts?.ready.then(settle);
     },
+    setSurvivalLap(text: string) {
+      // Called every physics step, so the CHANGE is what this has to find: the
+      // banner announces a new lap and then goes, and rewriting the same text
+      // would re-lay-out the column - and restart the timer - sixty times a
+      // second, which is a banner that never leaves.
+      if (svLapEl.textContent === text) return;
+      svLapEl.textContent = text;
+      svLapEl.classList.add('show');
+      clearTimeout(svLapTimer);
+      svLapTimer = window.setTimeout(() => svLapEl.classList.remove('show'), SV_LAP_MS);
+    },
+    setPauseSurvivalBoard(rowsHtml: string) {
+      pauseBoard.classList.toggle('hidden', rowsHtml === '');
+      if (rowsHtml === '') return;
+      // No note: the line under the heading offers to chase a player, and there
+      // is nobody to chase in a mode with no ghosts. No row window either - ten
+      // rows do not need virtualising, and the window exists to page a field of
+      // thousands the pre-race board has to scroll through.
+      pauseNote.classList.add('hidden');
+      // ...and no jump buttons. Top / Your time page a virtualised field of
+      // thousands; against ten rows that all fit at once they are two controls
+      // that visibly do nothing.
+      pauseNav.classList.add('hidden');
+      pauseBoardRows.innerHTML = rowsHtml;
+    },
     setPauseMedals(targets: MedalTargets | null, bestMs: number | null) {
       // Set before the early return: the board below reads these to colour the
       // own time, and it must fall back to plain text when there's no ladder.
       pauseTargets = targets;
-      pauseMedals.classList.toggle('hidden', targets === null);
-      if (!targets) return;
-      // Everything up to the earned tier counts as won, matching the home tiles.
-      const earned = bestMs === null ? null : medalFor(bestMs, targets);
-      const earnedRank = earned === null ? -1 : MEDAL_ORDER.indexOf(earned);
-      pauseMedals.innerHTML = MEDAL_ORDER.filter((t) => targets[t])
-        .map((t) => {
-          const won = MEDAL_ORDER.indexOf(t) <= earnedRank;
-          return (
-            `<div class="pause-medal${won ? ' earned' : ''}">` +
-            `<span class="medal ${t}${won ? ' earned' : ''}"></span>` +
-            `<span class="pause-medal-time">${formatTarget(targets[t]!)}</span>` +
-            `</div>`
-          );
-        })
-        .join('');
+      const earned = targets && bestMs !== null ? medalFor(bestMs, targets) : null;
+      drawMedalStrip(targets, earned, (t) => formatTarget(targets![t]!));
+    },
+    setPauseSurvivalMedals(targets: SurvivalTargets | null, bestLap: number | null) {
+      // pauseTargets stays untouched: it exists to colour the player's own time on
+      // the board, and survival has no board and no time to colour.
+      const earned = targets && bestLap !== null ? survivalMedalFor(bestLap, targets) : null;
+      drawMedalStrip(targets, earned, (t) => `Lap ${targets![t]}`);
     },
     setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string) {
       const el = ghostTag[which];
@@ -1872,7 +2034,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       if (isTouch || hasPausedPref.get()) return;
       armHint('pause', LAP_HINT_DELAY_MS, PAUSE_HINT_MS);
     },
-    flashDriftHint() {
+    flashDriftHint(force = false) {
       // Fired at the lights, so the start screen's plate is what is on the way out
       // - nothing else can be mid-lesson yet.
       clearTimeout(showTimer);
@@ -1880,7 +2042,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       liveHint = pendingHint = null;
       // Already knows the mechanic (any track, any session): nothing left to
       // teach, so the plate just goes rather than replaying the lesson.
-      if (hasDriftedPref.get()) {
+      if (hasDriftedPref.get() && !force) {
         controlsEl.classList.add('hidden');
         controlsEl.classList.remove('phase-steer', ...HINT_PHASES);
         return;

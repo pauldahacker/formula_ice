@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Formula Ice survival metrics</title>
+    <link rel="stylesheet" href="/src/dev/metrics.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Formula Ice <span>survival</span></h1>
+      <nav class="modes">
+        <a href="/metrics.html">Time trial</a>
+        <a href="/survival.html" class="on">Survival</a>
+      </nav>
+      <div class="controls">
+        <label>Since <input id="since" type="date" /></label>
+        <button id="reload">Reload</button>
+        <span id="stamp"></span>
+      </div>
+    </header>
+    <main id="app">
+      <p class="loading">Loading…</p>
+    </main>
+    <script type="module" src="/src/dev/survivalmetrics.ts"></script>
+  </body>
+</html>

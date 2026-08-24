@@ -4,6 +4,8 @@ import { currentMode } from '../data/mode';
 import { createSurvival } from '../sim/survival';
 import { createSurvivalHud } from '../ui/survivalhud';
 import { loadSurvivalBest, saveSurvivalBest } from '../data/survivalrecords';
+import { submitSurvivalRun, fetchSurvivalStanding, fetchSurvivalFieldSize, fetchSurvivalPage } from '../net/survivalboard';
+import { survivalRowsHtml, survivalMineHtml } from '../ui/survivalboardhtml';
 import { ICE, EMBER, applyPalette } from '../render/palette';
 import { createMeltVisual } from '../render/melt';
 import type { MeltVisual } from '../render/melt';
@@ -12,7 +14,7 @@ import { createLava } from '../render/lava';
 import { hideLoading } from './loading';
 import '../style.css';
 import { moveInput, resetAutoDrive } from '../input/input';
-import { hasDriftedPref, hasPausedPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
+import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
 import type { GhostRecording } from '../render/ghost';
 import { loadRecord, saveRecord } from '../data/records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from '../net/leaderboard';
@@ -28,14 +30,16 @@ import {
 } from '../net/crazygames';
 import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
 import type { MedalTargets, MedalTier } from '../data/medals';
+import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { loadTrainer, exportTrainer } from '../data/trainer';
 import { playerName, isAutoGuestName } from '../net/identity';
-import { createSfx, playSound, setSfxMuted } from '../audio/sfx';
+import { createSfx, setSfxMuted } from '../audio/sfx';
+import { playSound, playSoundFor } from '../audio/oneshots';
 import { createTopBar, goHome } from '../ui/menu';
 import { createSettings } from '../ui/settings';
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
 import { nextTrack, openTrack } from '../data/trackselect';
-import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE } from './constants';
+import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE, DRIFT_BOOST_MAX_S } from './constants';
 
 // The first thing this file does, before init and before a single module of the
 // game is imported.
@@ -76,11 +80,12 @@ async function init() {
   // download - let alone parse, which is the slower half of it on a phone.
   const [
     THREE,
-    { createPlayerState, stepPlayer, snapPlayerPrev },
+    { createPlayerState, stepPlayer, snapPlayerPrev, boostEarned },
     { createPlayerObject, syncPlayerObject, resetPlayer, lightCube, muteCubeEnvironment },
     { updateCamera },
     { createWorld },
     { createAurora, setSkyHeat },
+    { createContrail },
     { createCubeEffects },
     { createGhost, createGhostRecorder },
     { createMapSystem, loadMap },
@@ -100,6 +105,7 @@ async function init() {
     import('../render/chasecamera'),
     import('../render/world'),
     import('../render/aurora'),
+    import('../render/contrail'),
     import('../render/effects'),
     import('../render/ghost'),
     import('../sim/map'),
@@ -150,9 +156,27 @@ async function init() {
   // being able to notice this feature exists at all.
   const survival =
     currentMode() === 'survival' && trainer
-      ? createSurvival(mapSystem.builtTrack, trainer)
+      ? // The ramp stops at the ladder's top rung - see createSurvival.
+        createSurvival(mapSystem.builtTrack, trainer, track.survivalMedals?.ice ?? null)
       : null;
-  const survivalHud = survival ? createSurvivalHud() : null;
+  // Authored per track (tracks.ts), so it is here from the first frame - no
+  // fetch, no null window, nothing to redraw when data lands.
+  const survivalTargets = track.survivalMedals ?? null;
+  // How long after the gate chime the buzzer lands on a lap that missed the
+  // best. Long enough to be heard as a second thing (the gate sample is 0.54s,
+  // so this overlaps its tail), short enough to still belong to the crossing.
+  const GATE_TO_BUZZER_MS = 300;
+  // Boost/refreeze cues: 2.7s designed clips cut to their animations and faded, so
+  // the trim reads as an ending. Boost spans the boost being spent plus a tail into
+  // the contrail's ~0.85s puff fade; freeze covers the 0.45s regrow snap-back.
+  const BOOST_SOUND_TAIL_S = 0.4;
+  const BOOST_SOUND_FADE_S = 0.25;
+  const FREEZE_SOUND_MS = 1000;
+  const FREEZE_SOUND_FADE_S = 0.2;
+  // Gap in px from the cube's screen centre to the left edge of the boost bar -
+  // enough to clear the cube at its parked size. Tune by eye.
+  const BOOST_BAR_OFFSET_PX = 48;
+  const survivalHud = survival ? createSurvivalHud(survivalTargets) : null;
   if (survival) document.body.classList.add('survival-mode');
 
   // Same maps, different world. Applied BEFORE anything is built, because the
@@ -211,10 +235,23 @@ async function init() {
   function applyMelt(melt: number) {
     // The cube itself rounds off, slumps and goes glossy - see render/melt.ts.
     meltVisual?.apply(melt);
-    // The ribbon is as wide as the cube that laid it down, so it has to narrow
-    // with it - a full-width streak behind a half-melted lump reads as somebody
-    // else's trail. Only new points are affected, so the ribbon tapers.
-    if (survival) effects.setTrailWidth(1 - melt * 0.55);
+    // Everything CAST BY the cube is sized from the cube, not from the melt.
+    // The trail is the width of the thing that laid it, the shadow is its
+    // silhouette and the mist comes off its back face - so all three read one
+    // number, the width melt.ts actually drew this frame (footprint()), as a
+    // fraction of the unmelted cube.
+    //
+    // They used to be three separate guesses at the melt curve - 0.55, 0.5 and
+    // 0.45 - and all three were wrong in the same direction: the body scales
+    // down but the slump spreads its foot out, so the real silhouette barely
+    // narrows at first and never reaches 0.45. A trail that thin behind a
+    // slumped cube is the mismatch that shows.
+    if (survival) {
+      const spread = (meltVisual?.footprint() ?? PLAYER_SIZE / 2) / (PLAYER_SIZE / 2);
+      effects.setTrailWidth(spread);
+      effects.setShadowScale(spread);
+      cubeLeft = spread;
+    }
     // The world heats with the cube. It used to track how far behind the pace
     // you were; there is no pace any more, and the melt is the same signal
     // anyway - the closer you are to gone, the hotter the place looks.
@@ -233,14 +270,14 @@ async function init() {
     (window as unknown as { __melt?: (m: number) => void }).__melt = applyMelt;
   }
   const skyDome = createAurora(scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain);
+  const music = createMusicPlayer();
+  const sfx = createSfx();
   // Same idea for the sky: __heat(0.6) in the console instead of surviving to
   // lap five to find out what lap five looks like. Held until the next survival
   // step overwrites it, and tree-shaken out of the published build.
   if (import.meta.env.DEV) {
     (window as unknown as { __heat?: (h: number) => void }).__heat = (h) => setSkyHeat(skyDome, h);
   }
-  const music = createMusicPlayer();
-  const sfx = createSfx();
   // Mute state is restored from the saved preferences; the toggles themselves
   // live in the settings panel, which owns the prefs and hands us the music one.
   // CrazyGames' own mute overrides both toggles, so every path goes through here.
@@ -261,6 +298,12 @@ async function init() {
     },
   });
   const effects = createCubeEffects(scene);
+  // The boost made visible: contrails shed from the cube's top edges, hanging
+  // in the world along the path it drove. Reads PlayerState.boost, writes nothing.
+  const contrail = createContrail(scene);
+  // How much cube is left to cast a wake, driven by applyMelt below. 1 in time
+  // trial, where nothing ever melts.
+  let cubeLeft = 1;
   const spray = createSpray(scene);
   const minimap = createMinimap(mapSystem.builtTrack);
   const ghost = createGhost(scene); // blue: the player's own best
@@ -302,6 +345,14 @@ async function init() {
   lightCube(scene, camera);
   if (survival) muteCubeEnvironment(player);
   const playerState = createPlayerState(mapData.start);
+  // __boost(1) fires a full-strength boost on the spot, so the sparks and the
+  // wind can be judged without landing a clean drift first. Overwritten by the
+  // next physics step, so it is a look and not a cheat.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __boost?: (p: number) => void }).__boost = (p) => {
+      playerState.boost = DRIFT_BOOST_MAX_S * Math.min(1, Math.max(0, p));
+    };
+  }
 
   // Sits the cube on the road without running physics - used while idle so
   // slopes can't pull it before the run starts.
@@ -402,6 +453,10 @@ async function init() {
   // whole PHYSICS_TIMESTEP steps, and the remainder becomes the render
   // interpolation factor - so the sim is identical at any refresh rate.
   let accumulator = 0;
+  // Latched while a boost whoosh is playing, so it fires ONCE per boost - at the
+  // moment the contrail actually starts flowing, not every frame boost is spent.
+  // Cleared when boost runs out. See the frame loop.
+  let boostSounded = false;
 
   // Shared by the pause bar's restart icon and the result screen's button.
   // A function declaration so the top bar (built earlier) can reference it.
@@ -409,10 +464,23 @@ async function init() {
   // same track, which is still gameplay. Only leaving for the menu ends it.
   function restartRace() {
     survival?.reset();
+    // A new run has earned nothing yet - and the medal it wins is what the end
+    // screen celebrates, so a stale one here would replay the last run's cube.
+    runMedal = null;
     // Melt is only applied while a run is LIVE, so nothing was putting the look
     // back: a retry re-armed the run and left a half-melted cube on the start
     // line. reset() takes the cube and its drips, applyMelt the heated world.
+    //
+    // ...and this takes the HUD, which is the same fault one layer up. The
+    // readout is painted from update(), update() only runs while a run is live,
+    // so everything it owns kept the dead run's values until the next one
+    // actually started - an empty size bar, the last distance, and the panic
+    // vignette at full melt over a fresh start line. Worst on the next-track
+    // tile, where that red then sits there for the whole page load.
+    // Called after survival.reset(), so the state it reads is already zeroed.
+    if (survival) survivalHud?.update(survival.state);
     meltVisual?.reset();
+    contrail.reset();
     applyMelt(0);
     snowflakes?.reset();
     survivalHud?.hide();
@@ -469,11 +537,16 @@ async function init() {
   function offerNextTrack() {
     if (nextTrackOffered) return;
     nextTrackOffered = true;
-    ui.setNextTrack(upNext, () => {
+    const go = () => {
       trackEvent('next_track', trackSlug(upNext.url));
       cgGameplayStop();
+      // openTrack navigates to ?track=, and the MODE is read from storage rather
+      // than the URL - so survival stays survival across the hop without the
+      // link having to carry it.
       openTrack(upNext.url);
-    });
+    };
+    ui.setNextTrack(upNext, go);
+    survivalHud?.setNextTrack(upNext, go);
   }
   offerNextTrack();
 
@@ -550,6 +623,10 @@ async function init() {
   // The board, in the HUD board's own corner, for as long as the cube is parked.
   // Rows with a stored lap can be clicked to watch it.
   function showPreRaceBoard() {
+    // SURVIVAL HAS NO LEADERBOARD. The mode writes no lap times and no rows, so a
+    // board here is a scoreboard for a game the player is not playing - and it
+    // was still saying "Beat Professor Ice to enter" over a mode he is not in.
+    if (survival) return;
     if (raceState !== 'idle') return;
     // Not before the player has driven at all. On a first-ever start the board can
     // only be the locked one, so the first thing the game would say to a brand-new
@@ -689,6 +766,17 @@ async function init() {
   // the player knows what the pink cube is - and silent throughout for anyone
   // who has already beaten the trainer, for whom every line is just noise.
   function announceGoal() {
+    // SURVIVAL SPEAKS TO EVERYONE, once, on lap one. The guards below are time
+    // trial's: they go quiet for anyone who has already beaten the trainer,
+    // because by then every line about him is noise. In survival that silenced
+    // the one sentence explaining the mode - and the players it silenced are
+    // exactly the experienced ones most likely to try it.
+    if (survival) {
+      if (lapIndex > 0 || hintedLap === lapIndex) return;
+      hintedLap = lapIndex;
+      ui.flashChase('grab the snowflakes to refreeze', 'own');
+      return;
+    }
     if (hasBeatenTrainer()) return;
     if (lapIndex > 1 || hintedLap === lapIndex) return;
     // Lap 1 always has something to say; later laps only when there's a target.
@@ -805,6 +893,10 @@ async function init() {
   let fieldSize = 0;
 
   function refreshLeaderboard(): Promise<number | null> {
+    // The in-race corner board, and the one that was still showing in survival
+    // after the pre-race and pause boards were silenced. Same reason: the mode
+    // holds no times, so there is no field to be placed in.
+    if (survival) return Promise.resolve(null);
     return fetchLeaderboardAround(MAP_URL, TRACK_VERSION, bestMs, playerName(), trainer).then((rows) => {
       const compact = window.matchMedia('(pointer: coarse)').matches;
       // Insert on desktop too, not just in the two-row phone HUD: a rival picked
@@ -875,17 +967,153 @@ async function init() {
   // The best medal earned on this track that the player has not been shown yet,
   // or null when they are square. Read from the stored tier rather than tracked in
   // a variable so it survives the page load that changing track causes.
-  function unshownMedal(): MedalTier | null {
+  // NAMESPACED BY MODE. The pref is keyed on the map, and the two modes now each
+  // have a ladder on it - sharing one key would let a gold in time trial swallow
+  // survival's first bronze, or a survival medal replay a time-trial one.
+  const MEDAL_KEY = survival ? `sv:${MAP_URL}` : MAP_URL;
+
+  // The best lap this player has ever reached here, as the ladder counts them, or
+  // null before there is a run to read. Re-read rather than cached: the run that
+  // just ended writes it, and this is called right afterwards.
+  function survivalBestLap(): number | null {
+    const best = loadSurvivalBest(MAP_URL);
+    return best.metres > 0 ? lapReached(best.laps) : null;
+  }
+
+  function heldMedal(): MedalTier | null {
+    if (survival) {
+      const lap = survivalBestLap();
+      return lap === null || !survivalTargets ? null : survivalMedalFor(lap, survivalTargets);
+    }
     if (bestMs === null || !medalTargets) return null;
-    const held = medalFor(bestMs, medalTargets);
+    return medalFor(bestMs, medalTargets);
+  }
+
+  // The tier a LAP earns that the player has not been shown yet. Distinct from
+  // unshownMedal below, which reads the stored best: mid-run there is no stored
+  // best yet - the lap you are on is the fact, and it is only banked when the run
+  // ends. Reaching lap six IS reaching lap six.
+  function unshownLapMedal(lap: number): MedalTier | null {
+    if (!survivalTargets) return null;
+    const held = survivalMedalFor(lapReached(lap), survivalTargets);
     if (!held) return null;
-    const shown = medalShownPref.get(MAP_URL) as MedalTier | null;
+    const shown = medalShownPref.get(MEDAL_KEY) as MedalTier | null;
+    const shownRank = shown ? MEDAL_ORDER.indexOf(shown) : -1;
+    return MEDAL_ORDER.indexOf(held) > shownRank ? held : null;
+  }
+
+  function unshownMedal(): MedalTier | null {
+    const held = heldMedal();
+    if (!held) return null;
+    const shown = medalShownPref.get(MEDAL_KEY) as MedalTier | null;
     const shownRank = shown ? MEDAL_ORDER.indexOf(shown) : -1;
     return MEDAL_ORDER.indexOf(held) > shownRank ? held : null;
   }
 
   function markMedalShown(tier: MedalTier) {
-    medalShownPref.set(MAP_URL, tier);
+    medalShownPref.set(MEDAL_KEY, tier);
+  }
+
+  // The best tier THIS RUN earned, which is not the same question as the pref
+  // above. The pref is "have they ever been told", and the mid-lap banner has to
+  // set it the instant a rung is crossed or every later lap re-announces the same
+  // medal - so by the time the run ended, unshownMedal() found the medal already
+  // marked shown and the spinning cube never played in survival at all. The
+  // banner was eating its own celebration. Cleared by restartRace, so it only
+  // ever describes the run that just finished; tiers only climb within a run, so
+  // plain assignment keeps the best one.
+  let runMedal: MedalTier | null = null;
+
+  // WHERE THE SESSION BEGAN, on the survival board. Same shape and same reasoning
+  // as START_RANK_KEY above: sessionStorage because moving along the next-track
+  // chain is a page navigation, and per track because a rank on one board says
+  // nothing about another. Captured once, on the first standing this session
+  // sees - including the fieldSize + 1 an unranked newcomer starts from, which is
+  // the honest answer to "where did you begin" for someone who began off it.
+  const SV_START_KEY = `webcube.svStartRank.${MAP_URL}`;
+  function svStartRank(): number | null {
+    try {
+      const v = sessionStorage.getItem(SV_START_KEY);
+      return v === null ? null : Number(v) || null;
+    } catch {
+      return null;
+    }
+  }
+  // ALWAYS WRITES, and that is the fix rather than a detail. It only wrote when
+  // the slot was empty, which made the stored value "where the session began" -
+  // right for a session-long story, wrong for this screen. A first run that
+  // climbed 47 -> 12 left 47 in the slot, so every later run compared against 47
+  // and replayed the same climb, including runs that fell short of the best they
+  // were being credited with beating. What the end screen is asking is where you
+  // stood before THIS run.
+  // ...and the load-time read only SEEDS it, never overwrites: captureSvStart is
+  // async, so a run that ends before it lands would otherwise have its result
+  // stamped over by where the player stood when the page opened.
+  function seedSvStartRank(rank: number) {
+    try {
+      if (sessionStorage.getItem(SV_START_KEY) === null) sessionStorage.setItem(SV_START_KEY, String(rank));
+    } catch {
+      // No storage: the climb line simply never shows. It is a flourish.
+    }
+  }
+
+  function noteSvStartRank(rank: number) {
+    try {
+      sessionStorage.setItem(SV_START_KEY, String(rank));
+    } catch {
+      // No storage: the climb line simply never shows. It is a flourish.
+    }
+  }
+  // Read once at load rather than after the first run, or the first run of a
+  // session would always climb from wherever it just landed - which is zero.
+  async function captureSvStart() {
+    const best = loadSurvivalBest(MAP_URL);
+    if (best.metres > 0) {
+      const s = await fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres);
+      if (s) seedSvStartRank(s.rank);
+      return;
+    }
+    const n = await fetchSurvivalFieldSize(MAP_URL, TRACK_VERSION);
+    if (n !== null) seedSvStartRank(n + 1);
+  }
+  if (survival) void captureSvStart();
+
+  // Survival's board, for the start-line corner and the pause panel both. One
+  // fetch, two consumers: the pause panel opens over a run that has already begun,
+  // so re-reading it there would only ever show the same ten rows a moment older.
+  //
+  // Rendered here rather than inside either surface, because both want the same
+  // ten rows with the player's own line pinned under them, and ui.ts is the
+  // time-trial closure - handing it finished HTML is what keeps survival out of
+  // it (the same seam setPauseSurvivalMedals uses).
+  let svBoardHtml = '';
+  async function loadSvBoard() {
+    const best = loadSurvivalBest(MAP_URL);
+    const board = await fetchSurvivalPage(MAP_URL, TRACK_VERSION, 10);
+    if (board.entries.length === 0) return;
+    const standing =
+      best.metres > 0 ? await fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres) : null;
+    const mine =
+      best.metres > 0 && standing
+        ? { rank: standing.rank, metres: best.metres, laps: best.laps, name: playerName() }
+        : null;
+    const targets = survivalTargets;
+    svBoardHtml =
+      survivalRowsHtml(board.entries, targets) + survivalMineHtml(board.entries, mine, targets);
+    survivalHud?.setBoard(svBoardHtml);
+  }
+  if (survival) void loadSvBoard();
+
+  // The pause strip, in whichever ladder this mode has.
+  function paintPauseMedals() {
+    if (survival) ui.setPauseSurvivalMedals(survivalTargets, survivalBestLap());
+    else ui.setPauseMedals(medalTargets, bestMs);
+  }
+
+  // The same rows in the pause panel. Painted on every open rather than once, so
+  // a run finished since the last pause is on it.
+  function paintPauseSurvivalBoard() {
+    ui.setPauseSurvivalBoard(svBoardHtml);
   }
 
   function freezeForWin() {
@@ -902,12 +1130,16 @@ async function init() {
     topBar.setPaused(true);
     document.body.classList.add('is-paused');
     ui.showPause();
-    ui.setPauseMedals(medalTargets, bestMs);
+    paintPauseMedals();
     // A pointer demonstrates the click. No added sentence and nothing dimmed: the
     // board already carries its own pink line saying the rows are clickable, and
     // the rest of the panel - the next track especially - is worth just as much
     // to a player who has only now been let in.
     ui.spotlightBoard(true);
+    if (survival) {
+      paintPauseSurvivalBoard();
+      return;
+    }
     void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
       pauseBoardRows = rows;
       // Unlocked by definition here - that is what just happened - so the rows
@@ -962,19 +1194,22 @@ async function init() {
         return;
       }
       ui.showPause();
-      ui.setPauseMedals(medalTargets, bestMs);
+      paintPauseMedals();
       // Back to the ordinary panel: the spotlight belongs to the moment the gate
       // opened, not to every pause afterwards.
       ui.spotlightBoard(false);
       // Fetched per pause so it reflects any run finished since the last one.
       // Same correction as the HUD: the pink row follows the chosen opponent.
-      void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
-        pauseBoardRows = rows;
-        // No handler until they're on the board, matching the pre-race one: with
-        // one, the rows took the pickable styling and the line above them offered
-        // a gesture that canPickRival then refused.
-        ui.setPauseLeaderboard(withPinnedRival(rows), boardLocked() ? undefined : raceAgainst);
-      });
+      if (survival) paintPauseSurvivalBoard();
+      if (!survival) {
+        void fetchFullLeaderboard(MAP_URL, TRACK_VERSION, playerName(), bestMs, trainer).then((rows) => {
+          pauseBoardRows = rows;
+          // No handler until they're on the board, matching the pre-race one:
+          // with one, the rows took the pickable styling and the line above them
+          // offered a gesture that canPickRival then refused.
+          ui.setPauseLeaderboard(withPinnedRival(rows), boardLocked() ? undefined : raceAgainst);
+        });
+      }
     } else {
       ui.hidePause();
     }
@@ -1042,7 +1277,10 @@ async function init() {
         world.flashStartLine(true);
         // Not hidden outright on touch: the steering hint has done its job, and
         // the drift half now gets its turn to say what it is.
-        ui.flashDriftHint();
+        // Survival forces it on the first survival run whatever the player has
+        // done in time trial - see hasDriftedSurvivalPref for why it is a
+        // separate lesson rather than the same one.
+        ui.flashDriftHint(!!survival && !hasDriftedSurvivalPref.get());
         driftHintUp = true;
         document.body.classList.remove('pre-race');
         // Back to the two-row glance: mid-lap there is no reading a whole field,
@@ -1066,6 +1304,7 @@ async function init() {
         driftHintUp = false;
         // Remembered across sessions, so the lesson is taught once and then stops.
         hasDriftedPref.set(true);
+        if (survival) hasDriftedSurvivalPref.set(true);
         ui.dismissHint('drift');
       }
 
@@ -1077,21 +1316,157 @@ async function init() {
           accumulator -= PHYSICS_TIMESTEP;
           stepPlayer(playerState, mapSystem, moveInput, PHYSICS_TIMESTEP);
           if (survival && !survival.state.over) {
+            const lapBefore = survival.state.lap;
             survival.step(playerState, PHYSICS_TIMESTEP);
+            // A MEDAL THE MOMENT THE LAP IS CROSSED, the way time trial marks a
+            // lap that earned one - the same banner, in the same column, so the
+            // two modes say it the same way. It stacks UNDER the lap readout
+            // rather than over it: .sv-lap-banner is order -1 in the callout
+            // column and this is order 0, so "Lap 6" sits above "gold medal!".
+            //
+            // Only the ones not already held, and marked shown immediately -
+            // otherwise every later lap of the run would re-announce the same
+            // tier, and so would the end screen behind it.
+            if (survival.state.lap > lapBefore) {
+              const won = unshownLapMedal(survival.state.lap);
+              if (won) {
+                markMedalShown(won);
+                // ...and remember it for the end of the run, where the cube
+                // animation is: mid-lap this can only be a banner, because a
+                // full-screen celebration over someone still driving would take
+                // the run away from them.
+                runMedal = won;
+                trackEvent('survival_medal', trackSlug(MAP_URL), lapReached(survival.state.lap));
+                ui.flashLapDelta(null, won);
+              }
+              // THE GATE, not the medal. A medal is always won ON a crossing, so
+              // playing one sound for each fired the same file twice in the same
+              // frame - which is not emphasis, it is a flam.
+              playSound('gate');
+            }
             survivalHud?.update(survival.state);
+            // The lap, in the callout column - see ui.setSurvivalLap. Driven from here
+            // rather than from inside the HUD because the column is ui.ts's, and this
+            // is the one line of survival that reaches into it.
+            ui.setSurvivalLap(`Lap ${lapReached(survival.state.lap)}`);
             // The sky is the ladder, told in colour: hotter every lap, and the
             // same number the melt rate comes from.
             setSkyHeat(skyDome, survival.state.heat);
             applyMelt(survival.state.melt);
-            // Borrowed from the lap-beaten chime rather than shipping another
-            // audio file for a prototype - it is the right shape of sound: a
-            // short confirmation, not a reward fanfare.
-            if (survival.takeCollected()) playSound('newBest');
+            if (survival.takeCollected()) {
+              // A snowflake is a full refill - the same refreeze the line gives -
+              // so it earns the freeze whoosh too, over its select tick.
+              playSound('pickup');
+              playSoundFor('freeze', FREEZE_SOUND_MS, FREEZE_SOUND_FADE_S);
+            }
             if (survival.state.over) {
               freezeForWin();
+              survivalHud?.endRun();
               const metres = Math.round(survival.state.metres);
+              // Read BEFORE the save: the result screen is a comparison against
+              // what stood when the run started, and saving overwrites it.
+              const prevBest = loadSurvivalBest(MAP_URL);
               const isBest = saveSurvivalBest(MAP_URL, { metres, laps: survival.state.lap });
-              survivalHud?.showResult(survival.state, loadSurvivalBest(MAP_URL), isBest, () => restartRace());
+              // POSTED ONLY ON A LOCAL BEST. The function re-checks against what
+              // it holds - it has to, since local storage is not evidence - but
+              // sending every dead run would be one request per half-minute of
+              // play from every player, to be told no most of the time.
+              // Fire-and-forget: the result screen is already going up behind
+              // this, and a board that fails must not hold up the retry loop.
+              {
+                // POSTED ONLY ON A BEST, READ ON EVERY RUN. Gating both on isBest
+                // is why an ordinary run showed no leaderboard at all: standing on
+                // a board does not depend on having just improved on it.
+                //
+                // The write stays gated because the function re-checks against
+                // what it holds anyway - local storage is not evidence - and
+                // sending every dead run would be a request per half-minute of
+                // play from every player, to be told no most of the time.
+                //
+                // The standing is read AFTER that write lands, not beside it: the
+                // rank has to count the row this run just wrote, and a query that
+                // races the write reports where the player stood before it. Read
+                // from the STORED BEST rather than this run's metres, because the
+                // best is what the row holds - on a run that did improve, the two
+                // are the same number.
+                // THE CLIMB IS FOR A RUN THAT CLIMBED, and nothing else. It used
+                // to be decided by comparing ranks, which meant any bookkeeping
+                // slip in the stored "before" rank showed an arrow to a player who
+                // had just melted short of a best they already held - the worst
+                // possible moment to be congratulated. A run that did not beat the
+                // stored best did not move on the board, so it has no climb to
+                // report and is not asked to prove it: null, and the screen shows
+                // the standing plainly.
+                const cameFrom = isBest ? svStartRank() : null;
+                const posted = isBest
+                  ? submitSurvivalRun(MAP_URL, TRACK_VERSION, metres, survival.state.lap)
+                  : Promise.resolve(null);
+                void posted
+                  .then(() => {
+                    const best = loadSurvivalBest(MAP_URL);
+                    return best.metres > 0
+                      ? fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres)
+                      : null;
+                  })
+                  .then(async (standing) => {
+                    if (!standing) return;
+                    survivalHud?.setStanding(standing.rank, standing.total, cameFrom);
+                    // Now that there IS a rank on record, a later run in this
+                    // session climbs from it rather than from nothing.
+                    noteSvStartRank(standing.rank);
+                    // Refetched, not reused: svBoardHtml was read at load and does
+                    // not have the row this run just wrote, which is the one the
+                    // climb is about. Five rows, because the result screen also
+                    // has to fit a landscape phone.
+                    const board = await fetchSurvivalPage(MAP_URL, TRACK_VERSION, 5);
+                    if (board.entries.length === 0) return;
+                    // The row on the board is the BEST, not this run - so a run
+                    // that fell short still sees itself where it actually stands.
+                    const best = loadSurvivalBest(MAP_URL);
+                    const mine = {
+                      rank: standing.rank, metres: best.metres, laps: best.laps, name: playerName(),
+                    };
+                    survivalHud?.setResultBoard(
+                      survivalRowsHtml(board.entries, survivalTargets) +
+                        survivalMineHtml(board.entries, mine, survivalTargets),
+                      cameFrom,
+                      standing.rank
+                    );
+                  });
+              }
+              const showResult = () => {
+                // WITH THE SCREEN, not with the death. When a medal is owed the
+                // celebration goes first and this whole call waits behind it, so
+                // sounding the melt where the run ended would put it under the
+                // cube animation instead of under the word.
+                playSound('melted');
+                survivalHud?.showResult(survival.state, prevBest, isBest, () => restartRace(), () => {
+                  // Same pair the top bar's home button uses: tell CrazyGames the
+                  // play has stopped before the navigation takes the page.
+                  cgGameplayStop();
+                  goHome();
+                });
+              };
+              // A medal earned by this run gets its moment BEFORE the result
+              // screen, the same way the trainer win goes before the pause panel:
+              // the celebration is the reward and the result screen is the
+              // paperwork, and paperwork first would spend the moment.
+              //
+              // No climb line - that reads the leaderboard, and survival has no
+              // board yet. celebrateTrainerWin already hides it on a null.
+              // freezeForWin has run above, so the world is already still.
+              // This run's medal first, then the never-shown fallback: the
+              // banner already marked the run's own tier as shown, so asking
+              // unshownMedal() alone is asking the one question guaranteed to
+              // come back empty. The fallback still covers a tier held from an
+              // earlier session that was never celebrated.
+              const owed = runMedal ?? unshownMedal();
+              if (owed) {
+                markMedalShown(owed);
+                ui.celebrateTrainerWin(owed, null, {}, showResult);
+              } else {
+                showResult();
+              }
               // Distance is the score, so that is what the event carries.
               trackEvent('survival_end', trackSlug(MAP_URL), metres);
             }
@@ -1187,8 +1562,13 @@ async function init() {
             // one where "there is a board and you are on it" is news.
             const delta = prevBest === null ? null : Math.abs(lapMs - prevBest);
             ui.revealBoard(delta === null ? 5000 : Math.min(8000, Math.max(3000, delta)));
-            // Cheer a new best (or first lap); buzzer otherwise.
-            playSound(isNewBest ? 'newBest' : 'lapFail');
+            // TWO EVENTS, TWO SOUNDS. The gate is the same in both modes and on
+            // every lap - crossing it is the thing that happened. What the lap
+            // was WORTH is separate, and only time trial has an opinion: a lap
+            // that missed the stored best buzzes a beat later, so the pair reads
+            // as a sentence rather than as a chord.
+            playSound('gate');
+            if (!isNewBest) window.setTimeout(() => playSound('lapFail'), GATE_TO_BUZZER_MS);
             if (isNewBest) {
               bestMs = lapMs;
               bestRecording = ghostRecorder.takeRecording();
@@ -1316,13 +1696,35 @@ async function init() {
     effects.update(player, playerState, mapSystem, paused ? 0 : delta);
     sfx.update(playerState);
     spray.update(player, playerState, paused ? 0 : delta);
+    contrail.update(player, playerState.boost, playerState.isSliding, cubeLeft, paused ? 0 : delta);
+    // The boost whoosh, keyed to the SAME gate the contrail is: mist and sound
+    // both start when the slide hooks up (boost banked but still sideways shows
+    // nothing yet). Sized to the boost left to spend plus the puff fade tail, and
+    // faded at the cut - boost.mp3 is 2.7s and the surge is under one. Survival
+    // only, so time trial's long-settled audio is untouched.
+    const boostFlowing = !!survival && playerState.boost > 0 && !playerState.isSliding;
+    if (boostFlowing && !boostSounded) {
+      playSoundFor('boost', (playerState.boost + BOOST_SOUND_TAIL_S) * 1000, BOOST_SOUND_FADE_S);
+      boostSounded = true;
+    }
+    if (playerState.boost <= 0) boostSounded = false;
     ghost.sync(mapSystem, lapStep, alpha, delta);
-    // Survival has no ghosts to sync - there is nobody to race. All that is left
-    // of the lap event is the line going green.
-    if (survival && survival.takeLapped()) world.flashStartLine(true);
+    // Survival has no ghosts to sync - there is nobody to race. All that is left of
+    // the lap event is the line going green and the cube snapping back to full - the
+    // refreeze, which gets freeze.mp3 sized to the regrow (the gate above is the lap
+    // confirmation, a different beat).
+    if (survival && survival.takeLapped()) {
+      world.flashStartLine(true);
+      playSoundFor('freeze', FREEZE_SOUND_MS, FREEZE_SOUND_FADE_S);
+    }
     if (!survival) rivalGhost.sync(mapSystem, lapStep, alpha, delta);
-    const ownA = ghost.anchor();
-    const rivalA = rivalGhost.anchor();
+    // NO GHOST DOTS IN SURVIVAL. Neither ghost is synced here (the line above),
+    // but anchor() still answers with wherever each one was left standing - so the
+    // minimap drew a pink rival that never moved, on a map with nobody to race,
+    // and often off the road entirely because the position it kept was from
+    // before the track was even under it.
+    const ownA = survival ? null : ghost.anchor();
+    const rivalA = survival ? null : rivalGhost.anchor();
     minimap.update(
       player.position.x,
       player.position.z,
@@ -1358,9 +1760,41 @@ async function init() {
     const ownName = playerName();
     updateGhostTag('player', ghost, isAutoGuestName(ownName) ? `${ownName} (you)` : ownName);
     updateGhostTag('rival', rivalGhost, shownRivalName);
+    // Same projection rule as the tags: after updateMatrixWorld, or it swims.
+    if (survival) updateBoostBar();
     if (usePost) composer.render();
     else renderer.render(scene, camera);
     quality.sample(delta);
+  }
+
+  // Glue the drift-boost bar to the cube: project its centre to the screen and
+  // hand the survival HUD the px position plus the current boost fraction. Hidden
+  // when the cube is behind the camera or the run is over. Same order rule as the
+  // tags below - runs after camera.updateMatrixWorld().
+  const boostNdc = new THREE.Vector3();
+  function updateBoostBar() {
+    if (!survivalHud) return;
+    boostNdc.copy(player.position).project(camera);
+    if (boostNdc.z > 1 || survival!.state.over) {
+      survivalHud.setBoostBar(0, 0, 0, false);
+      return;
+    }
+    const x = (boostNdc.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-boostNdc.y * 0.5 + 0.5) * window.innerHeight;
+    // While the drift is HELD, show the reward earned so far, so the bar fills as
+    // you drift. Once released it must fall back to the banked boost, which DRAINS
+    // as it is spent - driftWork is stale after release (only cleared on the next
+    // press), so without the moveInput.drift gate that stale value pins the bar at
+    // max and it never falls.
+    const pending = moveInput.drift ? boostEarned(playerState.driftHeld, playerState.driftWork) : 0;
+    const frac = Math.min(1, Math.max(playerState.boost, pending) / DRIFT_BOOST_MAX_S);
+    // ONLY WHILE IT MEANS SOMETHING: charging, or spending. An empty bar parked
+    // on the cube for the whole run is furniture - it says nothing, and it says
+    // it over the one thing the player is watching. Held drift shows it even
+    // before the drift has earned anything, because filling from nothing IS the
+    // feedback; the moment the boost runs out it goes.
+    const live = moveInput.drift || playerState.boost > 0;
+    survivalHud.setBoostBar(x + BOOST_BAR_OFFSET_PX, y, frac, live);
   }
 
   // Project a ghost's world anchor to screen space and place its name tag, or

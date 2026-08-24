@@ -75,7 +75,12 @@ const { mapPaths } = await load('/src/sim/map.ts');
 const { decodeGhost, encodeGhost } = await load('/src/net/ghostcodec.ts');
 const { TRACKS } = await load('/src/data/tracks.ts');
 const { buildTracks } = await load('/src/sim/track.ts');
-const { createSurvival } = await load('/src/sim/survival.ts');
+const { createSurvival, buildLapDistance, maxGapS, splitLongGaps, rampCapRung, flakeFrames } =
+  await load('/src/sim/survival.ts');
+// MELT_FULL_S is private to the module; the budget arithmetic below only needs
+// its value, and a mismatch would surface as this test's own claim failing.
+const MELT_FULL_S_FOR_TEST = 20;
+const { survivalMedalFor, nextSurvivalTarget } = await load('/src/data/survivalmedals.ts');
 
 // Every shipped map paired with the trainer recorded on it.
 const MAPS = [
@@ -270,6 +275,72 @@ check('medal ladders descend', () => {
   }
 });
 
+// The survival ladder is laps, ascending, and its two ends are both invariants
+// rather than taste - see tracks.ts. A number wrong here is silent: the medal
+// simply never pays out, or pays out on the second run.
+check('survival ladders ascend', () => {
+  for (const t of TRACKS) {
+    if (!t.survivalMedals) continue;
+    const { bronze, silver, gold, ice } = t.survivalMedals;
+    const ladder = [bronze, silver, gold, ...(ice === undefined ? [] : [ice])];
+    for (let i = 1; i < ladder.length; i++) {
+      if (!(ladder[i] > ladder[i - 1])) {
+        throw new Error(`${t.name}: ${ladder.join(' < ')} is not strictly ascending`);
+      }
+    }
+  }
+});
+
+check('survival bronze asks for a lap that was actually driven', () => {
+  for (const t of TRACKS) {
+    if (!t.survivalMedals) continue;
+    // No longer 2 everywhere - see tracks.ts. What has to hold is that the first
+    // medal is not free: lap one is flat (MELT_FLAT_LAPS) and MELT_FULL_S carries
+    // a player who only follows the road through it, so a bronze at 1 would pay
+    // out to everyone who pressed a key.
+    if (t.survivalMedals.bronze < 2) {
+      throw new Error(`${t.name}: bronze at lap ${t.survivalMedals.bronze} is the lap everyone finishes`);
+    }
+  }
+});
+
+check('survival ladders stop at the melt cap', () => {
+  // meltRate = min(MELT_RATE_MAX, MELT_LAP_RAMP ** lap) reaches its cap on lap 8,
+  // and past that the run stops getting harder and only gets longer. A target up
+  // there asks for endurance rather than skill.
+  const CAP_LAP = 8;
+  for (const t of TRACKS) {
+    if (!t.survivalMedals) continue;
+    for (const [tier, lap] of Object.entries(t.survivalMedals)) {
+      if (lap > CAP_LAP) throw new Error(`${t.name}: ${tier} at lap ${lap} is past the ramp cap (${CAP_LAP})`);
+    }
+  }
+});
+
+check('every ladder has a survival twin', () => {
+  // A new map shipping with one mode's ladder and not the other's shows medals in
+  // one mode and a blank strip in the other, which reads as a bug in the mode.
+  for (const t of TRACKS) {
+    if (!!t.medals !== !!t.survivalMedals) {
+      throw new Error(`${t.name}: has ${t.medals ? 'medals' : 'survivalMedals'} but not the other`);
+    }
+  }
+});
+
+check('survivalMedalFor boundaries', () => {
+  const targets = { bronze: 2, silver: 4, gold: 6, ice: 7 };
+  eq(survivalMedalFor(1, targets), null, 'below bronze');
+  eq(survivalMedalFor(2, targets), 'bronze', 'exactly bronze');
+  eq(survivalMedalFor(3, targets), 'bronze', 'above bronze, below silver');
+  eq(survivalMedalFor(6, targets), 'gold', 'exactly gold');
+  eq(survivalMedalFor(9, targets), 'ice', 'past the top rung still holds it');
+  // A ladder with no author lap simply tops out at gold.
+  eq(survivalMedalFor(9, { bronze: 2, silver: 4, gold: 6 }), 'gold', 'no ice tier');
+  eq(nextSurvivalTarget(null, targets).tier, 'bronze', 'nothing run yet');
+  eq(nextSurvivalTarget(2, targets).tier, 'silver', 'holding bronze');
+  eq(nextSurvivalTarget(7, targets), null, 'nothing left to chase');
+});
+
 // --- Survival --------------------------------------------------------------
 // The mode is a countdown plus three pickups, and every one of its failures is
 // silent: a flake placed off the road is simply never collected, a melt rate
@@ -318,6 +389,217 @@ function assertFlakesOnRoad(sys, flakes, where) {
       throw new Error(`${where}: flake ${lateral.toFixed(2)}m off centre on a ${s.width.toFixed(1)}m road - too close to the wall`);
     }
   }
+}
+
+// A REFILL OUT OF REACH IS NOT DIFFICULTY. Flakes are spaced by time along his
+// lap, but the melt budget is MELT_FULL_S / rate - 20s on lap one and 7.45s by
+// lap five - so a gap authored at 8 of his seconds stops being drivable partway
+// up the ramp and stays that way. Measured on track6, where a ~500m gap on BOTH
+// branches is ~10 of his seconds: lap four clears it, lap five cannot be driven
+// at all. Silent when it regresses - the route is still there, it just cannot be
+// completed.
+check('the flake gap shrinks as the melt speeds up', () => {
+  const cap = rampCapRung(7);
+  const lap1 = maxGapS(0, cap);
+  const lap5 = maxGapS(4, cap);
+  if (!(lap1 > lap5)) throw new Error(`gap budget did not tighten: ${lap1} -> ${lap5}`);
+  // ...and stops tightening where the ramp does, or the cap would be undone here.
+  const atIce = maxGapS(6, cap);
+  const past = maxGapS(12, cap);
+  if (Math.abs(atIce - past) > 1e-9) throw new Error(`gap kept shrinking past ice: ${atIce} -> ${past}`);
+});
+
+check('long gaps are split until every one is drivable', () => {
+  const FRAMES = 4000;
+  // One huge gap in the middle, and a long run home from the last flake.
+  const idx = [100, 3000];
+  const max = 400;
+  const out = splitLongGaps(idx, FRAMES, max);
+  let prev = 0;
+  for (const i of out) {
+    if (i - prev > max) throw new Error(`gap ${i - prev} still over ${max}`);
+    prev = i;
+  }
+  if (FRAMES - prev > max) throw new Error(`run to the line is ${FRAMES - prev}, over ${max}`);
+  // Order preserved and nothing dropped - the originals must still be in there,
+  // or the split has moved a flake rather than added one.
+  for (const i of idx) if (!out.includes(i)) throw new Error(`original flake ${i} was lost`);
+  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) throw new Error('not ascending');
+  // MINIMAL. Halving a gap a hair over the limit used to yield two at half of it,
+  // which is how the hardest lap on a track ended up the softest - so the count
+  // has to be the fewest that fit, not merely enough.
+  const tight = splitLongGaps([0, 500], 1000, 300);
+  eq(tight.length, 4, 'a 500 gap and a 500 wrap at max 300 need one cut each');
+  // Nothing at all when every gap already fits.
+  eq(splitLongGaps([100, 200], 300, 150).length, 2, 'no cuts when nothing is over');
+});
+
+// PAST ICE, EVERY LAP IS THE ICE LAP. The rate was capped, but the flake layout,
+// the offsets off his line and the wall margin all still climbed with the lap
+// number, so laps past the top rung kept varying - Try Not To Drift measured 3
+// flakes at lap seven and 4 at eight. Endurance means unchanging, not merely
+// not-harder.
+//
+// Driven, not computed: the clamp lives inside placeFlakes, which only runs when
+// a lap is actually completed, so the only honest way to see it is to cross the
+// line repeatedly and look at what gets laid out.
+for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {
+  const track = TRACKS.find((t) => t.url === mapFile);
+  const ice = track?.survivalMedals?.ice;
+  if (!ice) continue;
+  check(`${mapFile}: laps past ice are identical`, () => {
+    const sys = createMapSystem(pub(mapFile));
+    const built = buildTracks(mapPaths(pub(mapFile)));
+    const one = decodeGhost(String(pub(tutFile).blob)).frames;
+    const sv = createSurvival(built, trainer, ice);
+    // The ice lap plus three past it, so the comparison has something to say.
+    const laps = ice + 3;
+    const seen = new Map();
+    let prev = one[0];
+    for (let round = 0; round < laps; round++) {
+      for (const f of one) {
+        const p = { x: f.x, z: f.z, prevX: prev.x, prevZ: prev.z, lastTrackQuery: sys.query(f.x, f.z) };
+        sv.state.melt = 0;
+        sv.state.over = false;
+        sv.step(p, 1 / 120);
+        prev = f;
+      }
+      // Rounded, because a flake is a position and this is about the LAYOUT.
+      if (!seen.has(sv.state.lap)) {
+        seen.set(sv.state.lap, sv.state.flakes.map((f) => `${f.x.toFixed(1)},${f.z.toFixed(1)}`).join(' '));
+      }
+    }
+    const atIce = seen.get(ice - 1);
+    if (!atIce) throw new Error(`never reached the ice lap (got to ${sv.state.lap + 1})`);
+    for (const [lap, layout] of seen) {
+      if (lap < ice - 1) continue;
+      eq(layout, atIce, `lap ${lap + 1} differs from the ice lap`);
+    }
+  });
+}
+
+// THE LAYOUT THAT REPEATS FOREVER HAS TO HAVE MARGIN. Past the ice rung the melt
+// keeps ramping while the flake layout is frozen (see placeFlakes), so the frozen
+// one is the last the mode ever lays out - and budgeting it against its own rung
+// left three maps holding a layout only Professor Ice's own pace could drive:
+// Cold Cuts' longest gap was 5.80s against a 5.80s budget, Bumpy Slide 5.5 of
+// 5.8, Snow Splits 6.7 of 7.5, while the other three sat 35-39% clear. That is
+// not a hard endurance tail, it is a closed one, and it is silent: the run simply
+// ends at the same lap every time and reads as the ramp working.
+//
+// 1.28 is MELT_LAP_RAMP, private to the module like MELT_FULL_S above - a
+// mismatch would surface as this test's own claim failing.
+const MELT_LAP_RAMP_FOR_TEST = 1.28;
+
+for (const [mapFile, tutFile] of MAPS) {
+  const track = TRACKS.find((t) => t.url === mapFile);
+  const ice = track?.survivalMedals?.ice;
+  if (!ice) continue;
+  check(`${mapFile}: the frozen lap can be driven by someone slower than the trainer`, () => {
+    const asset = pub(tutFile);
+    const frameCount = decodeGhost(String(asset.blob)).frames.length;
+    const cap = rampCapRung(ice);
+    // The base count, as createSurvival computes it - 8 seconds of his pace per
+    // gap, clamped to 2..6.
+    const n = Math.min(6, Math.max(2, Math.round(frameCount / 120 / 8)));
+    const idx = flakeFrames(cap, n, frameCount, cap);
+    let from = 0;
+    let longest = 0;
+    for (const end of [...idx, frameCount]) {
+      longest = Math.max(longest, end - from);
+      from = end;
+    }
+    const budget = maxGapS(cap, cap);
+    const need = budget / MELT_LAP_RAMP_FOR_TEST;
+    if (longest / 120 > need) {
+      throw new Error(
+        `frozen lap's longest gap is ${(longest / 120).toFixed(2)}s against a ${budget.toFixed(2)}s budget - ` +
+          `it has to fit ${need.toFixed(2)}s, the rung this layout keeps being driven at`
+      );
+    }
+  });
+}
+
+// The ramp is capped at each track's own ice rung (createSurvival), so a run past
+// the top medal holds its difficulty instead of climbing forever. Silent if it
+// regresses: the mode still plays, it just grinds people down past the point the
+// ladder had anything left to ask for.
+// PAST ICE THE MELT KEEPS CLIMBING, and it has to. Capping it there was tried and
+// reverted: the flake gaps are budgeted against the rate, so a capped rate meant
+// refills that kept pace forever and a clean driver never died - every lap past
+// the top rung was identical and the run had no ending. What ice caps now is the
+// LAYOUT; the rate runs on, so the frozen refills fall behind it within a lap or
+// two and the run terminates on its own.
+check('melt keeps ramping past the ice rung', () => {
+  for (const [mapFile, , trainer] of SURVIVAL_MAPS) {
+    const track = TRACKS.find((t) => t.url === mapFile);
+    const ice = track?.survivalMedals?.ice;
+    if (!ice) continue;
+    const built = buildTracks(mapPaths(pub(mapFile)));
+    const sv = createSurvival(built, trainer, ice);
+    const rateAt = (lap) => {
+      sv.state.lap = lap;
+      sv.state.melt = 0;
+      sv.state.over = false;
+      sv.step({ x: 0, z: 0, prevX: 0, prevZ: 0, lastTrackQuery: null }, 1 / 120);
+      return sv.state.meltRate;
+    };
+    // Climbing at EVERY step past ice, not merely higher than ice once. A ceiling
+    // satisfies "faster than the ice rung" with a single 4.40 -> 4.50 nudge and
+    // then flattens forever, which is the infinite run this exists to rule out.
+    // Up to ice + 4 only: the rate has a sanity ceiling far above the ladder
+    // (MELT_RATE_HARD_MAX), and a run is long dead before it reaches it - so
+    // asserting growth out at ice + 8 would be asserting against the bound rather
+    // than against the ramp.
+    let prev = rateAt(ice - 1);
+    for (const lap of [ice, ice + 1, ice + 2, ice + 4]) {
+      const r = rateAt(lap);
+      if (!(r > prev)) {
+        throw new Error(`${mapFile}: lap ${lap + 1} melts at ${r}, no faster than the lap before it (${prev})`);
+      }
+      prev = r;
+    }
+    // ...and the run must actually become unsurvivable, not merely uncomfortable.
+    // The layout is frozen at ice, so the gap it holds is fixed while the budget
+    // keeps falling - somewhere past ice the budget has to drop under it.
+    const gapAtIce = maxGapS(ice - 1, rampCapRung(ice));
+    const budgetAt = (lap) => MELT_FULL_S_FOR_TEST / rateAt(lap);
+    let dies = 0;
+    for (let lap = ice; lap < ice + 12; lap++) if (budgetAt(lap) < gapAtIce) dies = lap + 1;
+    if (!dies) throw new Error(`${mapFile}: still survivable twelve laps past ice`);
+  }
+});
+
+// THE FAR SIDE OF A FORK IS A DRIVABLE, SCORED ROUTE. The trainer only ever
+// drove one branch, so every sample on the other one used to answer with the
+// value at the fork - which froze the distance while you were on it, jumped it
+// when you rejoined, and (the real damage) stopped `reached` growing, so
+// LAP_MIN_PROGRESS refused the lap and the refill it pays never arrived.
+// Silent in every case: the branch stayed drivable and simply stopped counting.
+for (const [mapFile, , trainer] of SURVIVAL_MAPS) {
+  const map = pub(mapFile);
+  if (!map.paths || map.paths.length < 2) continue;
+  check(`${mapFile}: lap distance climbs down every branch`, () => {
+    const built = buildTracks(mapPaths(map));
+    const table = buildLapDistance(built, trainer);
+    for (const path of built.paths) {
+      const span = path.end - path.start;
+      if (span < 4) continue;
+      // Counted rather than compared end to end: the coordinate WRAPS on the path
+      // carrying the start line, so first-vs-last is negative there by design.
+      // A frozen branch is the opposite shape - every step flat - so the share of
+      // steps that advance is what tells the two apart.
+      let flat = 0;
+      for (let i = path.start + 1; i <= path.end; i++) {
+        if (table[i] <= table[i - 1]) flat++;
+      }
+      // Generous on purpose: the wrap contributes one backward step, and samples
+      // are dense enough that a few may tie. A frozen branch scores ~100%.
+      if (flat > span * 0.25) {
+        throw new Error(`path ${path.start}..${path.end}: ${flat}/${span} samples do not advance`);
+      }
+    }
+  });
 }
 
 for (const [mapFile, , trainer] of SURVIVAL_MAPS) {
@@ -419,7 +701,13 @@ check('survival melts, refills on a flake, and ramps per lap', () => {
   if (!(rates[2] > rates[1] && rates[3] > rates[2])) {
     throw new Error(`melt rate stops ramping after lap two: ${rates.join(', ')}`);
   }
-  if (!(rates[4] <= 5)) throw new Error(`melt rate is unbounded: lap 20 melts at ${rates[4]}`);
+  // Bounded, but well ABOVE the ladder's top rung - the rate has to keep climbing
+  // past ice or the run never ends (see the ramp test above), so this is only the
+  // sanity ceiling that keeps the number a number.
+  // Bounded, but well ABOVE the ladder's top rung: the rate has to keep climbing
+  // past ice or the run never ends (see the ramp test above), so this is only the
+  // sanity ceiling that keeps the number a number.
+  if (!(rates[4] <= 10)) throw new Error(`melt rate is unbounded: lap 20 melts at ${rates[4]}`);
 });
 
 for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {

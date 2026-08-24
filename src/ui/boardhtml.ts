@@ -27,17 +27,20 @@ export function trainerFor(url: string): Promise<Trainer | null> {
 
 // `tier` is only ever passed for the player's own row - see the tier-colour
 // rules in style.css for why the colour doesn't run down the whole column.
+// `value` arrives FORMATTED - a lap time from one board, a distance from the
+// other. The row itself has no opinion about which: rank, name, number, and the
+// medal tint on the player's own line are the same three columns either way.
 export function rowHtml(
   rank: number,
   name: string,
-  timeMs: number,
+  value: string,
   isMe: boolean,
   tier: MedalTier | null = null
 ): string {
   return (
     `<div class="tov-row${isMe ? ' me' : ''}"><span class="tov-rank">${rank}</span>` +
     `<span class="tov-name">${escapeHtml(name)}</span>` +
-    `<span class="tov-time${tier ? ` tier-${tier}` : ''}">${formatMs(timeMs)}</span></div>`
+    `<span class="tov-time${tier ? ` tier-${tier}` : ''}">${value}</span></div>`
   );
 }
 
@@ -125,7 +128,7 @@ export function rowsHtml(rows: LeaderboardEntry[], targets: MedalTargets | null)
   return rows
     .map((r, i) => {
       const isMe = r.userId === me;
-      return rowHtml(i + 1, r.name, r.timeMs, isMe, isMe ? tierFor(r.timeMs) : null);
+      return rowHtml(i + 1, r.name, formatMs(r.timeMs), isMe, isMe ? tierFor(r.timeMs) : null);
     })
     .join('');
 }
@@ -146,7 +149,7 @@ export function mineHtml(
   const tier = targets ? medalFor(mine.timeMs, targets) : null;
   return (
     `<div class="tov-mine"><div class="tov-gap">···</div>` +
-    `${rowHtml(mine.rank, mine.name, mine.timeMs, true, tier)}</div>`
+    `${rowHtml(mine.rank, mine.name, formatMs(mine.timeMs), true, tier)}</div>`
   );
 }
 

@@ -1,7 +1,13 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # Formula Ice
 
-A browser ice-cube racing game. Three.js + TypeScript + Vite, no framework, no
-UI library. Ships to CrazyGames (with their SDK) and to itch/Y8 (without it).
+A browser ice-cube racing game with two modes off one codebase: **Time Trial**
+(laps against the clock, ghosts, medals) and **Survival** (melt management, a
+distance score, its own leaderboard). Three.js + TypeScript + Vite, no framework,
+no UI library. Ships to CrazyGames (with their SDK) and to itch/Y8 (without it).
 Leaderboards, ghosts and metrics run on Supabase.
 
 ```bash
@@ -34,9 +40,45 @@ decision rather than a side effect of merging.
 | `net/` | Supabase: analytics, leaderboard, identity, playtime, the CrazyGames SDK seam |
 | `dev/` | **not shipped.** Track editor, metrics dashboard, store-cover renderer |
 
-`dev/` is a quarter of the source and no player ever runs it: `metrics.ts` throws
-in a PROD build, neither `editor.html` nor `metrics.html` is a build input, and
-`cubeshot.ts` is gated behind `?cube=1`. Skip it unless you are working on tooling.
+## Two modes, one entry point
+
+`index.html` → `core/main.ts` runs **both** modes; which one is decided at runtime,
+never at build time.
+
+- **`src/data/mode.ts` is the single source of truth.** `currentMode()` resolves
+  `?mode=` → `localStorage['webcube.mode']` → `'survival'`. Survival is the default
+  for anyone who has never chosen, because CrazyGames measures average play time and
+  only survival's retry loop has no natural stopping point — the reasoning is on
+  `DEFAULT_MODE`. A stored `'trial'` still wins; it is a real choice, not an absence.
+  `setMode()`
+  writes storage *and* rewrites an existing `?mode=` via `history.replaceState`, so a
+  deep-linked toggle isn't a no-op. `isTrial()` guards the time-trial paths.
+- **`src/ui/modetoggle.ts`** is the home-page switch; `applyModeTheme()` toggles
+  `body.survival-mode`, which drives the whole ember theme in `style.css`.
+- **The survival rule lives in `src/sim/survival.ts`.** You melt continuously from the
+  start (`MELT_FULL_S`); snowflakes on the road and the start/finish line refreeze you;
+  each completed lap ramps the melt rate and re-lays a harder flake layout, up to the
+  track's top medal rung. **Score is metres travelled; the medal is the lap you reached.**
+  No time, no ghost, no rival.
+- **Survival is a parallel stack, on purpose** — its own `survival_scores` table,
+  `submit-survival` edge function, `net/survivalboard.ts`, `data/survivalmedals.ts`,
+  `data/survivalrecords.ts` and the `ui/survival*.ts` files. It never reuses a
+  time-trial write path, so a year of records is safe from any survival change. Removing
+  survival is deleting those files, not untangling flags.
+- `render/melt.ts` + `meltshape.ts`, `lava.ts`, `contrail.ts`, `aurora.ts` are the
+  survival visuals and are **strictly cosmetic** — they never feed back into physics.
+
+## dev/
+
+`dev/` is a quarter of the source and no player ever runs it. Only `index.html` is a
+build input; `editor.html`, `metrics.html`, `survival.html` and `concept.html` are
+served under `vite dev` but never bundled, and `cubeshot.ts` is gated behind `?cube=1`.
+The metrics dashboard is two pages on a shared library: `metrics.html`→`metrics.ts`
+(time trial) and `survival.html`→`survivalmetrics.ts` (survival), both built from
+`dev/metricslib.ts` (the PostgREST service-key fetch + chart/table primitives) and
+`dev/metricsplayers.ts` (the shared players table). The **PROD-build throw lives in
+`metricslib.ts`** — it holds `VITE_SUPABASE_SERVICE_KEY`, so the guard fires no matter
+which page imports it. Skip `dev/` unless you are working on tooling.
 
 ## Invariants worth knowing before you edit
 
@@ -67,16 +109,30 @@ and the reasoning is in comments at each site.
 - **Physics is a fixed 1/120s step** with an accumulator; rendering interpolates
   with `alpha`. Lap times are measured against a plane and carry a sub-step
   fraction, so they do not quantise to the timestep.
+- **Survival laps are 0-based everywhere** — `SurvivalState`, `SurvivalBest`, the DB
+  column, the submit body. The only place a lap becomes a *displayed* number is
+  `lapReached()` in `data/survivalmedals.ts`. Do not add a second `+1`.
+- **Metres decide the survival record; laps ride along.** The board sort, the local
+  best and the edge-function comparison all compare metres, and they must agree — they
+  duplicate the one rule on purpose. The survival board sorts `metres.desc`, inverted
+  from time trial.
+- **`events.time_ms` is overloaded**: milliseconds on `lap_finish`, **metres** on
+  `survival_end`, a **displayed lap** on `survival_medal`. Every metrics view states
+  which meaning it reads (migration 0042 header). Never mix them.
+- **Survival medal ladders live only in `data/tracks.ts`** (`survivalMedals?`), and
+  `.ice` is the melt-ramp cap handed to `createSurvival`. A track with no ladder falls
+  back to a geometric ceiling.
 
 ## Verifying a change
 
 There is no framework and no CI. In rough order of what catches what:
 
 1. `npm run build` — runs `tsc` first, so type errors gate everything.
-2. `npm test` — the silent-failure net: lap detection against all six recorded
-   trainer laps, reverse and shortcut laps, two-lap counting, trainer easing,
-   medal ladders, ghost codec. Read the header for measured coverage AND its
-   known blind spot.
+2. `npm test` — the silent-failure net. Roughly half is time trial (lap detection
+   against all six recorded trainer laps, reverse and shortcut laps, two-lap counting,
+   trainer easing, medal ladders, ghost codec) and half is survival (ladders ascend,
+   the melt cap, flake placement and refill, distance down every branch, survival lap
+   counting). Read the header for measured coverage AND its known blind spot.
 3. Drive it. `npm run dev`, then all six tracks. Anything visual — camera feel,
    layout, colour, whether a control is reachable by a thumb — is invisible to
    both of the above.

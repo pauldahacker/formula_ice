@@ -33,7 +33,11 @@ import { TERRAIN_STYLE } from './terrain';
 // a smooth handover mid-corner. Per-vertex alpha + color needs a small
 // shader; standard materials only fade/tint whole objects.
 
-const SHADOW_RADIUS = PLAYER_SIZE * 0.62;
+// EXACTLY THE CUBE, because the quad turns with it: at 0.62 the square was a
+// quarter wider than the thing casting it, which is the gap you see under a
+// cube that is not moving. The elongation away from the sun stays - that is a
+// cast shadow's shape, not an error - and it lives on SHADOW_STRETCH below.
+const SHADOW_RADIUS = PLAYER_SIZE * 0.5;
 const SHADOW_STRETCH = 1.5; // elongated away from the sun, like a cast shadow
 const SHADOW_OPACITY = 0.28;
 const SURFACE_LIFT = 0.04; // keeps decals from z-fighting the road
@@ -57,6 +61,8 @@ export type CubeEffects = {
   update(object: THREE.Object3D, state: Mover, mapSystem: MapSystem, delta: number): void;
   /** How wide the ribbon is from now on, 1 = the cube's full width. */
   setTrailWidth(scale: number): void;
+  /** 1 is a whole cube; survival shrinks it as the cube melts away. */
+  setShadowScale(scale: number): void;
   reset(): void;
 };
 
@@ -123,6 +129,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
     : null;
   if (shadowRoot && shadow) {
     shadowRoot.scale.set(SHADOW_STRETCH, 1, 1);
+    // Rebuilt whenever the melt moves it - see setShadowScale.
     shadowRoot.add(shadow);
     scene.add(shadowRoot);
   }
@@ -279,6 +286,14 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
 
   return {
     update,
+    // A melting cube casts a melting shadow. Without this the square stayed
+    // full size under a puddle, which reads as the cube hovering over its own
+    // outline. The stretch stays on x, so the sun's cast direction survives the
+    // shrink; z is the plane's normal and must stay 1.
+    setShadowScale(scale: number) {
+      const k = Math.max(0.05, scale);
+      shadowRoot?.scale.set(SHADOW_STRETCH * k, k, 1);
+    },
     setTrailWidth(scale: number) {
       widthScale = Math.max(0, scale);
     },

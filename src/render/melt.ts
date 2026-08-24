@@ -20,6 +20,7 @@
 // worse would spiral, and those melting can least afford it.
 import * as THREE from 'three';
 import { PLAYER_SIZE } from '../core/constants';
+import { roundedVertex, slumpedVertex } from './meltshape';
 import { createDrips } from './drips';
 import { createMould } from './mould';
 
@@ -31,42 +32,13 @@ const REGROW_TRIGGER = 0.04;
 export type MeltVisual = {
   /** melt 0..1. Shape, wetness and the fading core. Called from the sim step. */
   apply(melt: number): void;
+  /** Half the cube's width as currently DRAWN, in world units - what anything
+   *  cast by the cube (its shadow, its trail) has to match. */
+  footprint(): number;
   /** Drips and the regrow animation, from the render loop. (x, y, z) is the cube's underside. */
   update(melt: number, x: number, y: number, z: number, dt: number): void;
   reset(): void;
 };
-
-// TWO targets, driven at different rates, because melting is two things
-// happening at different speeds. ROUNDED comes on early: the corners go and the
-// silhouette softens while the cube is still recognisably a cube. SLUMPED comes
-// on late: what is left collapses and spreads into a puddle. One target doing
-// both made a half-melted cube a flat slab, which reads as squashed, not melted.
-// Deterministic lumpiness from a direction, layered sines like the frost jitter
-// in cube.ts: coincident vertices get identical offsets, so the mesh stays
-// watertight, and every run melts into the same lopsided shape.
-function lump(x: number, y: number, z: number): number {
-  return (Math.sin(x * 4.1 + y * 2.7 + 1.3) + Math.sin(z * 3.3 - y * 1.9) * 0.6) / 1.6;
-}
-
-function roundedVertex(v: THREE.Vector3, out: THREE.Vector3) {
-  const len = v.length() || 1;
-  out.copy(v).multiplyScalar(1 / len); // the direction alone
-  // Radius varies with direction, so the cube does not resolve into a billiard
-  // ball: a perfect sphere reads as a different object that swapped in, where a
-  // lopsided blob reads as the same cube, gone soft. Ice melts unevenly, and
-  // this is the whole reason the shape stops being recognisable at all.
-  out.multiplyScalar(R * (0.9 + 0.22 * lump(out.x, out.y, out.z)));
-  out.y -= R * 0.06; // sagging under its own weight before it even slumps
-}
-
-// Applied ON TOP of the rounded shape (the deltas below are chained), so the
-// two influences compose instead of fighting over the same vertex.
-function slumpedVertex(rounded: THREE.Vector3, out: THREE.Vector3) {
-  const h = (rounded.y + R) / (2 * R); // 0 at the bottom, 1 at the top
-  // Wider low down: melt runs downhill and pools around the base.
-  const spread = 1.2 + (1 - h) * 0.55;
-  out.set(rounded.x * spread, -R * 0.96 + h * R * 0.55, rounded.z * spread);
-}
 
 export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): MeltVisual {
   const body = player.userData.body as THREE.Mesh;
@@ -81,10 +53,20 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
   const v = new THREE.Vector3();
   const rounded = new THREE.Vector3();
   const slumped = new THREE.Vector3();
+  // THE SILHOUETTE OF EACH SHAPE, measured rather than guessed (footprint()
+  // below says why). Half-extent across local x/z: the shadow quad turns with
+  // the heading and the trail is laid across it, so both want that number.
+  let halfBase = 0;
+  let halfRound = 0;
+  let halfSlump = 0;
   for (let i = 0; i < positions.count; i++) {
     v.fromBufferAttribute(positions, i);
     roundedVertex(v, rounded);
     slumpedVertex(rounded, slumped);
+    // Measured BEFORE the two become deltas, three lines down.
+    halfBase = Math.max(halfBase, Math.abs(v.x), Math.abs(v.z));
+    halfRound = Math.max(halfRound, Math.abs(rounded.x), Math.abs(rounded.z));
+    halfSlump = Math.max(halfSlump, Math.abs(slumped.x), Math.abs(slumped.z));
     // Both are offsets FROM THE BASE vertex, and the second is what the slump
     // adds on top of the first - three.js sums the influences.
     rounded.sub(v).toArray(roundDelta, i * 3); // rounded is the delta from here on
@@ -116,6 +98,9 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
 
   // What the cube is DRAWN at, which lags the real melt while it regrows.
   let shown = 0;
+  // ...and how wide it came out. Written by draw(), so it describes the frame on
+  // SCREEN rather than the melt the sim is at - they differ during a regrow.
+  let drawnHalf = halfBase;
   let target = 0;
   let regrow = -1;
 
@@ -142,10 +127,24 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
     // stretch of a run is where the cube actually goes.
     body.morphTargetInfluences![0] = Math.pow(m, 0.4);
     body.morphTargetInfluences![1] = Math.pow(m, 1.9);
-    // A little volume goes with the water, on top of the shape change.
-    body.scale.setScalar(1 - m * 0.22);
-    // ...which would lift the base off the road, so put it back down.
-    body.position.y = -m * 0.22 * R;
+    // Volume goes with the water, on top of the shape change - and it is the
+    // bigger half of the effect now, not a garnish on it. At 0.22 the cube was
+    // losing its height to the slump and keeping its footprint, which is what
+    // made the last seconds read as a cube pressed flat rather than one running
+    // out. Ending at 0.55 of full size is what puts "shrinking" back in front.
+    const shrink = 0.45;
+    body.scale.setScalar(1 - m * shrink);
+    // The silhouette this frame: the measured widths blended by the very
+    // influences three.js is blending the vertices with, at the same scale.
+    drawnHalf =
+      (1 - m * shrink) *
+      (halfBase +
+        body.morphTargetInfluences![0] * (halfRound - halfBase) +
+        body.morphTargetInfluences![1] * (halfSlump - halfRound));
+    // ...which would lift the base off the road, so put it back down. Same
+    // coefficient by necessity: the two cancel exactly, which is what keeps the
+    // underside planted whatever the scale is doing.
+    body.position.y = -m * shrink * R;
     // Wet ice is GLOSSY and more see-through - the frost finish goes first.
     material.roughness = baseRoughness - m * 0.62;
     material.opacity = baseOpacity - m * 0.25;
@@ -171,6 +170,8 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
 
   return {
     apply,
+
+    footprint: () => drawnHalf,
 
     update(melt, x, y, z, dt) {
       drips.update(melt, x, y, z, dt);

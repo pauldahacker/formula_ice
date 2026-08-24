@@ -12,17 +12,35 @@ const WALL_HALF_WIDTH = 0.28; // half the rounded base's width
 const WALL_HEIGHT = 0.6; // how tall the rounded rail stands
 
 export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Palette = ICE) {
+  // Built first, because the road is painted with the landscape's own texture
+  // (below) and so cannot exist before the ground does.
+  const terrain = createTerrain(scene, track);
   // One ribbon and one pair of rails per path: a route is continuous along its
   // own path and ends at a junction, where the next one picks up.
   const views = pathViews(track);
-  // Deep frozen-slate blue: dark enough that the pale drift streak still pops,
-  // cold enough to read as a frozen lake. Smooth normals (no flatShading) keep
-  // the twisted ribbon quads from shading into a zig-zag on banked sections.
-  const roadMat = new THREE.MeshStandardMaterial({ color: palette.road, side: THREE.DoubleSide });
-  for (const view of views) scene.add(new THREE.Mesh(buildRoadGeometry(view), roadMat));
+  // SAME SURFACE AS THE LAND, darkened. The road samples the baked terrain
+  // texture through the landscape's own top-down projection, so it inherits the
+  // grain and the sunlight of the ground at exactly the point it crosses it -
+  // no seam in finish between tarmac and shoulder. palette.road then multiplies
+  // it down, which is what keeps the ribbon readable as road instead of
+  // camouflaging it into the hills. Smooth normals (no flatShading) keep the
+  // twisted ribbon quads from shading into a zig-zag on banked sections.
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: palette.road,
+    map: terrain.texture,
+    side: THREE.DoubleSide,
+  });
+  for (const view of views) {
+    const road = buildRoadGeometry(view);
+    terrain.projectUv(road); // replaces the arcLength uv, which nothing here reads
+    scene.add(new THREE.Mesh(road, roadMat));
+  }
   // ...and a patch over the sliver a fork leaves between its two branches.
   const junctions = buildJunctionFill(track);
-  if (junctions) scene.add(new THREE.Mesh(junctions, roadMat));
+  if (junctions) {
+    terrain.projectUv(junctions);
+    scene.add(new THREE.Mesh(junctions, roadMat));
+  }
 
   // Continuous rounded ice rails down both edges - same frosted-crystal recipe
   // as the player cube: flat-shaded facets and a baked deep-blue-to-frosted
@@ -39,7 +57,7 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
   });
   for (const view of views) {
     for (const side of [-1, 1] as const) {
-      scene.add(new THREE.Mesh(buildBarrierGeometry(view, side, WALL_HALF_WIDTH, WALL_HEIGHT), barrierMat));
+      scene.add(new THREE.Mesh(buildBarrierGeometry(view, side, WALL_HALF_WIDTH, WALL_HEIGHT, palette.rail), barrierMat));
     }
   }
 
@@ -51,7 +69,6 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
   scene.add(light);
 
   const startLine = createStartLine(scene, track);
-  createTerrain(scene, track);
   return { flashStartLine: startLine.flash };
 }
 

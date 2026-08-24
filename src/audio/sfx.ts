@@ -6,6 +6,13 @@ type SfxInput = { vx: number; vz: number; heading: number; isSliding: boolean };
 
 // Master SFX mute (driving scrape/glide + all one-shots), toggled from the HUD.
 let sfxMuted = false;
+
+/** Read by oneshots.ts, which shares this switch: one mute setting covers every
+ *  sound the game makes, synthesised or sampled. */
+export function sfxIsMuted(): boolean {
+  return sfxMuted;
+}
+
 export function setSfxMuted(muted: boolean): void {
   sfxMuted = muted;
 }
@@ -105,85 +112,4 @@ export function createSfx(): Sfx {
       paused = p;
     },
   };
-}
-
-// ---------------------------------------------------------------------------
-// One-shot event sounds: pre-recorded .ogg files (button clicks, wall hits, lap
-// results), decoded once and cached, played on their own AudioContext.
-// ---------------------------------------------------------------------------
-
-const ONE_SHOT_GAIN = 0.7; // volume of the event sounds (0..1)
-
-// Semantic name -> file. Drop a new .ogg in public/music and add it here.
-// Relative paths (no leading slash) so they resolve against index.html on the
-// CrazyGames subpath, not the domain root.
-const SOUND_URLS = {
-  button: 'music/drop_004.mp3', // any button press
-  hover: 'music/bong_001.mp3', // any button hover
-  wall: 'music/impactGlass_medium_004.mp3', // hitting a wall (once per hit)
-  newBest: 'music/confirmation_002.mp3', // finished a lap beating the previous best
-  lapFail: 'music/error_004.mp3', // finished a lap without beating it
-} as const;
-export type SoundName = keyof typeof SOUND_URLS;
-
-let oneShotCtx: AudioContext | null = null;
-const buffers = new Map<SoundName, AudioBuffer>();
-
-function ensureCtx(): AudioContext {
-  if (!oneShotCtx) oneShotCtx = new AudioContext();
-  return oneShotCtx;
-}
-
-// Decode every sound up front (so the first play has no delay) and wire the
-// global button-click sound. Safe to call on any page; only acts once.
-let installed = false;
-export function installEventSfx(): void {
-  if (installed) return;
-  installed = true;
-  const ctx = ensureCtx();
-  for (const name of Object.keys(SOUND_URLS) as SoundName[]) {
-    void fetch(SOUND_URLS[name])
-      .then((r) => r.arrayBuffer())
-      .then((b) => ctx.decodeAudioData(b))
-      .then((buf) => buffers.set(name, buf))
-      .catch(() => {}); // a missing/undecodable file just stays silent
-  }
-  // Browsers start the context suspended; resume on the first gesture.
-  const unlock = () => {
-    if (ctx.state === 'suspended') void ctx.resume();
-    window.removeEventListener('pointerdown', unlock);
-    window.removeEventListener('keydown', unlock);
-  };
-  window.addEventListener('pointerdown', unlock);
-  window.addEventListener('keydown', unlock);
-  // Any button press plays the drop sound. pointerdown (not click) so it fires
-  // before a button that navigates away - e.g. a track tile - unloads the page.
-  document.addEventListener('pointerdown', (e) => {
-    if (e.target instanceof Element && e.target.closest('button')) playSound('button');
-  });
-  // Hover sounds should only fire when the pointer enters a button, not when it
-  // moves between descendants inside the same button.
-  document.addEventListener('pointerover', (e) => {
-    if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
-    if (!(e.target instanceof Element)) return;
-    const button = e.target.closest('button');
-    if (!button) return;
-    if (e.relatedTarget instanceof Node && button.contains(e.relatedTarget)) return;
-    playSound('hover');
-  });
-}
-
-// Play a one-shot now (a fresh source each time, so rapid repeats overlap).
-export function playSound(name: SoundName): void {
-  if (sfxMuted) return;
-  const ctx = ensureCtx();
-  if (ctx.state === 'suspended') void ctx.resume();
-  const buffer = buffers.get(name);
-  if (!buffer) return; // not decoded yet (or failed to) - skip rather than stutter
-  const src = ctx.createBufferSource();
-  src.buffer = buffer;
-  const gain = ctx.createGain();
-  gain.gain.value = ONE_SHOT_GAIN;
-  src.connect(gain).connect(ctx.destination);
-  src.start();
 }

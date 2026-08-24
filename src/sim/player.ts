@@ -46,6 +46,13 @@ import {
   DRIFT_HELD_GRIP_SCALE,
   DRIFT_MAX_SLIP_DEG,
   DRIFT_SLIP_RECOVERY,
+  DRIFT_SETTLE_FLOOR,
+  DRIFT_BOOST_MIN_HOLD,
+  DRIFT_BOOST_MIN_WORK,
+  DRIFT_BOOST_PER_WORK,
+  DRIFT_BOOST_MAX_S,
+  DRIFT_BOOST_ACCEL,
+  DRIFT_BOOST_HOLD_MIN_SPEED,
   SLOPE_FORCE,
   WALL_IMPACT_FRICTION,
   WALL_GRIND_FRICTION,
@@ -78,6 +85,12 @@ export type PlayerState = {
   isSliding: boolean;
   driftCharge: number;
   driftKickArmed: number;
+  // Seconds of committed sliding banked during the drift being held right now,
+  // and the seconds of boost it bought when it ended. See constants.ts.
+  driftWork: number;
+  /** Seconds the button has been down this press - the commitment gate. */
+  driftHeld: number;
+  boost: number;
   // Wall contact from last step. The impact cost fires only on the first
   // frame of a contact, and grip is told not to push into a touched wall.
   touchingWall: boolean;
@@ -104,6 +117,9 @@ export function createPlayerState(start: Start): PlayerState {
     isSliding: false,
     driftCharge: 0,
     driftKickArmed: 0,
+    driftWork: 0,
+    driftHeld: 0,
+    boost: 0,
     touchingWall: false,
     wallNx: 0,
     wallNz: 0,
@@ -129,6 +145,9 @@ export function resetPlayerState(state: PlayerState, start: Start) {
   state.isSliding = false;
   state.driftCharge = 0;
   state.driftKickArmed = 0;
+  state.driftWork = 0;
+  state.driftHeld = 0;
+  state.boost = 0;
   state.touchingWall = false;
   state.wallNx = 0;
   state.wallNz = 0;
@@ -185,6 +204,68 @@ function capSlip(vForward: number, vLateral: number): [number, number] {
   return [(vForward < 0 ? -1 : 1) * Math.sqrt(Math.max(0, keep)), Math.sign(vLateral) * maxLateral];
 }
 
+// The drift's steering bonus, damped by how sideways the cube already is: full
+// at turn-in, down to DRIFT_SETTLE_FLOOR of it at the slip cap. This is the
+// auto-counter-steer - see constants.ts for why it is not optional.
+function driftYawScale(drift: number, slipDeg: number): number {
+  const settle = 1 - Math.min(1, Math.max(0, slipDeg / DRIFT_MAX_SLIP_DEG));
+  const eased = drift * (DRIFT_SETTLE_FLOOR + (1 - DRIFT_SETTLE_FLOOR) * settle);
+  return lerp(1, DRIFT_ROTATION_MULTIPLIER, eased);
+}
+
+// What a finished drift is worth, in seconds of boost. Below the threshold it is
+// worth nothing at all rather than a little - a mechanic that pays out for every
+// twitch teaches players to twitch. Exported so the HUD gauge can read the reward
+// the CURRENT drift has earned so far - max(boost, boostEarned(...)) fills the bar
+// mid-drift and then lets it drain as `boost` is spent.
+export function boostEarned(held: number, work: number): number {
+  if (held < DRIFT_BOOST_MIN_HOLD || work < DRIFT_BOOST_MIN_WORK) return 0;
+  return Math.min(DRIFT_BOOST_MAX_S, work * DRIFT_BOOST_PER_WORK);
+}
+
+// Opens the tab on a new drift and settles it on release. The reward is KEPT,
+// not summed, when one drift ends while a previous boost is still running -
+// otherwise a rhythm of short drifts stacks into permanent thrust.
+function bankDrift(
+  state: PlayerState,
+  held: boolean,
+  justPressed: boolean,
+  justReleased: boolean,
+  dt: number
+): void {
+  if (justPressed) {
+    state.driftWork = 0;
+    state.driftHeld = 0;
+  }
+  if (held) state.driftHeld += dt;
+  if (!justReleased) return;
+  state.boost = Math.max(state.boost, boostEarned(state.driftHeld, state.driftWork));
+}
+
+// Spends a running boost. It is tire grip returning, so it sits beside the slope
+// push and outside the grip budget - and it only ever pushes FORWARD, so it can
+// never help a spin along.
+//
+// BANKED UNTIL THE CUBE HOOKS UP. The reward is awarded the instant the button
+// comes up, but the cube is still sideways then - so spending it there put the
+// push into a slide that had not finished, drained the bar while nothing visibly
+// happened, and on a small reward was over before the slide was. That is why the
+// smallest drifts appeared to earn no contrail at all: render/contrail.ts starts
+// its mist at exactly this moment (boost running, no longer sliding), and by the
+// time it arrived there was no boost left to shed.
+//
+// Held instead, so the whole reward is spent on the exit: the bar sits full while
+// the cube straightens, then drains as the mist flows and the push arrives. One
+// moment instead of two, and the small ones survive to be seen.
+function spendBoost(state: PlayerState, vForward: number, dt: number, speed: number): number {
+  if (state.boost <= 0) return vForward;
+  // Waiting for the exit - but only while there is one coming. See the speed
+  // floor in constants.ts.
+  if (state.isSliding && speed >= DRIFT_BOOST_HOLD_MIN_SPEED) return vForward;
+  state.boost = Math.max(0, state.boost - dt);
+  return vForward > 0 ? vForward + DRIFT_BOOST_ACCEL * dt : vForward;
+}
+
 // Advances the simulation by exactly dt seconds (always PHYSICS_TIMESTEP).
 export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: MoveInput, dt: number) {
   snapPlayerPrev(state);
@@ -195,24 +276,25 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // How much drift is live, 0..1. Everything below scales by this rather than
   // by the button, so nothing outlives the input by more than the bleed.
   const driftJustPressed = moveInput.drift && !state.wasDrifting;
+  const driftJustReleased = !moveInput.drift && state.wasDrifting;
   state.wasDrifting = moveInput.drift;
+  bankDrift(state, moveInput.drift, driftJustPressed, driftJustReleased, dt);
   state.driftCharge = driftChargeAfter(state.driftCharge, moveInput.drift, driftJustPressed, dt);
   const drift = state.driftCharge;
 
   // --- 1. Steering rotates the heading -----------------------------------
-  // Authority fades to zero at a standstill (can't pivot in place), drift
-  // steers harder, and being off the throttle steers harder too (lift-off
-  // oversteer).
+  // Authority fades to zero at a standstill, drift steers harder (damped by how
+  // sideways it already is), and lifting off steers harder still. Steering
+  // inverts while actually travelling backwards, measured against the CURRENT
+  // heading - the basis below is built after the rotation and cannot be reused.
   const turnAuthority = Math.min(speed / TURN_RAMP_SPEED, 1);
+  const vForwardNow = state.vx * -Math.sin(state.heading) + state.vz * -Math.cos(state.heading);
+  const vLateralNow = state.vx * Math.cos(state.heading) + state.vz * -Math.sin(state.heading);
+  const slipNow = Math.atan2(Math.abs(vLateralNow), Math.abs(vForwardNow)) * (180 / Math.PI);
   const rotationSpeed =
     ROTATION_SPEED *
-    lerp(1, DRIFT_ROTATION_MULTIPLIER, drift) *
+    driftYawScale(drift, slipNow) *
     (moveInput.forward <= 0 ? COAST_ROTATION_MULTIPLIER : 1);
-  // Steering inverts while actually travelling backwards, so "steer right"
-  // swings the cube the same way it would if you were looking over your
-  // shoulder. Measured against the CURRENT heading - the basis below is
-  // deliberately built after the rotation, so it can't be reused here.
-  const vForwardNow = state.vx * -Math.sin(state.heading) + state.vz * -Math.cos(state.heading);
   const steerSign = vForwardNow < -REVERSE_STEER_MIN_SPEED ? -1 : 1;
   state.heading += steerSign * moveInput.turn * rotationSpeed * turnAuthority * dt;
 
@@ -276,6 +358,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // kick itself; spent, it is back at 10, so the trail also cannot snap to
   // "gripped" while the cube is still visibly sideways.
   state.isSliding = slipDeg > slipPeakDeg;
+  if (drift > 0 && state.isSliding) state.driftWork += dt * drift;
 
   // --- 4. The shared grip budget ------------------------------------------
   // Holding a curve costs grip like real cornering force (speed² × turn
@@ -326,6 +409,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // --- 5. Slopes and drag -------------------------------------------------
   // Slope push is gravity, not tire force - it ignores the grip budget.
   vForward += slopeAccel * dt;
+  vForward = spendBoost(state, vForward, dt, speed);
 
   // Sideways speed always decays. Forward speed is untouched while
   // powering (the MAX_SPEED fade governs it), brakes hard at FRICTION,

@@ -63,18 +63,34 @@ const FRAGMENT_SHADER = `
     // constants so a second world can burn where this one glows - the SHAPE of
     // the aurora is the thing worth keeping across both, not its colour.
     float hue = clamp(h * 1.5 + c2 * 0.5, 0.0, 1.0);
-    vec3 aurora = mix(uLow, uMid, smoothstep(0.0, 0.5, hue));
+    // HEAT BURNS THE CLOUDS, NOT THE SKY BEHIND THEM. Only the low and mid stops
+    // - the sand-coloured banks along the horizon - are pushed toward red as the
+    // laps mount. The violet at the top is the note held over from the time
+    // trial and it has to stay exactly where it started, or the whole dome
+    // drifts pink and the world stops being the same place under worse weather.
+    // DARK blood red, not a bright one. Heat should close the sky in, and a hot
+    // target near full brightness did the opposite: the clouds got redder AND
+    // lighter together, so late laps read as the weather clearing.
+    vec3 hot = vec3(0.42, 0.02, 0.01);
+    vec3 low = mix(uLow, hot, uHeat * 0.95);
+    vec3 mid = mix(uMid, hot, uHeat * 0.95);
+    vec3 aurora = mix(low, mid, smoothstep(0.0, 0.5, hue));
     aurora = mix(aurora, uHigh, smoothstep(0.5, 1.0, hue));
-    // Heat collapses the whole gradient toward one red and burns it brighter.
-    // Every stop converges, so the sky loses its variety as it gets hotter -
-    // which is the point: late laps should feel like one flat furnace, not a
-    // prettier version of lap one.
-    aurora = mix(aurora, vec3(1.0, 0.05, 0.02), uHeat * 0.85);
+    // How much of this fragment is cloud rather than high sky - the weight that
+    // keeps the extra burn off the violet as well as the extra red.
+    float lowness = 1.0 - smoothstep(0.5, 1.0, hue);
 
-    // The base sky warms too, or the curtains burn over a cold dome and read as
-    // pasted on rather than as the same air getting hotter.
-    sky = mix(sky, sky + vec3(0.16, 0.015, 0.0), uHeat);
-    gl_FragColor = vec4(sky + aurora * curtain * 1.5 * uBoost * (1.0 + uHeat * 0.9), 1.0);
+    // The base dome goes with them, MULTIPLIED rather than added: scaling green
+    // and blue away leaves red standing while the whole band gets darker, which
+    // is warmer and heavier at once. Adding red instead only ever lightens.
+    // Weighted off the horizon, so the zenith stays the near-black the violet
+    // needs to sit against.
+    float lowSky = 1.0 - clamp(h, 0.0, 1.0);
+    sky = mix(sky, sky * vec3(1.12, 0.4, 0.36), uHeat * lowSky);
+    // ...and the curtains DIM as they redden. A furnace at the end of a long run
+    // should feel like the air is closing in, not like the sun coming out.
+    float burn = 1.0 - uHeat * 0.45 * lowness;
+    gl_FragColor = vec4(sky + aurora * curtain * 1.5 * uBoost * burn, 1.0);
   }
 `;
 

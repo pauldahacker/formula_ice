@@ -38,6 +38,18 @@ export const TERRAIN_STYLE = {
   heightContrast: 0.9, // how much brighter high ground is than low ground
   grain: 10, // per-pixel speckle strength (0 = perfectly clean)
   textureUpscale: 4, // final texture = gridSize x this, softened + grained
+  // Where the bake stops climbing: everything up to `knee` passes through, above
+  // it the value eases onto `ceiling` instead of clipping (terrainbake.ts).
+  //
+  // 210 keeps a NEUTRAL landscape under the bloom pass's threshold. It is a
+  // per-world number because the two measure different things: the ceiling looks
+  // at the brightest CHANNEL, bloom at LUMINANCE, and on a saturated palette those
+  // are far apart - sand at (232,163,74) has a red channel that would blow past
+  // 210 while its luminance is 0.44 against a threshold of 0.7. A blue-grey ice
+  // hill has r, g and b within a few values of each other, so for it the two
+  // agree and 210 is right.
+  knee: 150,
+  ceiling: 210,
 
   // --- How the land meets the road ---
   shoulder: 3, // flat strip beside the road, world units

@@ -1,3 +1,4 @@
+// lint-exempt:size one job - the numbers the game FEELS like - and two thirds of it is the measurement behind them; split by section and the numbers read together end up apart.
 // Every gameplay number in one place. Each constant says what happens when
 // you raise it. Values are in world units (the cube is 1 unit wide) and
 // seconds unless noted.
@@ -39,9 +40,8 @@ export const TURN_RAMP_SPEED = 5;
 // keeps the flip to deliberate reversing. Below TURN_RAMP_SPEED anyway, so
 // turn authority is still ramping in when it engages.
 export const REVERSE_STEER_MIN_SPEED = 2;
-// Steering is this much stronger while off the throttle. Lifting off mid-
-// corner turns the nose in more eagerly (like a real car's lift-off
-// oversteer). 1 = no effect.
+// Steering is this much stronger while off the throttle - lifting off mid-corner
+// turns the nose in more eagerly, like a real car's lift-off oversteer.
 export const COAST_ROTATION_MULTIPLIER = 1.4;
 
 // --- Grip ----------------------------------------------------------------
@@ -100,17 +100,12 @@ export const DRIFT_SLIP_PEAK_SCALE = 0.35;
 // second. Because the bleed starts from wherever the build got to, the length
 // of a drift is the length of the press.
 //
-// WHAT THIS REPLACED: a boolean that latched on the kick and sustained itself
-// while slip stayed above SLIP_PEAK_DEG * DRIFT_SLIP_PEAK_SCALE - while holding
-// the grip peak down at exactly that value. The condition kept its own cause
-// alive, so drift length had nothing to do with press length. Measured on the
-// shipped build, a 0.15s tap slid for 0.79s and a 2s hold for 0.22s: the less
-// you asked for, the more you got, which is how a mechanic comes to feel like
-// something that happens TO you.
-//
-// The build is deliberately slower than a normal press, so press length is
-// still being measured when you let go, and the bleed is short so the drift
-// ends with the button rather than a second later.
+// WHAT THIS REPLACED: a boolean that latched on the kick and kept its own
+// condition true, so drift length had nothing to do with press length - measured
+// on the shipped build, a 0.15s tap slid for 0.79s and a 2s hold for 0.22s. The
+// less you asked for, the more you got. The build is deliberately slower than a
+// normal press so press length is still being measured when you let go, and the
+// bleed is short so the drift ends with the button.
 export const DRIFT_CHARGE_TIME = 0.9;
 export const DRIFT_RELEASE_TIME = 0.35;
 // A press is worth at least this much charge on the frame it lands, however
@@ -122,6 +117,56 @@ export const DRIFT_TAP_CHARGE = 0.45;
 // cancel the slide in a fraction of a second no matter how long you hold the
 // key. Lower = the slide holds longer; 1 = holding the key does nothing.
 export const DRIFT_HELD_GRIP_SCALE = 0.12;
+// --- The reward for a drift ------------------------------------------------
+// A drift COSTS speed - measured, a held one settles around 32 m/s where the
+// gripping line reaches 70. Fair on a hairpin, bad everywhere else, which is why
+// drifting read as a handicap. The boost pays it back on the way out, so a drift
+// is an investment not a toll - and firing on RELEASE rewards knowing when to
+// let go.
+//
+// EARNED BY COMMITTED SLIDING, not by pressing the button - see the two gates
+// below. Without them the optimal line is tapping drift the whole way down every
+// straight, which is the classic way this mechanic breaks.
+// TWO gates, checking different things. HOLD is the commitment: a shorter drift
+// earns nothing however well it went, so the boost stays something you go for.
+// WORK is the honesty check - charge actually spent sliding - so a flick down a
+// straight cannot pay. There was no duration test at first and it paid out for
+// drifts far shorter than intended; Paul's call to put a real floor back.
+export const DRIFT_BOOST_MIN_HOLD = 0.4;
+export const DRIFT_BOOST_MIN_WORK = 0.1; // seconds of real sliding before anything is owed
+// Seconds of boost per second of sliding, i.e. the rate the bar fills. Was 1.9,
+// which hit the ceiling after 0.42s of sliding - the whole span from the smallest
+// paying drift to the biggest worth doing was 0.32s. 0.65 puts the ceiling 1.23s
+// out, a window the player can feel. MAX_S unchanged: a maxed drift is worth what
+// it was.
+export const DRIFT_BOOST_PER_WORK = 0.65;
+export const DRIFT_BOOST_MAX_S = 0.8;
+// Extra forward acceleration while it runs, in m/s^2, outside the grip budget -
+// the tires hooking up again, not the engine. The point is to make the trade
+// even on a corner that suits it, NOT to make drifting faster than gripping
+// everywhere. Raise it and drift stops being a choice.
+// Below this, a "slide" is a spin or a wall scrape rather than a drift with an
+// exit coming - so a banked boost is spent there instead of waiting for a hook-up
+// that is not going to happen. Without it the hold in spendBoost never released:
+// slip angle is atan2(lateral, forward), which stays large when both are tiny, so
+// a cube stopped sideways reads as sliding forever and carried its reward until
+// the player drove off - handing them a shove earned by a drift ten seconds ago.
+export const DRIFT_BOOST_HOLD_MIN_SPEED = 8;
+export const DRIFT_BOOST_ACCEL = 20;
+
+// How much of the drift's extra steering survives at full slip. THE GAME
+// COUNTER-STEERS FOR YOU, and this is how hard it does it.
+//
+// Holding into a corner on full drift used to rotate the nose 200 degrees in two
+// seconds, straight past the exit; tapping the other way fixed it and was worth
+// 10 m/s. A keyboard player does that without touching the throttle. A touch
+// player cannot - the joystick is throttle AND steering on one stick, so
+// counter-steering there costs the gas. That made a technique into a platform
+// tax on the 44% of players who are on touch. Now the bonus fades as the slide
+// deepens and holding one direction settles instead of spinning: counter-steer
+// still helps, it is no longer the difference between making the corner or not.
+export const DRIFT_SETTLE_FLOOR = 0.3;
+
 // Deepest slip a held drift is allowed to reach, in degrees. Keyboard steering
 // is all-or-nothing, so without this cap holding drift through a corner spins
 // the cube to a stop. Higher = wilder angles allowed (and easier to spin).

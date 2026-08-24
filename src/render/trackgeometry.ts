@@ -2,7 +2,9 @@
 // here is consulted by the physics, which works from TrackSamples directly.
 //
 // buildRoadGeometry writes each sample's arcLength into uv.y, which is what lets
-// a shader colour the ribbon by distance along the track.
+// a shader colour the ribbon by distance along the track. In the GAME that uv is
+// then overwritten (world.ts) with the landscape's top-down projection, so the
+// road samples the terrain texture; the editor preview keeps the arcLength one.
 import * as THREE from 'three';
 import type { PathView } from '../sim/tracktypes';
 import { computeEdgeLine } from '../sim/trackedges';
@@ -54,7 +56,8 @@ export function buildBarrierGeometry(
   view: PathView,
   side: -1 | 1,
   halfWidth: number,
-  height: number
+  height: number,
+  rail: { hollow: number; crest: number } = { hollow: 0x3c65d1, crest: 0x6dacea }
 ): THREE.BufferGeometry {
   const { samples, closedLoop } = view;
   const n = samples.length;
@@ -62,12 +65,14 @@ export function buildBarrierGeometry(
   const ring = RADIAL + 1;
   const edge = computeEdgeLine(view, side).points;
 
-  // Baked crystal gradient (like the player cube): deep frozen blue in the
-  // hollows at the base, frosted near-white on the crest, speckled by noise for
-  // a crystalline rather than a smooth vertical fade. Shows only if the
-  // material has vertexColors on (the game's does; the editor's ignores it).
-  const hollow = new THREE.Color(0x3c65d1);
-  const crystal = new THREE.Color(0x6dacea);
+  // Baked gradient (like the player cube): dark in the hollows at the base,
+  // bright on the crest, speckled by noise for a crystalline rather than a
+  // smooth vertical fade. The two colours come from the palette, so the same
+  // rail is frozen crystal in one world and cooling ember in the other. Shows
+  // only if the material has vertexColors on (the game's does; the editor's
+  // ignores it, which is why there are defaults).
+  const hollow = new THREE.Color(rail.hollow);
+  const crystal = new THREE.Color(rail.crest);
   const vColor = new THREE.Color();
 
   const up = new THREE.Vector3();

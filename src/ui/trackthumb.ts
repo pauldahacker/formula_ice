@@ -48,10 +48,32 @@ const THUMB_BLOCK = 2;
 // all; above ~40 there is no visible pixelation left to pay for.
 const THUMB_MIN = 16;
 const THUMB_MAX = 40;
-// Matches .track-thumb .tov-road in style.css. Duplicated rather than read back
-// off the DOM: a getComputedStyle per tile to fetch one constant is not worth the
-// layout it would force.
-const THUMB_INK = '#0c2c3a';
+// Matches .track-thumb .tov-road in style.css, which is var(--btn-ink) - so this
+// has to follow the theme too, or the circuit is drawn in the ice ink whatever
+// world it is standing in (2.84:1 on the ember face, against 6.55 on ice).
+// Read ONCE off the BODY rather than per tile: the value is a theme constant, the
+// theme is set before the landing page builds, and a getComputedStyle per tile is
+// what the fixed string was avoiding.
+// Body, not documentElement - the ember values live on body.survival-mode and
+// only the ice ones are on :root, so reading the root hands back the ice ink in
+// both modes, which is the bug this function exists to fix.
+// Falls back to the ice ink if the property is missing, which is what it always was.
+// Cached, and KEYED ON THE THEME: the home page's mode toggle rebuilds the tiles
+// in place, so a value cached on first paint outlives the world it was read from -
+// which showed as ember-brown circuits on ice-blue tiles the moment anyone
+// switched back. A classList check per paint is free; the getComputedStyle behind
+// it runs once per theme, which is what the fixed string was avoiding.
+let inkCache: string | null = null;
+let inkWasEmber: boolean | null = null;
+
+function thumbInk(): string {
+  const ember = document.body.classList.contains('survival-mode');
+  if (inkCache === null || inkWasEmber !== ember) {
+    inkWasEmber = ember;
+    inkCache = getComputedStyle(document.body).getPropertyValue('--btn-ink').trim() || '#0c2c3a';
+  }
+  return inkCache;
+}
 
 // Draws the circuit into `mapEl` and keeps it drawn at the right resolution.
 //
@@ -77,7 +99,7 @@ export function drawPreview(mapEl: HTMLElement, proj: TrackProjection): void {
     // Projection space is proj.w x proj.h; squeeze it into the pixel grid, so
     // every length below is in projection units and scales with it.
     ctx.setTransform(px / proj.w, 0, 0, px / proj.h, 0, 0);
-    ctx.strokeStyle = THUMB_INK;
+    ctx.strokeStyle = thumbInk();
     // Round joins for the same reason the SVG used them: a hairpin drawn with
     // mitres grows a spike.
     ctx.lineJoin = 'round';

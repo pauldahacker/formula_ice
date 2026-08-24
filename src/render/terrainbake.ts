@@ -20,18 +20,17 @@ function mulberry32(seed: number): () => number {
 // slope, light it against the sun direction, tint by altitude, then upscale
 // with a soft blur and per-pixel grain - the three.js terrain example's
 // recipe, with the numbers exposed in TERRAIN_STYLE.
-// Everything up to KNEE passes through untouched; above it the value eases onto
-// CEIL instead of clipping. CEIL sits just under the bloom pass's threshold once
-// sRGB is decoded to linear, so terrain stays crisp and the glow keeps belonging
-// to the ice rails and frost.
-const TERRAIN_KNEE = 150;
-const TERRAIN_CEIL = 210;
+// Everything up to the knee passes through untouched; above it the value eases
+// onto the ceiling instead of clipping. Both live in TERRAIN_STYLE, which says
+// why they are per-world - the short version is that this looks at the brightest
+// channel and the bloom pass looks at luminance.
 
 // Returns the factor to multiply a colour by, given its brightest channel.
 function softCeiling(peak: number): number {
-  if (peak <= TERRAIN_KNEE) return 1;
-  const span = TERRAIN_CEIL - TERRAIN_KNEE;
-  const eased = TERRAIN_KNEE + span * (1 - Math.exp(-(peak - TERRAIN_KNEE) / span));
+  const { knee, ceiling } = TERRAIN_STYLE;
+  if (peak <= knee) return 1;
+  const span = ceiling - knee;
+  const eased = knee + span * (1 - Math.exp(-(peak - knee) / span));
   return eased / peak;
 }
 

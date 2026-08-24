@@ -7,11 +7,39 @@
 import type { SurvivalState } from '../sim/survival';
 import type { SurvivalBest } from '../data/survivalrecords';
 import { createPanic } from './survivalpanic';
+import { createSurvivalResult } from './survivalresult';
+import type { TrackDef } from '../data/tracks';
+import { lapReached } from '../data/survivalmedals';
+import type { SurvivalTargets } from '../data/survivalmedals';
+
+// Fixed on-screen height of the boost bar, in px. Small - it is an object stuck
+// to the cube, not a column. Shared with the .sv-boost height in style.css.
+const BOOST_BAR_H = 64;
 
 export type SurvivalHud = {
   update(s: SurvivalState): void;
-  showResult(s: SurvivalState, best: SurvivalBest, isBest: boolean, onRetry: () => void): void;
+  /** The drift-boost bar, glued to the cube each frame. `x`/`yCenter` are the
+   *  cube's screen position (px); `frac` is 0..1 of full boost; `show` hides it
+   *  when off-screen or the run is over. */
+  setBoostBar(x: number, yCenter: number, frac: number, show: boolean): void;
+  /** The run is over. Drops the live warnings - see endRun() below. */
+  endRun(): void;
+  /** The start-line board. Empty html hides it. */
+  setBoard(html: string): void;
+  /** `prev` is the best BEFORE this run - the screen is a comparison against it. */
+  showResult(
+    s: SurvivalState,
+    prev: SurvivalBest,
+    isBest: boolean,
+    onRetry: () => void,
+    onHome: () => void
+  ): void;
+  /** The map offered after a run. Same tile the time-trial result uses, so the
+   *  way out of a track is the same object in both modes. */
+  setNextTrack(track: TrackDef, onGo: () => void): void;
   hide(): void;
+  setStanding(rank: number, total: number, from: number | null): void;
+  setResultBoard(html: string, from: number | null, to: number): void;
 };
 
 // The bar's colour, ice at full and fire at empty.
@@ -30,74 +58,88 @@ function mix(a: number[], b: number[], t: number): string {
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 }
 
-export function createSurvivalHud(): SurvivalHud {
+export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud {
   const root = document.createElement('div');
   root.className = 'sv';
   root.innerHTML =
     // Distance is the score, so it gets the big number where the lap clock used
     // to be.
     `<div class="sv-dist"><b>0</b><span>metres</span></div>` +
+    // The lap, TWICE, doing two jobs. This one is the running readout: which lap
+    // you are on, for the whole run, in the one corner nothing else claims
+    // mid-run. The other is a banner at the bottom of the callout column (ui.ts)
+    // that announces a CHANGE and fades - the same split time trial draws between
+    // its lap-delta plate and its clock.
+    // The corner rather than under the distance, because the callout column is
+    // centred and hangs from y92, and "grab the snowflakes to refreeze" printed
+    // straight through anything parked there.
+    `<div class="sv-lap">Lap 1</div>` +
+    // The board, at the start line only. Same frame and same rows as the menu's,
+    // because it is the same question asked in the same words - who has gone
+    // furthest here - and a second look for it would be a second thing to learn.
+    `<div class="leaderboard sv-board hidden"></div>` +
     // No flake counter. It sat where the gap to Professor Ice used to, and it
     // was answering a question the road already answers - the flakes are
     // visible objects up ahead, so a number saying how many are left is a
     // second, worse copy of something you can just look at.
     //
-    // The ladder has to be visible or the run just feels arbitrarily unfair.
-    `<div class="sv-lap"><b>LAP 1</b><span class="sv-pace"></span></div>` +
+    // No lap/pace line either: it lived in the top-left corner, which is where
+    // the pause button already is, so it spent the whole run underneath one.
+    //
     // Melting is constant, so the ice left is the thing being managed. A thick
     // named column up the left edge: draining downward reads as the cube
     // shrinking, which draining sideways never did.
     `<div class="sv-ice"><span class="sv-ice-name">Size</span>` +
     `<div class="sv-ice-track"><div class="sv-ice-fill"></div></div>` +
     `<span class="sv-rate"></span></div>` +
+    // The drift-boost bar - a small green fill stuck to the cube's right side,
+    // positioned every frame from main.ts (setBoostBar). No label: it sits ON the
+    // cube, so what it belongs to is never in question.
+    `<div class="sv-boost hidden"><div class="sv-boost-fill"></div></div>` +
     // The last-moments red. Fades in over the final quarter of the cube rather
     // than snapping on at a threshold: a wash that ARRIVES is a warning you can
     // act on, one that appears is a jump scare you can only flinch at.
     `<div class="sv-panic"></div>` +
-    // Laps read as levels, so the result leads with the lap and puts the
-    // distance under it as the tiebreak it is.
-    `<div class="sv-result"><h2>Melted</h2><p class="sv-result-lap"></p><p></p>` +
-    `<button class="ice-btn pause-action sv-retry">Try again</button></div>`;
+    `<div class="sv-result"></div>`;
   document.body.appendChild(root);
 
   const distEl = root.querySelector('.sv-dist b') as HTMLElement;
+  const lapEl = root.querySelector('.sv-lap') as HTMLElement;
+  const boardEl = root.querySelector('.sv-board') as HTMLElement;
   const iceFill = root.querySelector('.sv-ice-fill') as HTMLElement;
+  const boostEl = root.querySelector('.sv-boost') as HTMLElement;
+  const boostFill = root.querySelector('.sv-boost-fill') as HTMLElement;
   const panicEl = root.querySelector('.sv-panic') as HTMLElement;
   const rateEl = root.querySelector('.sv-rate') as HTMLElement;
-  const lapEl = root.querySelector('.sv-lap b') as HTMLElement;
-  const paceEl = root.querySelector('.sv-pace') as HTMLElement;
-  const resultEl = root.querySelector('.sv-result') as HTMLElement;
-  const resultLap = resultEl.querySelector('.sv-result-lap') as HTMLElement;
-  const resultP = resultEl.querySelector('p:not(.sv-result-lap)') as HTMLElement;
-  const retryEl = root.querySelector('.sv-retry') as HTMLButtonElement;
   const panic = createPanic(root, panicEl);
-
-  // Any key, any tap. A survival run is half a minute, so the restart loop IS
-  // the mode and a button is one more target to find before you can play again.
-  //
-  // ARMED LATE AND DEAF TO AUTO-REPEAT, both for the same reason: you were
-  // almost certainly still holding the accelerator at the moment you melted.
-  // Held keys arrive as repeats, which are ignored, so the screen you just
-  // earned survives long enough to be read and a FRESH press skips it.
-  const RETRY_ARM_MS = 600;
-  let armAt = 0;
-  let pending: (() => void) | null = null;
-
-  function fire(e?: Event) {
-    if (e instanceof KeyboardEvent && e.repeat) return;
-    if (performance.now() < armAt) return;
-    const go = pending;
-    disarm();
-    go?.();
-  }
-
-  function disarm() {
-    pending = null;
-    removeEventListener('keydown', fire);
-    removeEventListener('pointerdown', fire);
-  }
+  // The end-of-run panel is its own module and mounts itself into this layer -
+  // see survivalresult.ts. The three methods below are pass-throughs so callers
+  // still see one survival HUD.
+  const result = createSurvivalResult(root, targets);
 
   return {
+    setBoard(html) {
+      boardEl.innerHTML = html;
+      boardEl.classList.toggle('hidden', html === '');
+    },
+    setBoostBar(x, yCenter, frac, show) {
+      boostEl.classList.toggle('hidden', !show);
+      if (!show) return;
+      // yCenter is the cube's screen centre; the bar hangs half its height above it.
+      boostEl.style.transform = `translate3d(${x}px, ${yCenter - BOOST_BAR_H / 2}px, 0)`;
+      boostFill.style.height = (frac * 100).toFixed(1) + '%';
+    },
+    endRun() {
+      // THE PANIC IS A WARNING, and the thing it warns about has happened. It is
+      // painted from update(), update() only runs while a run is live, so the red
+      // simply stayed where the last frame left it - at full melt, over the medal
+      // celebration and the result screen both, which is the one moment the game
+      // is asking to be read rather than reacted to.
+      // The bar and the distance are NOT cleared: those are the run's final
+      // numbers and still true. Only the alarm stops.
+      panic.update(0);
+      root.classList.remove('melting');
+    },
     update(s) {
       distEl.textContent = String(Math.round(s.metres));
       const left = (1 - s.melt) * 100;
@@ -109,37 +151,19 @@ export function createSurvivalHud(): SurvivalHud {
       iceFill.style.background =
         `linear-gradient(to top, ${mix(ICE_STOPS[0], FIRE_STOPS[0], warmth)}, ` +
         `${mix(ICE_STOPS[1], FIRE_STOPS[1], warmth)})`;
-      // The bar says how much; the number under it says how much precisely. The
-      // melt SPEED lives with the lap instead, because that is the ladder rather
-      // than the resource - printing it in both places just read as two meters.
+      // The bar says how much; the number under it says how much precisely.
       rateEl.textContent = Math.round(left) + '%';
+      const lap = `Lap ${lapReached(s.lap)}`;
+      if (lapEl.textContent !== lap) lapEl.textContent = lap;
       // Past two thirds gone the bar starts breathing. warn/hot went with the
       // flake counter - they only ever coloured that number.
       root.classList.toggle('melting', s.melt > 0.62);
       panic.update(s.melt);
-      lapEl.textContent = 'LAP ' + (s.lap + 1);
-      paceEl.textContent = 'melt ' + s.meltRate.toFixed(2) + '×';
     },
-    showResult(s, best, isBest, onRetry) {
-      resultLap.textContent = `Lap ${s.lap + 1}`;
-      const metres = Math.round(s.metres);
-      resultP.textContent = isBest
-        ? `${metres} metres — new best`
-        : `${metres} metres · best lap ${best.laps + 1}, ${best.metres} m`;
-      resultEl.classList.toggle('best', isBest);
-      resultEl.classList.add('on');
-      pending = onRetry;
-      armAt = performance.now() + RETRY_ARM_MS;
-      addEventListener('keydown', fire);
-      addEventListener('pointerdown', fire);
-      // The button goes through the same latch, so the pointerdown that presses
-      // it cannot also restart - one of the two finds `pending` already spent.
-      retryEl.onclick = () => fire();
-      retryEl.focus();
-    },
-    hide() {
-      disarm();
-      resultEl.classList.remove('on');
-    },
+    showResult: result.show,
+    setNextTrack: result.setNextTrack,
+    hide: result.hide,
+    setStanding: result.setStanding,
+    setResultBoard: result.setBoard,
   };
 }

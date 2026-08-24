@@ -109,7 +109,14 @@ export function createLava(scene: THREE.Scene, size: number, level: number): Lav
           // The reference's second displaced lookup, the one that does the
           // brightening, kept separate from the one that picks the colour.
           float p = texture2D(cloud, warp * 0.70 + off * 1.4 + vec2(time * 0.010, -time * 0.007)).r;
-          p = 0.35 + p * 1.15;
+          // HOW HARD IT BURNS. This was 0.35 + p * 1.15, which drove the red
+          // channel to 3.17 at a peak - past the spill threshold of 2.0, so the
+          // hottest lava went white, and past the bloom pass's 0.7 luminance, so it
+          // glowed as well. A molten sheet that is white and blooming everywhere
+          // has no hot spots left to read; it is just a bright floor. At this range
+          // the peak lands at 1.55 red, which still clips to full red on screen but
+          // never spills and never blooms.
+          p = 0.30 + p * 0.72;
 
           // Follows the reference's STRUCTURE rather than a hand-picked ramp,
           // because that structure is what keeps the hue red.
@@ -126,7 +133,13 @@ export function createLava(scene: THREE.Scene, size: number, level: number): Lav
           // There is no lavatile.jpg here, so the base colour is built from the
           // noise across a narrow RED-DOMINANT band - deep oxblood to orange,
           // never past it. All the brightness comes from the maths below.
-          vec3 base = mix(vec3(0.36, 0.045, 0.012), vec3(0.85, 0.22, 0.025), v);
+          //
+          // The band was (0.36,0.045,0.012) -> (0.85,0.22,0.025), which put even
+          // the COLDEST lava at 1.22 red - above full brightness, so the troughs
+          // were as saturated as the veins and the surface read as one flat sheet.
+          // Dropped here so the range on screen is 0.12 to 1.55 instead of 1.22 to
+          // 3.17: the hollows go back to dark crust and the churn becomes visible.
+          vec3 base = mix(vec3(0.26, 0.032, 0.009), vec3(0.62, 0.16, 0.02), v);
 
           vec3 col = base * (p * 2.0) + (base * base - 0.1);
           // The spill, in the same order and with the same thresholds.

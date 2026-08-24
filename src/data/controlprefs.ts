@@ -19,18 +19,25 @@ function write(key: string, on: boolean): void {
 
 export const autoAccelPref = { get: () => read(AUTO_ACCEL_KEY), set: (on: boolean) => write(AUTO_ACCEL_KEY, on) };
 
-// Whether this player has ever drifted, on any track, in any session. The mid-lap
-// drift hint exists for someone who hasn't found the control yet; once they have,
-// replaying it every lap is noise over the road. Persisted rather than kept per
-// session so a player who learned it on Monday isn't taught it again on Tuesday.
+// Whether this player has ever drifted, on any track, in any session. The hint
+// is for someone who has not found the control; once they have, replaying it is
+// noise over the road. Persisted, so Monday's lesson is not repeated on Tuesday.
 const DRIFTED_KEY = 'webcube.hasDrifted';
 
 export const hasDriftedPref = { get: () => read(DRIFTED_KEY), set: (on: boolean) => write(DRIFTED_KEY, on) };
 
-// Same discipline for pause. Pause is where the full board, the rival picker and
-// the way to another track all live, so a player who never finds it never finds
-// any of them - but it's a convenience, not a mechanic, so the hint waits until
-// they've settled in and then never asks twice.
+// ...and once more for survival, a different lesson. In time trial drift makes
+// you faster and a player who never finds it still finishes laps; in survival it
+// is how you reach a flake parked against the wall, so not finding it is how a
+// run ends. Separate, so a veteran is still told once on their first survival
+// run - and never again.
+const DRIFTED_SURVIVAL_KEY = 'webcube.hasDriftedSurvival';
+
+export const hasDriftedSurvivalPref = { get: () => read(DRIFTED_SURVIVAL_KEY), set: (on: boolean) => write(DRIFTED_SURVIVAL_KEY, on) };
+
+// Same discipline for pause, where the full board, the rival picker and the way
+// to another track all live - a player who never finds it finds none of them.
+// A convenience rather than a mechanic, so it waits, then never asks twice.
 const PAUSED_KEY = 'webcube.hasPaused';
 
 export const hasPausedPref = { get: () => read(PAUSED_KEY), set: (on: boolean) => write(PAUSED_KEY, on) };
@@ -167,9 +174,9 @@ export const keyBindingsPref = {
   },
 };
 
-// Human label for a key code, for the settings rows and the controls hint.
-// Note: shows the PHYSICAL position's QWERTY letter; on AZERTY the cap under
-// the player's finger differs, which is exactly why bindings use codes.
+// Human label for a key code, for the settings rows and the controls hint. Shows
+// the PHYSICAL position's QWERTY letter; on AZERTY the cap under the player's
+// finger differs, which is exactly why bindings use codes.
 export function keyLabel(code: string): string {
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);

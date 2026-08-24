@@ -1,3 +1,5 @@
+import type { SurvivalTargets } from './survivalmedals';
+
 // The playable tracks, shown on the home page. Add an entry per map you author
 // (closed-loop maps in public/maps). Rename freely. Bump `version` whenever a
 // map's shape changes so its leaderboard starts fresh (must match tracks.version
@@ -19,6 +21,32 @@ export type TrackDef = {
   authorTimeMs?: number;
   // `ice` is optional: a track without an author time simply shows three medals.
   medals?: { bronze: number; silver: number; gold: number; ice?: number };
+  // The SURVIVAL ladder, in laps as the HUD displays them (survivalmedals.ts).
+  // Authored, never derived: there is no survival board to read percentiles from,
+  // and playtesting gives a better number than a young board would.
+  //
+  // BRONZE IS THE FIRST LAP THAT ASKS SOMETHING. It was 2 on every track - one
+  // full lap - which is the shape time trial's first medal has (beating Professor
+  // Ice, on every map). Measured in play, one lap is not an achievement here: the
+  // ramp is flat for lap one and MELT_FULL_S is generous enough that a player who
+  // only follows the road completes it. So the SHORT four ask for three, where the
+  // second lap's 1.28x has actually been felt.
+  // The two long maps keep 2, and that is the point of it no longer being
+  // uniform: a lap of Cold Cuts is 2.3x a lap of Try Not To Drift in melt charged,
+  // so its second lap already asks more than a short map's third.
+  //
+  // THE UPPER END IS PINNED TO THE MELT RAMP, not to taste. survival.ts ramps
+  // meltRate by 1.28 per lap and caps it at 4.5, which it reaches on lap 8 - so
+  // from there the run stops getting harder and only gets longer, and a target
+  // above it asks for endurance rather than skill. Nothing goes past 8, tested.
+  //
+  // SILVER AND GOLD ARE PER-TRACK BECAUSE A LAP IS NOT A CONSTANT. Melt is
+  // charged per second (melt += dt / MELT_FULL_S * meltRate), so a lap costs
+  // melt in proportion to how long it takes: against Try Not To Drift's 15.6s,
+  // Icy Corners is 1.08x, Bumpy Slide 1.18x, Snow Splits 2.16x and Cold Cuts
+  // 2.32x. Lap 6 on Cold Cuts is not lap 6 here, and the two long laps carry a
+  // visibly shorter ladder for exactly that reason.
+  survivalMedals?: SurvivalTargets;
 };
 
 // BRONZE IS THE TRAINER TIME. Beating Professor Ice is the first medal, exactly,
@@ -78,6 +106,7 @@ export const TRACKS: TrackDef[] = [
     // trainer 15.600 as driven, 17.600 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 17600, silver: 14000, gold: 13250, ice: 12000 },
+    survivalMedals: { bronze: 3, silver: 4, gold: 6, ice: 7 },
   },
   {
     name: 'Try Not To Drift 2',
@@ -85,6 +114,7 @@ export const TRACKS: TrackDef[] = [
     // trainer 15.809 as driven, 17.809 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 17809, silver: 14750, gold: 13500, ice: 12250 },
+    survivalMedals: { bronze: 3, silver: 4, gold: 6, ice: 7 },
   },
   {
     name: 'Bumpy Slide',
@@ -95,6 +125,7 @@ export const TRACKS: TrackDef[] = [
     // ladder follows by construction.
     trainerEaseMs: 2000,
     medals: { bronze: 20400, silver: 17750, gold: 16250, ice: 14750 },
+    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 6 },
   },
   {
     name: 'Icy Corners',
@@ -102,6 +133,7 @@ export const TRACKS: TrackDef[] = [
     // trainer 16.900 as driven, 18.900 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 18900, silver: 15000, gold: 13500, ice: 12250 },
+    survivalMedals: { bronze: 3, silver: 4, gold: 6, ice: 7 },
   },
   {
     name: 'Cold Cuts',
@@ -109,6 +141,10 @@ export const TRACKS: TrackDef[] = [
     // trainer 36.200 as driven, 38.200 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 38200, silver: 32500, gold: 29750, ice: 26000 },
+    // Raised a rung each, on Paul's play: six laps here were not hard, and ice
+    // is also where the melt ramp stops (createSurvival) - so a top rung set too
+    // low caps the difficulty early and makes its own case for being easy.
+    survivalMedals: { bronze: 2, silver: 3, gold: 5, ice: 6 },
   },
   {
     // Named in the tracks table too (0023) - keep the two in step.
@@ -128,5 +164,6 @@ export const TRACKS: TrackDef[] = [
     // ask. Re-derive the middle two from the real board once it passes a few
     // hundred times - they are a placeholder shape, not a measurement.
     medals: { bronze: 33703, silver: 30500, gold: 27750, ice: 25000 },
+    survivalMedals: { bronze: 2, silver: 3, gold: 4, ice: 5 },
   },
 ];

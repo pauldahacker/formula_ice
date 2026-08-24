@@ -3,57 +3,83 @@
 // Above the track grid rather than on a tile, because it changes what all six
 // tracks ARE - the same maps played by different rules - and a per-tile control
 // would say the opposite.
+//
+// A SWITCH, not a button and not a pair of them. The pair had to answer which of
+// the two was selected and neither answer was free: dimming the other made a live
+// option look disabled, and a ring around the live one was a third colour
+// belonging to neither world. One plain button fixed that and bought a new
+// problem - a wide rectangle in the button palette is exactly what the nickname
+// INPUT looks like, so it read as something to type in.
+//
+// A track with a knob in it answers both. Both modes are on screen, so it is
+// visibly a choice rather than a value; the knob's position says which is live
+// and its colour says what that world looks like; and the slide on click is what
+// teaches the control, which no static affordance can do.
 import { currentMode, setMode } from '../data/mode';
 import type { Mode } from '../data/mode';
-import { playSound } from '../audio/sfx';
+
+const MODES: Record<Mode, { label: string; note: string }> = {
+  trial: { label: 'Time Trial', note: 'Set the fastest lap time.' },
+  survival: { label: 'Survival', note: 'Go as far as you can without melting.' },
+};
+
+const other = (mode: Mode): Mode => (mode === 'trial' ? 'survival' : 'trial');
 
 // The body class the whole ember theme hangs off (style.css). In game main.ts
 // sets it; at home it has to follow the toggle, or the menu stays ice-blue
-// while the mode underneath it is survival.
+// while the mode underneath it is survival. It is also what colours the button
+// itself now - the control wears the theme it selects rather than declaring it.
 export function applyModeTheme(): void {
   document.body.classList.toggle('survival-mode', currentMode() === 'survival');
 }
 
 export function createModeToggle(onChange?: () => void): HTMLElement[] {
-  // Mode toggle. Above the grid rather than inside a tile, because it changes
-  // what ALL six tracks are - the same maps played by different rules - and a
-  // per-tile control would say the opposite.
-  //
-  // Reloading is deliberate: the mode is read once when the game builds its
-  // scene, so switching it here and letting the next tile click carry it is both
-  // simpler and impossible to get out of step.
-  const modes: [Mode, string, string][] = [
-    ['trial', 'Time Trial', 'Set a lap time. Medals, ghosts and the leaderboard.'],
-    ['survival', 'Survival', 'Keep up with Professor Ice or melt. Prototype - nothing is saved.'],
-  ];
-  const modeBar = document.createElement('div');
-  modeBar.className = 'mode-toggle';
-  const modeNote = document.createElement('p');
-  modeNote.className = 'mode-note';
-  const paintModes = () => {
-    const active = currentMode();
-    for (const btn of modeBar.querySelectorAll('button')) {
-      btn.classList.toggle('on', btn.dataset.mode === active);
-      btn.setAttribute('aria-pressed', String(btn.dataset.mode === active));
-    }
-    modeNote.textContent = modes.find(([id]) => id === active)?.[2] ?? '';
+  const bar = document.createElement('div');
+  bar.className = 'mode-toggle';
+  // One button, so a click anywhere on the track flips it - hitting the label of
+  // the mode you are already in and having nothing happen is the one way a
+  // segmented control can feel broken.
+  const sw = document.createElement('button');
+  sw.className = 'mode-switch';
+  sw.type = 'button';
+  // role=switch rather than a plain button: it has two states and aria-checked is
+  // how that gets announced. The label names what "on" means, since the control
+  // itself is unlabelled to a screen reader once the knob carries the answer.
+  sw.setAttribute('role', 'switch');
+  sw.setAttribute('aria-label', 'Survival mode');
+  const knob = document.createElement('span');
+  knob.className = 'mode-knob';
+  sw.appendChild(knob);
+  const opts = (Object.keys(MODES) as Mode[]).map((id) => {
+    const el = document.createElement('span');
+    el.className = 'mode-opt';
+    el.textContent = MODES[id].label;
+    sw.appendChild(el);
+    return { id, el };
+  });
+  bar.appendChild(sw);
+  const note = document.createElement('p');
+  note.className = 'mode-note';
+
+  const paint = () => {
+    const mode = currentMode();
+    sw.classList.toggle('survival', mode === 'survival');
+    sw.setAttribute('aria-checked', String(mode === 'survival'));
+    for (const o of opts) o.el.classList.toggle('on', o.id === mode);
+    note.textContent = MODES[mode].note;
+    applyModeTheme();
   };
-  for (const [id, label] of modes) {
-    const btn = document.createElement('button');
-    btn.className = 'ice-btn mode-btn';
-    btn.dataset.mode = id;
-    btn.textContent = label;
-    btn.addEventListener('click', () => {
-      if (currentMode() === id) return;
-      setMode(id);
-      playSound('button');
-      paintModes();
-      applyModeTheme();
-      onChange?.();
-    });
-    modeBar.appendChild(btn);
-  }
-  paintModes();
-  applyModeTheme();
-  return [modeBar, modeNote];
+
+  // No playSound here: `sw` is a <button>, and oneshots.ts sounds every button in
+  // the game on pointerdown. Calling it again gave the toggle two clicks per
+  // switch - offset by the gap between pointerdown and click, which is what made
+  // it read as a double rather than as one loud one.
+  sw.addEventListener('click', () => {
+    setMode(other(currentMode()));
+    paint();
+    onChange?.();
+  });
+
+  paint();
+  return [bar, note];
 }

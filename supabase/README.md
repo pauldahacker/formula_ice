@@ -13,8 +13,17 @@ seam: guest id now, CrazyGames JWT at Full Launch, with no table changes.
 - `migrations/0002_players.sql` — normalizes names into a `players` table
   (one row per user), referenced by `scores`; a rename updates one row and every
   board reflects it. Drops the denormalized `scores.display_name`.
+- `migrations/0041_survival_scores.sql` — `survival_scores`, survival's own
+  board: scored on `metres` (descending index), carrying `laps` for the medal
+  ladder. Separate from `scores` because that one is time-shaped - a `> 0` check
+  on `time_ms`, an ascending index, a ghost FK - and because every view built on
+  it (`top_players`, `track_targets`, the metrics dashboard) reads it with no
+  notion of a mode.
 - `functions/submit-score/` — the score write path: validates, keeps the best,
   upserts the player name + ghost + score. Service role (secret).
+- `functions/submit-survival/` — the same for a survival run, with the
+  comparison inverted (further is better) and no ghost. Its own function so a
+  survival deploy never touches the one guarding the time-trial records.
 - `functions/set-name/` — the rename write path: upserts the caller's
   `players` row so a name change propagates to every board immediately.
 - `functions/_shared/identity.ts` — the seam. Bearer token → verified
@@ -28,10 +37,16 @@ Prereqs: create a project at supabase.com, then install the CLI
 ```bash
 supabase login                              # authorize the CLI (browser)
 supabase link --project-ref YOUR_PROJECT_REF # project ref = the xxxx in xxxx.supabase.co
-supabase db push                            # applies both migrations
+supabase db push                            # applies every migration
 supabase functions deploy submit-score --no-verify-jwt
 supabase functions deploy set-name --no-verify-jwt
+supabase functions deploy submit-survival --no-verify-jwt
 ```
+
+Adding survival's board to a project that already has the rest: apply
+`0041_survival_scores.sql`, then deploy `submit-survival`. Migration first - the
+function upserts into a table that has to exist. Nothing else needs redeploying;
+`0041` only adds, and no existing table, view or function is touched by it.
 
 Applying by SQL editor instead of the CLI? Run `0002_players.sql` and then
 **redeploy `submit-score`** (it no longer writes `scores.display_name`, which

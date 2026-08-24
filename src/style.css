@@ -73,7 +73,8 @@ textarea {
 /* The whole ice look as seven numbers, so survival can be the same buttons cast
    in ember rather than a second set of rules to keep in step with these. Set on
    :root, overridden on body.survival-mode - which main.ts puts on in game and
-   the mode toggle puts on at home, so the theme follows the mode everywhere. */
+   the mode toggle puts on at home, so the theme follows the mode everywhere,
+   the toggle button itself included. */
 :root {
   --btn-face: #7ab7c6;
   --btn-sheet: #94bcc6;
@@ -82,19 +83,47 @@ textarea {
   --btn-ink: #0c2c3a;
   --btn-ink-hover: rgb(0, 14, 66);
   --btn-light: rgba(200, 235, 253, 0.7);
+  /* The two quieter lines on a track tile - the record and the rank under it.
+     Tokens rather than literals because they were literals, in ICE TEAL, and a
+     survival tile therefore printed its record at 1.62:1 on a red face. They are
+     roles, not colours: `stat` sits a step back from the ink (3.7:1 here against
+     the ink's 6.6) and `quiet` a step behind that (2.7:1). */
+  --tile-stat: #17546b;
+  --tile-quiet: #2a6b85;
 }
 
-/* Cooling ember rather than ice: hot clay face, charred edges, and a light that
-   is firelight instead of a cold sky. Same bevel, same motion - only the hue
-   says which world you are in. */
+/* Fire rather than ice: a red face, charred edges, and a light that is firelight
+   instead of a cold sky. Same bevel, same motion - only the hue says which world
+   you are in.
+   The face was #b8563a, which is clay: too much orange in it to read as the same
+   world as the sky. The ink stays near-black because the ice look depends on a
+   dark label over a lit face; against a red that deep the contrast is the thing
+   to watch, so the face is a bright red rather than a deep one - it measures
+   3.8:1 against the ink, which is where the clay was. */
 body.survival-mode {
-  --btn-face: #b8563a;
-  --btn-sheet: #d2764a;
-  --btn-edge: rgba(78, 22, 10, 0.75);
-  --btn-edge-solid: rgba(78, 22, 10, 1);
-  --btn-ink: #2a0b06;
-  --btn-ink-hover: rgb(48, 8, 2);
-  --btn-light: rgba(255, 198, 150, 0.7);
+  /* How much room the distance readout takes at the top of the screen. Named
+     because two elements need the answer: the readout draws it, and the pause
+     panel has to start below it in landscape. Mirrors .sv-dist exactly - its
+     12px offset, the clamped number at line-height 1, and the "metres" label
+     under it. */
+  --sv-dist-h: calc(31px + clamp(30px, 6vw, 52px));
+  /* LIT, not deep. #c9382a measured 3.58:1 against the ink - a little over half
+     the ice theme's 6.55 - and it is the face that has to give, because the ink
+     cannot: taken all the way to pure black it only reaches 4.08. Raising the
+     face to #e05f42 puts the pair at 5.16:1, clear of the 4.5 readability bar,
+     while still reading as a hot ember rather than the coral that matching ice's
+     6.5 exactly would have forced. */
+  --btn-face: #e05f42;
+  --btn-sheet: #ef7a5e;
+  --btn-edge: rgba(74, 12, 6, 0.78);
+  --btn-edge-solid: rgba(74, 12, 6, 1);
+  --btn-ink: #2c0705;
+  --btn-ink-hover: rgb(46, 4, 2);
+  --btn-light: rgba(255, 190, 160, 0.7);
+  /* The same two roles as the ice pair, at the same distance from their face:
+     3.76:1 and 2.40:1 against ice's 3.74 and 2.66. */
+  --tile-stat: #5c1508;
+  --tile-quiet: #8a2c14;
 }
 
 .ice-btn {
@@ -119,19 +148,30 @@ body.survival-mode {
 }
 
 /* The bevel is its own layer above the sheet - as an inset shadow on the button
-   itself the sheet painted over it and the white corner never appeared. */
+   itself the sheet painted over it and the white corner never appeared.
+   A BORDER, not two inset shadows. An inset shadow is an L that runs the full
+   width and the full height, so the light one covered the top-right and
+   bottom-left corner squares as well as its own two edges, and being first in the
+   list it painted over the dark one there - the dark edges appeared to start
+   --bevel late, which on a square tile reads as a broken corner. No arrangement
+   of box-shadows can cut a 45-degree joint; borders mitre for free, which is what
+   a bevel is supposed to do.
+   The cost is the press, below: a border cannot slide corner to corner the way a
+   shadow offset could. */
 .ice-btn::after {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
-  /* Raised: lit from the top-left, shadowed at the bottom-right. Exactly two
-     shadows, and the hover state has two as well, so they interpolate pairwise
-     instead of one of them fading out on the spot. */
-  box-shadow: inset var(--bevel) var(--bevel) 0 var(--btn-light),
-    inset calc(-1 * var(--bevel)) calc(-1 * var(--bevel)) 0 var(--btn-edge);
+  box-sizing: border-box;
+  /* Raised: lit from the top-left, shadowed at the bottom-right. */
+  border: var(--bevel) solid transparent;
+  border-top-color: var(--btn-light);
+  border-left-color: var(--btn-light);
+  border-right-color: var(--btn-edge);
+  border-bottom-color: var(--btn-edge);
   /* Starts moving before the sheet, so it reads as dragging the colour across. */
-  transition: box-shadow 140ms ease-out;
+  transition: border-color 140ms ease-out;
 }
 
 .ice-btn:hover {
@@ -141,13 +181,18 @@ body.survival-mode {
   background-size: 100% 100%;
 }
 
-/* Pressed: the whole bevel inverts. Both shadows travel corner to corner and
-   swap sides - light top-left to bottom-right, dark the other way - crossing
-   through zero on the way, so the button reads as one object being pushed in
-   rather than as the light source jumping somewhere else. */
+/* Pressed: the whole bevel inverts - light top-left to bottom-right, dark the
+   other way, so the button reads as one object being pushed in rather than as the
+   light source jumping somewhere else.
+   The two shadows used to TRAVEL across to do this, crossing through zero on the
+   way. Mitred, they cross-fade in place instead: both diagonals pass through the
+   same blend halfway, which is the same "one face turning over" read and the
+   price of a corner that joins properly. */
 .ice-btn:hover::after {
-  box-shadow: inset calc(-1 * var(--bevel)) calc(-1 * var(--bevel)) 0 var(--btn-light),
-    inset var(--bevel) var(--bevel) 0 var(--btn-edge);
+  border-top-color: var(--btn-edge);
+  border-left-color: var(--btn-edge);
+  border-right-color: var(--btn-light);
+  border-bottom-color: var(--btn-light);
 }
 
 #app {
@@ -1074,7 +1119,11 @@ body.is-paused .controls-hint {
 /* The strip and the board share one width, so the ladder reads as the board's
    header rather than as a wider, competing element. Chips flex to fill it, which
    keeps both edges aligned whether a track has three tiers or four. */
-.pause {
+/* On :root, not on .pause, because the SURVIVAL RESULT screen is built to the
+   same measurements (see .sv-result-middle) and is not inside the pause panel.
+   The two panels offering a next track want the same tile at the same size, or
+   the second one reads as a different component that happens to look similar. */
+:root {
   --pause-panel-w: min(520px, 92vw);
   /* The next-map tile's width, named because the layout needs it twice: once for
      the tile and once for the empty column mirroring it on the other side. */
@@ -1230,7 +1279,7 @@ body.is-paused .leaderboard {
      the widest thing in the column was also the only one touching both screen
      edges, so it read as the panel and everything else as loose parts, and the
      rows themselves were mostly the gap between a short name and its time. */
-  .pause {
+  :root {
     --pause-panel-w: min(520px, 80vw);
     /* Stacked, the tile is pure height, and height is the one thing a phone has
        none of: at 168px it was the second-tallest item in the column after the
@@ -1412,6 +1461,138 @@ body.is-paused .leaderboard {
 .pause-medals {
   grid-column: 2;
   grid-row: 1;
+}
+
+/* The result screen's ladder: the same medal chips the tiles and the pause strip
+   use, with what the next rung costs beside them. One row, because this screen
+   has to fit above the fold on a landscape phone. */
+.sv-result-ladder.hidden {
+  display: none;
+}
+
+.sv-ladder {
+  display: flex;
+  gap: 4px;
+}
+
+/* THE PAUSE PANEL'S MIDDLE, rebuilt here. Same three columns and the same reason
+   for the first of them: it is an empty MIRROR of the tile, so the board lands on
+   the screen's centre line instead of the board-and-tile pair doing so. Without
+   it the whole result reads as leaning left.
+   minmax lets the mirror collapse first on a window too narrow to afford it,
+   which degrades to a slightly off-centre board rather than an overflow. */
+.sv-result-middle {
+  display: grid;
+  grid-template-columns: minmax(0, var(--pause-tile-w)) auto var(--pause-tile-w);
+  align-items: center;
+  justify-content: center;
+  column-gap: 24px;
+}
+
+/* The board on the result screen. Narrower than the pause one: this screen also
+   carries a heading, two score lines, a ladder and a rank above it.
+   overflow hidden because the climb moves rows past both edges. */
+.sv-result-board {
+  position: static;
+  grid-column: 2;
+  width: min(300px, 60vw);
+  padding: 4px;
+  overflow: hidden;
+}
+
+/* UNDER THE BOARD, which is the middle column - so it takes the board's width
+   rather than .pause-action's 280px. The pause panel does the same thing with
+   Continue: the way out is as wide as the thing you were reading. */
+.sv-retry.pause-action {
+  width: min(300px, 60vw);
+}
+
+/* THE DOOR, under the button. Deliberately without .ice-btn: the retry is the
+   loop and this is the exit, and a screen with two equally loud buttons on it
+   makes the player choose where they should just be able to react. Still a full
+   touch target - 44px tall - because quiet must not mean fiddly. */
+.sv-home {
+  display: block;
+  margin: 10px auto 0;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim, #9fb6cc);
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.sv-home:hover,
+.sv-home:focus-visible {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+/* Third column, same as the pause panel's next-track slot. */
+.sv-result-middle .sv-next {
+  grid-column: 3;
+  width: var(--pause-tile-w);
+  margin-top: 0;
+}
+
+/* The tile is the landing page's and the pause panel's, so it must not be told a
+   different width here - the component sizes its own contents off it. */
+.sv-result-middle .sv-next .track-item {
+  width: 100%;
+}
+
+.sv-result-board.hidden {
+  display: none;
+}
+
+/* Where the run left them on the board. One line, under the ladder: the ladder
+   is what the track asks of you and this is what the field says about it. */
+.sv-rank {
+  font-size: 13px;
+}
+
+/* The climb keeps its own three parts together inside the left cell. */
+.sv-rank .sv-l {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sv-rank.hidden {
+  display: none;
+}
+
+.sv-result .sv-rank-now {
+  font-weight: 400;
+  color: #fff;
+}
+
+/* The climb, as an arrow rather than the word "to": the medal screen's reel says
+   the same thing by moving, and this is its resting form. */
+.sv-climb-arrow {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 7px solid #4ade6b;
+}
+
+/* Borrowing .medal-line purely for its four tier COLOURS - its own rule is a
+   20px block, which is the banner's shape and not a word inside a sentence. */
+.sv-to-next .medal-line {
+  display: inline;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+/* Quiet: it is a prompt, not a result. The line above it is the score. */
+.sv-to-next {
+  font-size: 13px;
+  opacity: 0.62;
+  text-transform: lowercase;
 }
 
 .pause-board {
@@ -1671,8 +1852,18 @@ body.photo-mode #loading {
 .home-title {
   margin: 0;
   font-family: 'Rubik Maps', system-ui, sans-serif;
-  /* Scales with viewport width so it never overflows a phone, capped on desktop. */
-  font-size: clamp(52px, 11.5vw, 200px);
+  /* Scales with viewport width so it never overflows a phone, capped on desktop.
+     THE CAP IS THE BLOCK UNDERNEATH IT. Tiles plus board come to a constant 891px
+     on every desktop width - the grid is intrinsic at 527, the board is a fixed
+     340, and the gap is 24 - so the layout stops widening while a vw-driven title
+     does not. At 1280 the two matched (895 against 891) and it was only past that
+     the heading pulled away, reaching 1215 at 1920: a masthead a quarter wider
+     than the thing it heads, which is what read as too big.
+     "formula ice" in Rubik Maps measures 6.08x its font-size, so 891/6.08 is the
+     size that lands the title on the block's own edges, and 11.5vw reaches it at
+     1270 - just below where the layout stops growing. Below that both shrink
+     together and the relationship holds on its own. */
+  font-size: clamp(52px, 11.5vw, 146px);
   max-width: 75vw;
   line-height: 1;
   letter-spacing: 2px;
@@ -2359,9 +2550,11 @@ body.photo-mode #loading {
 
 /* Dark line on the pale ice tile - the tile IS the background here, unlike the
    preview panel where the same drawing sits on black. */
+/* The drawing is the tile's ink, so it follows the theme like the label does -
+   hardcoded, it was ice-blue on a red face at 2.84:1. */
 .track-thumb .tov-road {
   fill: none;
-  stroke: #0c2c3a;
+  stroke: var(--btn-ink);
   stroke-width: 9;
   stroke-linejoin: round;
 }
@@ -2413,7 +2606,7 @@ body.photo-mode #loading {
   gap: 2px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
-  color: #17546b;
+  color: var(--tile-stat);
 }
 
 /* Derived medal strip on each tile: pixel squares, filled once earned.
@@ -2605,7 +2798,7 @@ body.photo-mode #loading {
   height: 1.5em;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
-  color: #2a6b85;
+  color: var(--tile-quiet);
   /* Quiet by colour alone now - at 0.7 the rough face was greying itself out on
      top of a colour already chosen to sit back. */
   opacity: 0.85;
@@ -3665,7 +3858,9 @@ body.photo-mode #loading {
     display: none;
   }
 
-  .pause {
+  /* :root, so the survival result screen shrinks with the pause panel - it is
+     built to these same measurements and lives on the same short screen. */
+  :root {
     /* 520px is 64% of an 812pt screen and made the board the whole panel. The
        rows carry a rank, a name and a time; 46vw fits all three and stops the
        board reading as the entire pause menu. */
@@ -3707,6 +3902,17 @@ body.photo-mode #loading {
   .pause .pause-continue {
     padding-top: 7px;
     padding-bottom: 7px;
+  }
+
+  /* Survival keeps its distance up while paused - it is the run's score, and the
+     moment you stop to look at it is the wrong one to hide it. So the panel
+     centres in what is LEFT of the screen rather than through the readout: the
+     name field was landing on the word "metres". The block is ~250pt against the
+     ~290pt this leaves, so it still centres rather than being pushed off the
+     bottom. Three classes deep to beat the `body.is-paused .pause` padding
+     above, which would otherwise tie and win on order. */
+  body.survival-mode.is-paused .pause {
+    padding-top: var(--sv-dist-h);
   }
 }
 
@@ -4436,28 +4642,131 @@ body.photo-mode #loading {
 
 /* Mode toggle on the home page. The same maps, different rules, so it sits above
    the grid rather than on a tile. */
+/* Shrink-wrapped by .home's align-items: center, which is what lets the hover
+   label hang off its right edge without a measured offset. */
 .mode-toggle {
+  position: relative;
   display: flex;
-  gap: 8px;
+  justify-content: center;
   margin: 4px 0 0;
 }
 
-.mode-btn {
-  padding: 9px 18px;
-  font-size: 13px;
-  opacity: 0.55;
+/* A SWITCH, not a button and not a field. Two things separate it from both: the
+   frame is SUNK rather than raised - the same mitred bevel every .ice-btn wears,
+   with its two colours swapped, which is the oldest signal in this visual
+   language for a well that something sits in - and the theme colour is on the
+   KNOB rather than on the box. A wide light rectangle in the button palette is
+   what the nickname input looks like; a dark well with a lit block sliding inside
+   it is not something anyone tries to type into. */
+.mode-switch {
+  position: relative;
+  display: grid;
+  /* Equal halves, so the knob is exactly 50% and lands on either label whatever
+     the two words measure. */
+  grid-template-columns: 1fr 1fr;
+  min-width: 280px;
+  padding: 0;
+  border: 3px solid var(--btn-edge);
+  /* NEUTRAL, and it has to be. Tinting each half with its own darkened world was
+     tried and reverted: the bevel around the well is themed (--btn-edge and
+     --btn-light), so a blue-lit frame ran around the ember half and a red-lit one
+     around the ice half, and a bevel that disagrees with the surface it sits on
+     stops reading as a bevel. A neutral well lets the frame belong to whichever
+     mode is live, which is the point of theming it at all. */
+  background: rgba(6, 14, 20, 0.72);
+  cursor: pointer;
+  overflow: hidden; /* keeps the knob inside the well at both ends of its travel */
+  image-rendering: pixelated;
 }
 
-.mode-btn.on {
-  opacity: 1;
-  border-color: rgba(126, 220, 255, 0.9);
-  background: rgba(126, 220, 255, 0.14);
+/* The well itself: .ice-btn::after inverted - dark down the top-left, light
+   along the bottom-right - so the box reads as pressed into the page rather than
+   standing off it.
+   BEHIND the knob, which is the whole trick. Both bevel colours are 0.7 alpha,
+   so a frame drawn over the top of everything composites against the knob's lit
+   face on one half and the dark well on the other, and changes colour halfway
+   along - and swaps which half when the knob moves. Underneath, this one only
+   ever sits on the well, the knob carries its own, and each is one colour over
+   one surface. It is also what the thing physically is: a groove with a block
+   dropped into it hides the groove's shading where the block is. */
+.mode-switch::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 4px solid transparent;
+  border-top-color: var(--btn-edge);
+  border-left-color: var(--btn-edge);
+  border-right-color: var(--btn-light);
+  border-bottom-color: var(--btn-light);
 }
 
+/* The block that moves. Half the width, so WHERE it sits is the whole answer,
+   and it carries the mode's own face colour - which is what makes a switch
+   visible from across the page instead of only in the label. */
+.mode-knob {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  width: 50%;
+  height: 100%;
+  background: var(--btn-face);
+  /* RAISED, against the well's sunken one: the same mitred border every button
+     wears, lit top-left. Drawn on the knob rather than over the switch so it
+     composites against the face colour alone, and it travels with the block -
+     which is what makes it read as an object in a groove rather than a coloured
+     rectangle sliding under a fixed frame. */
+  box-sizing: border-box;
+  border: 4px solid transparent;
+  border-top-color: var(--btn-light);
+  border-left-color: var(--btn-light);
+  border-right-color: var(--btn-edge);
+  border-bottom-color: var(--btn-edge);
+  /* Slow enough to be seen travelling - the slide is what teaches the control,
+     and an instant jump teaches nothing. */
+  transition: transform 200ms ease-out;
+}
+
+.mode-switch.survival .mode-knob {
+  transform: translateX(100%);
+}
+
+.mode-opt {
+  position: relative;
+  z-index: 2;
+  padding: 11px 16px;
+  font-size: 15px;
+  text-align: center;
+  color: rgba(230, 233, 240, 0.55);
+  transition: color 160ms ease-out;
+}
+
+/* The live one is sitting on the knob, so it takes the ink the buttons use -
+   which is also what keeps it legible once the face turns red. */
+.mode-opt.on {
+  color: var(--btn-ink);
+}
+
+/* The one you would be switching to brightens under the cursor, so the half you
+   are about to hit answers before you hit it. */
+.mode-switch:hover .mode-opt:not(.on) {
+  color: rgba(230, 233, 240, 0.9);
+}
+
+.mode-switch:focus-visible {
+  outline: 2px solid var(--btn-light);
+  outline-offset: 2px;
+}
+
+/* Full opacity: it is the one line telling a first-time player what the mode they
+   are looking at actually asks of them, and dimming the only explanation on the
+   page put it below the furniture around it. */
 .mode-note {
   margin: 8px 0 0;
   font-size: 13px;
-  opacity: 0.6;
 }
 
 /* In-game readout. Fixed, and hidden entirely unless the body says survival, so
@@ -4484,6 +4793,12 @@ body.survival-mode .sv {
 
 .sv-dist b {
   display: block;
+  /* 1, not normal. `normal` leaves ~9px of descender space under a line of
+     DIGITS, which have no descenders - so the label drifted away from the number
+     it names while ending 2px off the callout below it, and read as belonging to
+     the wrong one. Setting it flush also gives those 9px back to the gap under
+     the block, where they are wanted. */
+  line-height: 1;
   font-size: clamp(30px, 6vw, 52px);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -4495,6 +4810,92 @@ body.survival-mode .sv {
   letter-spacing: 0.24em;
   text-transform: uppercase;
   opacity: 0.5;
+}
+
+/* The rung, at the bottom of the callout column. Sized against .lap-banner - the
+   time-difference plate is what time trial puts in this column, and this is the
+   same kind of thing: the one number the run is actually about, big enough to
+   read without looking away from the road.
+   Ember, like the result screen's lap line and for the same reason - it is what
+   the heat is climbing, not part of the distance. */
+.sv-lap-banner {
+  /* FIRST IN THE COLUMN, by order rather than by DOM position: the lap outranks
+     the messages, so it sits directly under the metres and they stack beneath it.
+     The callout children are appended across a hundred lines of ui.ts and this
+     one is built early, which is not the same as being first - order survives
+     anyone appending a fifth callout later, which an appendChild position would
+     not.
+     IT KEEPS ITS SLOT WHEN IT FADES, which is why this hides by opacity while its
+     siblings hide by display: it is a fixed readout that blinks, not a message
+     that arrives, so the hint underneath must not walk up into its place and back
+     down again every lap. The transition is the same 0.25s ease the shared rule
+     above uses, so the two still fade as one family. */
+  order: -1;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  padding: 6px 20px;
+  background: rgba(0, 0, 0, 0.5);
+  font-size: 26px;
+  letter-spacing: 0.08em;
+  color: #ff6a2a;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+/* ANNOUNCES, then goes - a lap change is news, and news that stays on screen
+   stops being news and becomes furniture. The corner readout below carries the
+   number for the rest of the run. */
+.sv-lap-banner.show {
+  opacity: 1;
+}
+
+/* Nothing to reserve a slot for in time trial, which never sets its text. */
+.sv-lap-banner:empty {
+  display: none;
+}
+
+/* Never at the start line, whatever the timer is doing: you are on lap one
+   because you have not moved, and this is the one place it would print over the
+   controls plate. */
+body.pre-race .sv-lap-banner {
+  display: none;
+}
+
+/* THE PERMANENT ONE, in the corner. The banner above says a lap has CHANGED and
+   leaves; this says which lap you are on and does not, which is the same split
+   time trial draws between its lap-delta plate and its running clock.
+   Right-aligned so a two-digit lap grows leftward into empty sky rather than
+   shifting the label. */
+.sv-lap {
+  position: absolute;
+  top: 16px;
+  right: calc(16px + var(--safe-r));
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  text-align: right;
+  color: #ff6a2a;
+  text-shadow: 0 0 14px rgba(255, 60, 10, 0.45);
+}
+
+/* Before the first input the start-line board owns this corner, and the lap has
+   nothing to say yet. */
+body.pre-race .sv-lap {
+  display: none;
+}
+
+/* Survival's start-line board: the shared .leaderboard frame, placed like the
+   time-trial pre-race one and gone on the first input, which is when the corner
+   becomes the lap's. */
+/* Survival's start-line board keeps the right corner to itself - the lap that
+   used to share it has moved to the callout column. */
+.sv-board {
+  top: 16px;
+  right: calc(16px + var(--safe-r));
+  width: min(240px, 46vw);
+}
+
+.sv-board.hidden,
+body:not(.pre-race) .sv-board {
+  display: none;
 }
 
 /* The lap clock means nothing here - survival scores distance. */
@@ -4570,6 +4971,10 @@ body.survival-mode .timer {
   inset: 0;
   display: grid;
   place-content: center;
+  /* Every row on its own centre line. .pause-action pins the button at 280px, so
+     without this the grid stretched its column to the board-and-tile row and left
+     a 280px button sitting against the left edge of it. */
+  justify-items: center;
   gap: 10px;
   text-align: center;
   background: rgba(10, 6, 14, 0.72);
@@ -4596,10 +5001,119 @@ body.survival-mode .timer {
 
 /* Laps are levels, so the lap you died on is the headline and the distance is
    the detail underneath it. */
+/* The score itself: white and still, because it is the thing being read.
+   Scoped under .sv-result so it outranks `.sv-result p`, which sets the colour
+   for the line these live inside - a bare .sv-score loses to it on specificity
+   and silently does nothing. */
+.sv-result .sv-score {
+  color: #fff;
+}
+
+/* What happened, beside the score rather than under it. Green is the one colour
+   on a survival screen that is neither fire nor ice: it belongs to no part of
+   the world, which is what lets it read as a verdict rather than as scenery. */
+.sv-result .sv-best {
+  color: #4ade6b;
+  font-weight: 400;
+  text-shadow: 0 0 14px rgba(74, 222, 107, 0.4);
+  /* inline-block so it can be scaled at all - transforms do nothing to an
+     inline box, and the pulse would silently not happen. The margin is explicit
+     because that same inline-block swallows the whitespace in the markup, and
+     the score ran straight into the badge. */
+  display: inline-block;
+  /* Grows to the RIGHT, away from the seam. Scaling about its centre pushed the
+     badge's painted edge back across the gap on every pulse, so the one row with
+     a badge looked a few pixels tighter than the three without one - the layout
+     gap was identical the whole time. */
+  transform-origin: left center;
+  animation: sv-best-beat 1.5s ease-in-out infinite;
+}
+
+/* Gentle, and ONLY this badge. Slow enough to read as breathing rather than a
+   blink, and small enough that the score beside it does not visibly reflow. */
+@keyframes sv-best-beat {
+  50% {
+    transform: scale(1.11);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv-result .sv-best {
+    animation: none;
+  }
+}
+
+/* ONE GRID FOR THE FOUR STAT ROWS: what this run did down the left, what stands
+   down the right, and the same gap between them on every row. They were four
+   independently centred lines, so the seam between the halves moved from row to
+   row and the eye had to find it four times.
+   `auto auto` rather than `1fr 1fr`: the columns take their content's width, so
+   the pair stays centred as a block instead of each half claiming half the
+   screen and drifting apart on a wide window. */
+.sv-result-stats {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+}
+
+/* The rows keep their meaning in the markup - a lap line, a distance line - while
+   their two spans become cells of the grid above. Hiding one still hides both of
+   its cells, because display:none on the row wins over this. */
+.sv-result-stats > p {
+  display: contents;
+}
+
+/* Against the seam from both sides, which is what makes it a seam. */
+.sv-l {
+  justify-self: end;
+  text-align: right;
+}
+
+.sv-r {
+  justify-self: start;
+  text-align: left;
+}
+
+.sv-result .sv-prev {
+  opacity: 0.62;
+}
+
+
+/* The way onward, under the retry button. Small caption above it for the same
+   reason the pause panel captions its tile: a circuit shape with no label reads
+   as decoration rather than as an offer. */
+.sv-next {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.sv-next > span {
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+/* NOT the headline size it looks like it asks for: `.sv-result p` is one class
+   plus a type and beats a bare class, so the clamp below has never applied and
+   this line has always rendered at that rule's 16px - which is also why its badge
+   and the distance line's are the same size with no rule saying so. Left as
+   written rather than quietly made bigger; enabling it is a visible change to the
+   screen and its own decision. */
 .sv-result-lap {
   font-size: clamp(20px, 4vw, 30px);
   letter-spacing: 0.1em;
-  color: #8fe3ff;
+  /* The rung you died on, in the colour of the thing that killed you. Ice blue
+     here was the last piece of the time-trial palette left on a survival
+     screen, and it read as a stray element from the other mode. */
+  color: #ff6a2a;
+  text-shadow: 0 0 18px rgba(255, 60, 10, 0.45);
 }
 
 /* The ice you have left. Constant melt means this is the thing the player is
@@ -4646,6 +5160,35 @@ body.survival-mode .timer {
   animation: sv-pulse 0.9s ease-in-out infinite;
 }
 
+/* The drift-boost bar: a small green fill stuck to the cube's right side, moved
+   every frame by main.ts (transform). Square-cornered like the size bar, and the
+   height here MUST equal BOOST_BAR_H in survivalhud.ts. */
+.sv-boost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 64px;
+  background: rgba(8, 22, 34, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(120, 255, 160, 0.28);
+  overflow: hidden;
+  will-change: transform;
+}
+
+.sv-boost.hidden {
+  display: none;
+}
+
+/* Bottom-anchored, so the reserve settles at the base and rises as it fills. */
+.sv-boost-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 0%;
+  background: linear-gradient(to top, #2fe57f, #b6ffcf);
+}
+
 .sv-ice-name {
   font-size: 10px;
   letter-spacing: 0.24em;
@@ -4667,29 +5210,55 @@ body.survival-mode .timer {
   color: #8fe3ff;
 }
 
+/* Landscape on a phone: the column is cut down to the one gap the left half
+   actually has.
+
+   At full height it ran from just under the pause bar to inside the parked
+   joystick's ring, and on a notched phone it is worse than that: the column
+   takes the safe-area inset (it has to - the notch sits on this edge, halfway
+   down, which is exactly where a centred bar lives) while the pause button and
+   the speed dial deliberately do not, so the inset walks the bar into both.
+
+   Measured at 844x390: the dial ends at y112, and the parked ring is a circle of
+   radius 60 centred 96 up from the bottom - at the bar's own x it reaches only
+   38pt above that centre, not 60, so 144 of bottom offset clears it where a naive
+   96+60 would have thrown away 22pt of a bar that has little to spare. Between
+   the two is the only column-shaped space on this half, so the bar is pinned to
+   that band rather than centred through everything.
+
+   Below the base rules on purpose - it is the same specificity as them, so up in
+   the coarse-landscape block further along the sheet it lost on order. */
+@media (pointer: coarse) and (orientation: landscape) {
+  .sv-ice {
+    top: 120px;
+    bottom: 144px;
+    transform: none;
+    gap: 6px;
+  }
+
+  /* The name goes with the height it costs: the column is the only thing on that
+     edge and the percentage under it already names the number. */
+  .sv-ice-name {
+    display: none;
+  }
+
+  /* Fills whatever the band leaves, rather than the fixed 46vh - on a 320pt-tall
+     screen that height alone was taller than the gap it has to fit inside. */
+  .sv-ice-track {
+    width: 34px;
+    height: auto;
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+/* The heading stays ember on a best. It used to turn ice blue as the
+   celebration, which put the time-trial palette back on a survival screen - the
+   same stray note just removed from the lap line. The green badge beside the
+   score carries the news now, and it carries it better: it says what happened
+   in words instead of asking the player to notice a hue change. */
 .sv-result.best h2 {
-  color: #8fe3ff;
+  color: #ff7a3a;
 }
 
-/* Lap and his current speed, so the escalation is legible rather than the run
-   just feeling arbitrarily unfair. */
-.sv-lap {
-  position: absolute;
-  top: 16px;
-  left: 16px;
-  font-variant-numeric: tabular-nums;
-}
 
-.sv-lap b {
-  display: block;
-  font-size: 15px;
-  font-weight: 400;
-  letter-spacing: 0.14em;
-}
-
-.sv-pace {
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  opacity: 0.5;
-}

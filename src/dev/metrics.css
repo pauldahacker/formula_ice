@@ -1,5 +1,5 @@
-/* Dev-only metrics page (metrics.html). Same dark ice palette as the game's HUD,
-   but sized for reading a table rather than glancing mid-corner. */
+/* Dev-only metrics pages (metrics.html, survival.html). Same dark ice palette as
+   the game's HUD, but sized for reading a table rather than glancing mid-corner. */
 :root {
   color-scheme: dark;
   --bg: #070c1f;
@@ -56,6 +56,27 @@ h1 {
 h1 span {
   color: var(--dim);
   font-weight: 400;
+}
+
+/* Time trial / survival. Two pages rather than a toggle, so a link is the whole
+   mechanism - and the current one is marked, because a nav that does not say
+   where you are is a nav you have to click to find out. */
+nav.modes {
+  display: flex;
+  gap: 4px;
+}
+
+nav.modes a {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--dim);
+  text-decoration: none;
+}
+
+nav.modes a.on {
+  color: var(--text);
+  background: rgba(111, 191, 216, 0.18);
 }
 
 .controls {

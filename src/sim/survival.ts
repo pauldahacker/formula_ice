@@ -17,12 +17,14 @@
 // up, so the run is a ladder of laps rather than one long decline - which is
 // also why the end screen leads with the lap you died on.
 //
-// Writes nothing time trial can see - no lap times, no bests, no leaderboard,
-// no medals. main.ts guards all of it.
+// Scored on its own terms - metres to the survival_scores board, medals by lap
+// reached, local bests - through a parallel stack (survivalboard.ts,
+// submit-survival) that never touches a time-trial write path.
 import { followTrackIndex, findContainingSampleIndex } from './trackquery';
 import type { BuiltTrack } from './track';
 import type { PlayerState } from './player';
 import type { Trainer } from '../data/trainer';
+import { PLAYER_SIZE } from '../core/constants';
 
 // Seconds to melt away completely from full, at LAP ONE speed and with every
 // flake missed.
@@ -45,9 +47,24 @@ const MELT_FULL_S = 20;
 // hits the ceiling at lap eight, which is where flakes stop being a comfort and
 // start being the only way through.
 const MELT_LAP_RAMP = 1.28;
-// The wall. At 4.5x a full cube is gone in seven seconds, so nobody rides the
-// ladder forever no matter how cleanly they drive.
+// What "as hot as the world gets" means, for the SKY - not a limit on the rate.
+// It used to clamp the rate, on the argument that at 4.5x a full cube is gone in
+// seven seconds so nobody could ride the ladder forever. It did not work and
+// could not: the flake gaps are budgeted against the rate, so refills sped up
+// exactly as fast as the melt did and a clean driver survived any rate you named.
+// Measured, a run past ice went round indefinitely.
+//
+// What ends a run is the layout FREEZING at the ice lap (placeFlakes) while the
+// rate keeps climbing past it - the gaps stop keeping pace and the budget falls
+// under them within a lap or two. This ceiling was the thing in the way of that,
+// because 20 / 4.5 = 4.44s still clears a 4.2s gap forever. It never bound before
+// ice anyway: the highest rung any shipped ladder reaches is 6, and 1.28^6 = 4.40.
 const MELT_RATE_MAX = 4.5;
+// The rate's own ceiling, a sanity bound rather than a difficulty decision. At
+// 10x a full cube is gone in two seconds, which no layout on any map can refill
+// through, so every run has ended several laps before this binds. It exists to
+// keep the number a number: unbounded, lap twenty melts at 139x.
+const MELT_RATE_HARD_MAX = 10;
 // Laps that melt at the base rate before the ramp starts biting. ONE: lap one
 // teaches the refill and lap two already asks for it.
 //
@@ -58,6 +75,191 @@ const MELT_RATE_MAX = 4.5;
 // and a run that never gets harder is not a run. The generous MELT_FULL_S is
 // what keeps lap one survivable while the ramp starts this early.
 const MELT_FLAT_LAPS = 1;
+
+// THE RAMP STOPS AT THE LADDER'S TOP RUNG. Past ice there is nothing left for
+// the track to ask for, so a run that keeps getting harder past it is asking
+// for endurance rather than skill - and endurance on a mode whose runs last
+// half a minute is just a longer wait for the same ending. Held flat, the laps
+// beyond ice are a victory lap the player can actually drive, and the distance
+// score keeps separating them.
+//
+// Per track, because the rung means different things on different maps: a lap
+// of Cold Cuts is 2.3x a lap of Try Not To Drift in melt charged, which is why
+// its ladder tops out at 5 where TNTD's tops out at 7 (tracks.ts). Capping on a
+// single global lap number would have made the long maps harder past their own
+// top rung than the short ones are past theirs.
+//
+// `rung` is 0-based and the ladder is authored in displayed laps, so the cap is
+// ice - 1. Null ladder falls back to the geometric ceiling, which is where this
+// used to stop for everyone.
+// THE WORLD KEEPS HEATING PAST THE CAP, even though the melt does not. The cap
+// is a fairness decision about what the track may ASK of you; the sky is how the
+// track feels, and a victory lap through a world that has stopped reacting reads
+// as the mode having run out rather than as ground you won. So `heat` follows the
+// UNCAPPED rung and still reaches full at lap eight on every map, while the rate
+// holds at whatever the ladder's top rung set.
+// The ramp itself, so the melt and the sky read it the same way and can only
+// differ in which rung they are handed.
+function rampRate(rung: number): number {
+  return Math.min(MELT_RATE_HARD_MAX, Math.pow(MELT_LAP_RAMP, rung));
+}
+
+// The longest gap a lap can afford, in HIS seconds - see FLAKE_GAP_SAFETY.
+export function maxGapS(lap: number, capRung: number): number {
+  const rung = Math.min(capRung, Math.max(0, lap - (MELT_FLAT_LAPS - 1)));
+  return (MELT_FULL_S / rampRate(rung)) * FLAKE_GAP_SAFETY;
+}
+
+// Cuts any gap that runs past what the lap can afford into the FEWEST equal parts
+// that fit. Indices into his recording, so a "gap" is his seconds and every cut
+// lands where he actually was - on the road, on his line, at the right height,
+// which is the whole reason flakes are placed off his lap at all.
+//
+// Fewest, not halved. Repeated halving turns a gap a tenth over the limit into
+// two at half the limit, so the fix for one unreachable refill was a lap full of
+// easy ones - and the overshoot landed hardest on late laps, where the limit is
+// tightest and the tripping is most likely. ceil(gap / max) inserts the minimum.
+export function splitLongGaps(idx: number[], frameCount: number, maxFrames: number): number[] {
+  const out: number[] = [];
+  // The lap is a loop: the last flake's gap runs to the line, not to the end of
+  // the recording, so the wrap is a gap like any other and gets the same rule.
+  const ends = [...idx, frameCount];
+  let from = 0;
+  for (let i = 0; i < ends.length; i++) {
+    const to = ends[i];
+    const parts = Math.max(1, Math.ceil((to - from) / maxFrames));
+    for (let k = 1; k < parts; k++) {
+      out.push(Math.min(frameCount - 1, Math.round(from + ((to - from) * k) / parts)));
+    }
+    // The wrap has no flake of its own at its end - that is the start line.
+    if (i < idx.length) out.push(to);
+    from = to;
+  }
+  return out;
+}
+
+function placeFlake(
+  track: BuiltTrack,
+  f: { x: number; y: number; z: number },
+  want: number,
+  lap = 0
+): Flake {
+  const idx = findContainingSampleIndex(track, f.x, f.z, f.y, 3);
+  const s = idx >= 0 ? track.samples[idx] : null;
+  const rightSq = s ? s.right.x * s.right.x + s.right.z * s.right.z : 0;
+  if (!s || rightSq < 1e-6) {
+    // No road found under a recorded position should be impossible - but if it
+    // ever is, his own line is the one place guaranteed to be drivable.
+    return { x: f.x, y: f.y + FLAKE_HOVER, z: f.z, taken: false };
+  }
+  const lat = ((f.x - s.x) * s.right.x + (f.z - s.z) * s.right.z) / rightSq;
+  const room = Math.max(0, s.width / 2 - marginForLap(lap));
+  const reach = (sign: number) => {
+    const put = Math.min(room, Math.max(-room, lat + sign * Math.abs(want)));
+    return { put, got: Math.abs(put - lat) };
+  };
+  const wanted = reach(want < 0 ? -1 : 1);
+  const other = reach(want < 0 ? 1 : -1);
+  // The preferred side wins when it delivers a real detour; otherwise take
+  // whichever side the road actually has space on. Where neither clears the
+  // reach the road is simply too narrow there, and the flake is a gift - see
+  // FLAKE_OFFSET_MIN.
+  const at = wanted.got >= FLAKE_OFFSET_MIN || wanted.got >= other.got ? wanted.put : other.put;
+  // HEIGHT MOVES WITH THE OFFSET. `f.y` is how high HE was, on HIS line - and
+  // `right` is tilted by the banking, so a flake shoved several metres across
+  // a banked corner belongs several centimetres higher or lower than he was.
+  // Keeping his height regardless left the offset flakes floating over the
+  // road or sunk into it while the one placed at zero offset sat correctly,
+  // which is why the first flake looked right and the second did not. Invisible
+  // until the offsets grew past a couple of metres; now they are 4 to 8.
+  // AND CHECKED AGAINST THE SAMPLE THE GAME WILL ACTUALLY FIND. `at` is measured
+  // from the sample under HIS position, but a flake pushed several metres across
+  // a bend can end up nearest a NEIGHBOUR of it - narrower, or curving away - and
+  // sit against that one's wall while being comfortably inside this one's. Pickup
+  // and collision both go through the query, so the query's answer is the one
+  // that decides whether a flake can be taken.
+  // Pulled back towards his own line until it clears, which always terminates:
+  // his line is a lap he actually drove.
+  const spot = (k: number): Flake => {
+    const cand = lat + (at - lat) * k;
+    return {
+      x: s.x + s.right.x * cand,
+      y: f.y + s.right.y * (cand - lat) + FLAKE_HOVER,
+      z: s.z + s.right.z * cand,
+      taken: false,
+    };
+  };
+  for (const k of [1, 0.66, 0.33]) {
+    const p = spot(k);
+    const j = findContainingSampleIndex(track, p.x, p.z, p.y, 3);
+    if (j < 0) continue;
+    const n = track.samples[j];
+    const nsq = n.right.x * n.right.x + n.right.z * n.right.z;
+    if (nsq < 1e-6) continue;
+    const off = Math.abs(((p.x - n.x) * n.right.x + (p.z - n.z) * n.right.z) / nsq);
+    if (off <= n.width / 2 - marginForLap(lap)) return p;
+  }
+  return spot(0);
+}
+
+// WHICH FRAMES OF HIS LAP GET A FLAKE. Pure arithmetic over the recording - no
+// road, no offsets, no placement - which is why it sits out here: putting a flake
+// somewhere and deciding where somewhere is are two jobs, and only the second one
+// is about the shape of a lap.
+//
+// The gaps are randomised, not the flakes. Jittering each flake inside its own
+// slot leaves every gap the same length on average and the lap reads as "the same
+// layout, nudged". Drawing the STRETCHES means a lap can hand you two quick
+// refills then a long committed run, and the next one won't.
+export function flakeFrames(lap: number, n: number, frameCount: number, capRung: number): number[] {
+  const weights = Array.from(
+    { length: n + 1 },
+    (_, k) => 1 + (hash01(lap * 31 + k, k) - 0.5) * 2 * GAP_JITTER
+  );
+  const total = weights.reduce((a, w) => a + w, 0);
+  let acc = 0;
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    acc += weights[i];
+    idx.push(
+      lap === 0 && i === 0
+        ? Math.floor(frameCount * FIRST_FLAKE_AT)
+        : Math.min(frameCount - 1, Math.floor((acc / total) * frameCount))
+    );
+  }
+  // ...then anywhere the ramp has made a gap undrivable, split it. Late laps
+  // therefore carry more refills than early ones, which is the point: the lap
+  // gets harder because the cube melts faster, not because the road stops
+  // offering a way through.
+  //
+  // THE FROZEN LAP IS BUDGETED ONE RUNG AHEAD. At the cap this layout is not one
+  // lap's - it is every lap from here on (see placeFlakes), while the melt keeps
+  // ramping underneath it. Budgeting it against its own rung means the last
+  // layout the mode ever lays out is the one with the least margin, and measured
+  // across the six maps that is exactly what happened - longest gap against the
+  // budget it had to be driven in:
+  //
+  //   Try Not To Drift    2.8s / 4.5s    38% spare
+  //   Try Not To Drift 2  2.8s / 4.5s    39%
+  //   Icy Corners         3.0s / 4.5s    35%
+  //   Snow Splits         6.7s / 7.5s    10%
+  //   Bumpy Slide         5.5s / 5.8s     5%
+  //   Cold Cuts           5.8s / 5.8s     0%
+  //
+  // Three maps froze on a layout only HIS pace could drive, and one on a layout
+  // that needed his pace exactly - so the endurance tail on those was not hard,
+  // it was closed, which is the one thing FLAKE_GAP_SAFETY exists to prevent.
+  // A rung ahead is the honest budget for a layout that has to survive the rung
+  // ahead; on the three comfortable maps it changes nothing, because 38% of spare
+  // absorbs it.
+  const frozen = lap >= capRung;
+  const budgetS = maxGapS(lap, capRung) / (frozen ? MELT_LAP_RAMP : 1);
+  return splitLongGaps(idx, frameCount, budgetS * 120);
+}
+
+export function rampCapRung(iceLap: number | null): number {
+  return iceLap === null ? Infinity : Math.max(0, iceLap - 1);
+}
 
 // Flakes are spaced by TIME ALONG HIS LAP, and the count falls out of that. A
 // fixed number cannot work across these maps: two put a flake every 250m on
@@ -70,6 +272,35 @@ const MELT_FLAT_LAPS = 1;
 // covers a gap in about eleven, so lap one has slack and the ramp is the thing
 // that takes it away.
 const FLAKE_GAP_S = 8;
+// ...but only while the lap can afford it. That 8 is measured against
+// MELT_FULL_S at the base rate, and the rate is the whole ramp: the budget is
+// 20s on lap one, 9.5s by lap four and 7.45s by lap five, so a gap authored at 8
+// of HIS seconds stops being drivable somewhere in between - and stays that way
+// for every lap after. Measured on track6, where both branches carry a ~500m gap
+// that is ~10 of his seconds: lap four clears it with room and lap five cannot be
+// driven at all, on either route, however cleanly.
+//
+// So the gap is capped against the budget per lap and any that runs over is split
+// (see splitLongGaps). The mode gets harder by melting faster, which is the ramp
+// doing its job; a refill placed out of reach is not difficulty, it is the route
+// being closed.
+//
+// ONE, not a comfort margin - and that is the whole design of this. The split
+// exists to keep a route POSSIBLE, never to keep it comfortable: at 1 a gap is
+// only cut when even a run at his own pace could not cover it, so the lap that is
+// meant to be hardest stays hard.
+//
+// It was 0.75, and that inverted the ladder. Icy Corners' natural gap is 4.2 of
+// his seconds against budgets of 5.82s on lap six and 4.55s on lap seven - so
+// nothing split at six, while seven fell under 0.75 x 4.55 = 3.41 and split to
+// SEVEN flakes at 2.1s apiece. The hardest lap on the map became the softest, and
+// the ice medal easier than the gold below it. Anything under 1 does that
+// eventually; it just picks a different lap on each track.
+const FLAKE_GAP_SAFETY = 1;
+// How much of a lap must actually be driven before crossing the line counts as
+// completing one. Past halfway is unreachable by nudging the gate, and well
+// under any real racing line's worst shortcut.
+const LAP_MIN_PROGRESS = 0.6;
 // Two, so a lap is still one decision and then one more - at one there is
 // nothing to weigh. Six, so a long map is a road you drive rather than a trail
 // of coins you follow.
@@ -106,11 +337,20 @@ const FLAKE_SPREAD_MAX = 9;
 // third longer, which is felt; much past that and a single stretch gets long
 // enough that no flake can save you and the lap is decided by the draw.
 const GAP_JITTER = 0.35;
-// Metres of road that must stay between a flake and the wall. He drives the
-// racing line, which on most corners IS the wall, so an offset measured from his
-// line alone put flakes in places you cannot reach without crashing. This is
-// measured from the road instead and clamps the offset into it.
+// Metres of road that must stay between a flake and the wall on LAP ONE. He
+// drives the racing line, which on most corners IS the wall, so an offset
+// measured from his line alone put flakes where you cannot reach them without
+// crashing. This is measured from the road instead and clamps the offset into it.
+//
+// IT TIGHTENS EVERY LAP, and that is what carries the difficulty after the melt
+// rate stops. The rate ceiling lands on lap eight by design - past there a run
+// that only escalated by melting faster would simply stop escalating - so the
+// flakes keep moving toward the barrier instead. The floor is what keeps it
+// possible: 1.6m still leaves a cube's width and a half of road outside the
+// flake, so the line is tight rather than a wall-scrape.
 const WALL_MARGIN = 3.5;
+const WALL_MARGIN_PER_LAP = 0.3;
+const WALL_MARGIN_MIN = 1.6;
 // Metres, and this is the WHOLE rule: inside it the flake is yours, on the
 // frame you get there. Generous enough to forgive a slide, small enough that
 // you have to drive at it.
@@ -169,26 +409,126 @@ function hash01(a: number, b: number): number {
   return x - Math.floor(x);
 }
 
-// A lap coordinate that survives forks. arcLength restarts at zero on every path
-// and totalLength is the first path only, so neither is one; the seconds at
-// which the trainer passed each sample are monotone along a real lap, so they
-// are. Only used to notice the line being crossed.
-function buildLapClock(track: BuiltTrack, trainer: Trainer): Float32Array {
+// A lap coordinate that survives forks, in METRES ALONG HIS LAP. arcLength
+// restarts at zero on every path and totalLength is the first path only, so
+// neither is one; the distance he had covered when he passed each sample is
+// monotone along a real lap, so it is.
+//
+// Metres rather than the seconds this used to hold. Progress was being read as a
+// fraction of his lap TIME and then multiplied by the lap's length to get a
+// score - which silently assumes he drove at a constant speed. He does not: 23
+// to 49 m/s on track2, and the error peaked at 22 metres, 3.2% of a lap, a third
+// of the way round. Storing distance makes the score exact and deletes the
+// conversion entirely.
+export function buildLapDistance(track: BuiltTrack, trainer: Trainer): Float32Array {
   const frames = trainer.recording.frames;
   const table = new Float32Array(track.samples.length).fill(-1);
   let hint = 0;
+  let covered = 0;
   for (let i = 0; i < frames.length; i++) {
+    if (i > 0) {
+      covered += Math.hypot(frames[i].x - frames[i - 1].x, frames[i].z - frames[i - 1].z);
+    }
     hint = followTrackIndex(track, frames[i].x, frames[i].z, hint);
-    if (table[hint] < 0) table[hint] = i / 120;
+    if (table[hint] < 0) table[hint] = covered;
   }
-  // Samples he never claimed (the far side of a fork he did not take) inherit
-  // the last known time, so the lookup never returns a hole.
+  // Samples he never claimed - the far side of a fork he did not take - used to
+  // inherit the last known value, which made the whole branch ONE coordinate.
+  // Three things broke at once, and all three are this:
+  //   - distance stopped accumulating while you drove that branch, because every
+  //     sample on it answered with the value at the fork;
+  //   - it jumped by the length of the stretch the moment you rejoined;
+  //   - and `reached` never grew, so LAP_MIN_PROGRESS refused the lap - which is
+  //     the refill and the fresh flakes completing one is supposed to pay. The
+  //     branch stayed drivable and silently stopped scoring.
+  //
+  // BY PATH, VIA THE JUNCTIONS - not by runs of holes in the array. The merged
+  // array lays paths end to end in declaration order, so on track6 the branch he
+  // skipped is the LAST block in it: treated as a run, its exit is off the end of
+  // the array and anything accumulated there lands past the finish line, which
+  // inflates max(lapDistance) - the lap length itself - and then no lap is long
+  // enough to count. The topology has the answer instead: a branch runs from one
+  // named junction to another, and both of those have real values on the side he
+  // did drive.
+  const valueAt = (i: number) => (table[i] < 0 ? -1 : table[i]);
+  for (const path of track.paths) {
+    let claimed = -1;
+    for (let i = path.start; i <= path.end; i++) {
+      if (table[i] >= 0) {
+        claimed = i;
+        break;
+      }
+    }
+    // A path he drove: hole-fill it against its own claimed samples further down.
+    if (claimed >= 0) continue;
+    // Entering from whatever leads here, leaving into whatever follows. Both are
+    // read off HIS route, which is what keeps the coordinate continuous at the
+    // fork and at the rejoin.
+    let entry = -1;
+    let exit = -1;
+    for (const other of track.paths) {
+      if (other === path) continue;
+      if (other.to === path.from) entry = Math.max(entry, valueAt(other.end));
+      if (other.from === path.to && valueAt(other.start) >= 0) {
+        exit = exit < 0 ? valueAt(other.start) : Math.min(exit, valueAt(other.start));
+      }
+    }
+    // Cumulative real distance along this path, so a branch that bends covers its
+    // share of the coordinate where the bend actually is.
+    const span = path.end - path.start;
+    const cum = new Float64Array(span + 1);
+    for (let k = 1; k <= span; k++) {
+      const p0 = track.samples[path.start + k - 1];
+      const p1 = track.samples[path.start + k];
+      cum[k] = cum[k - 1] + Math.hypot(p1.x - p0.x, p1.z - p0.z);
+    }
+    const total = cum[span] || 1;
+    // No junction to leave into - or one that wraps back past the start line -
+    // means accumulate instead. The two sides of a fork otherwise share the same
+    // stretch of coordinate, the shorter one advancing through it faster.
+    if (entry < 0) entry = 0;
+    if (exit <= entry) exit = entry + total;
+    for (let k = 0; k <= span; k++) {
+      table[path.start + k] = entry + (exit - entry) * (cum[k] / total);
+    }
+  }
+  // Whatever holes are left are gaps between his own frames on a path he DID
+  // drive - his recording is sparser than the samples are - so the last known
+  // value is the right answer for those.
   let last = 0;
   for (let i = 0; i < table.length; i++) {
     if (table[i] < 0) table[i] = last;
     else last = table[i];
   }
   return table;
+}
+
+// How much road must stay outside a flake on this lap.
+function marginForLap(lap: number): number {
+  return Math.max(WALL_MARGIN_MIN, WALL_MARGIN - lap * WALL_MARGIN_PER_LAP);
+}
+
+// EVERY ROUTE NEEDS A FLAKE. Placement follows HIS RECORDED LAP, and on a forked
+// map he only drove one side of the fork - so the other branch had none at all,
+// and choosing it was a guaranteed melt. That is not a choice between two routes,
+// it is a trap with a road drawn on it.
+//
+// Given a point on one branch, this returns the matching point on its sibling at
+// the same fraction along, for the caller to place a second flake at. Taking
+// EITHER refills you. Duplicating rather than pairing is deliberate: a pair needs
+// shared state and a rule for what becomes of the twin, whereas a duplicate is
+// just another flake that happens to be unreachable this lap - and the count it
+// inflates is shown nowhere. Measured from the sibling's CENTRE line, since he
+// never drove it and there is no racing line there to offset from.
+function forkTwin(track: BuiltTrack, f: { x: number; y: number; z: number }) {
+  const idx = findContainingSampleIndex(track, f.x, f.z, f.y, 3);
+  if (idx < 0) return null;
+  const mine = track.paths[track.samples[idx].pathIndex];
+  const sibling = track.paths.find((p) => p !== mine && !p.closedLoop && p.from === mine.from);
+  if (!sibling) return null;
+  const along = (idx - mine.start) / Math.max(1, mine.end - mine.start);
+  const s = track.samples[Math.round(sibling.start + along * (sibling.end - sibling.start))];
+  return { x: s.x, y: s.y + PLAYER_SIZE / 2, z: s.z };
 }
 
 // How far off his line this lap's flakes sit: a signed offset that never lands
@@ -203,15 +543,19 @@ function offsetForLap(lap: number, u: number, side: number): number {
   return (side < 0.5 ? -1 : 1) * (FLAKE_OFFSET_MIN + u * (max - FLAKE_OFFSET_MIN));
 }
 
-export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
-  const lapClock = buildLapClock(track, trainer);
+/** `iceLap` is the track's top medal rung, as displayed (survivalmedals.ts), or
+ *  null on a track with no ladder authored. It is where the ramp stops. */
+export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: number | null = null): Survival {
+  const capRung = rampCapRung(iceLap);
+  // The lap the ramp stops on, as placeFlakes counts laps: rung is measured from
+  // the first lap that is NOT flat, so the two differ by MELT_FLAT_LAPS - 1.
+  const capLap = capRung + (MELT_FLAT_LAPS - 1);
+  const lapDistance = buildLapDistance(track, trainer);
+  const lapMetres = Math.max(...lapDistance);
   const drivenLapS = trainer.recording.frames.length / 120;
   const frames = trainer.recording.frames;
   const frameCount = frames.length;
-  const flakesPerLap = Math.min(
-    FLAKES_MAX,
-    Math.max(FLAKES_MIN, Math.round(drivenLapS / FLAKE_GAP_S))
-  );
+  const flakesPerLap = Math.min(FLAKES_MAX, Math.max(FLAKES_MIN, Math.round(drivenLapS / FLAKE_GAP_S)));
 
   // Spread around HIS RECORDED LAP rather than around the sample array. The
   // recording is a complete, drivable lap on every map, so no flake can strand
@@ -231,37 +575,42 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
   // moving where the easy part is.
   function placeFlakes(lap: number): Flake[] {
     const out: Flake[] = [];
-    const n = flakesPerLap;
-    // The gaps are what gets randomised, not the flakes. Jittering each flake
-    // inside its own slot leaves every gap the same length on average and the
-    // lap reads as "the same layout, nudged" - which is what it felt like.
-    // Drawing the STRETCHES instead means a lap can genuinely hand you two
-    // quick refills and then a long committed run, and the next one won't.
-    const weights: number[] = [];
-    let total = 0;
-    for (let k = 0; k <= n; k++) {
-      const w = 1 + (hash01(lap * 31 + k, k) - 0.5) * 2 * GAP_JITTER;
-      weights.push(w);
-      total += w;
-    }
-    let acc = 0;
-    for (let i = 0; i < n; i++) {
-      acc += weights[i];
-      // THE FIRST FLAKE OF THE FIRST LAP IS A FREEBIE, and it is the most
-      // important object in the mode. It sits early and exactly on his line
-      // with no lateral offset, so a player who does nothing but follow the
-      // road drives through it. Every other flake is a decision; this one is the
-      // sentence that teaches what a flake DOES, and it has to be read before
-      // the mechanic is ever tested.
-      if (lap === 0 && i === 0) {
-        out.push(place(frames[Math.floor(frameCount * FIRST_FLAKE_AT)], 0));
-        continue;
-      }
-      const at = acc / total;
-      const f = frames[Math.min(frameCount - 1, Math.floor(at * frameCount))];
-      out.push(place(f, offsetForLap(lap, hash01(lap + 7, i), hash01(lap + 19, i))));
+    // EVERY LAP PAST ICE IS THE ICE LAP AGAIN. Capping the melt rate was only a
+    // third of it: the flakes also drift further off his line each lap
+    // (offsetForLap) and are allowed nearer the wall each lap (marginForLap), and
+    // the layout re-rolls its jitter every lap, so the split tripped on some and
+    // not others - measured, Try Not To Drift went 3 flakes at lap seven and 4 at
+    // eight, Cold Cuts 7 then 10. All of that is difficulty, and none of it was
+    // capped, so the ladder's top rung was not actually the top.
+    //
+    // Clamped rather than frozen at construction because the ladder is per track
+    // and this is the one place that needs to know: past `capLap` the layout, the
+    // offsets, the wall margin and the gap budget are all the ones the ice lap
+    // had. What is left climbing is the sky (see rampCapRung), which costs the
+    // player nothing.
+    //
+    // The layout seed is clamped too, so those laps are IDENTICAL rather than
+    // merely equivalent. Past ice the mode is an endurance hold, and a hold that
+    // re-rolls its own layout is still handing out easier and harder laps - just
+    // without a pattern to the mercy.
+    const d = Math.min(lap, capLap);
+    const idx = flakeFrames(d, flakesPerLap, frameCount, capRung);
+    for (let i = 0; i < idx.length; i++) {
+      // THE FIRST FLAKE OF LAP ONE IS A FREEBIE: exactly on his line, no offset,
+      // so a player who only follows the road drives through it. It is the
+      // sentence teaching what a flake DOES, and it has to be read before the
+      // mechanic is tested. flakeFrames puts it first.
+      const want = lap === 0 && i === 0 ? 0 : offsetForLap(d, hash01(d + 7, i), hash01(d + 19, i));
+      pushAt(out, frames[idx[i]], want, d);
     }
     return out;
+  }
+
+  // One flake here, and its twin on the other branch if this is a fork.
+  function pushAt(out: Flake[], f: { x: number; y: number; z: number }, want: number, lap: number) {
+    out.push(placeFlake(track, f, want, lap));
+    const twin = forkTwin(track, f);
+    if (twin) out.push(placeFlake(track, twin, want, lap));
   }
 
   // One flake: his recorded position, shifted `want` metres across the road and
@@ -280,35 +629,7 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
   // on the two forked maps - which is how an earlier version put a flake 80
   // metres off a 28-metre road. The search here is O(samples) and runs a
   // handful of times a lap.
-  function place(f: { x: number; y: number; z: number }, want: number): Flake {
-    const idx = findContainingSampleIndex(track, f.x, f.z, f.y, 3);
-    const s = idx >= 0 ? track.samples[idx] : null;
-    const rightSq = s ? s.right.x * s.right.x + s.right.z * s.right.z : 0;
-    if (!s || rightSq < 1e-6) {
-      // No road found under a recorded position should be impossible - but if it
-      // ever is, his own line is the one place guaranteed to be drivable.
-      return { x: f.x, y: f.y + FLAKE_HOVER, z: f.z, taken: false };
-    }
-    const lat = ((f.x - s.x) * s.right.x + (f.z - s.z) * s.right.z) / rightSq;
-    const room = Math.max(0, s.width / 2 - WALL_MARGIN);
-    const reach = (sign: number) => {
-      const put = Math.min(room, Math.max(-room, lat + sign * Math.abs(want)));
-      return { put, got: Math.abs(put - lat) };
-    };
-    const wanted = reach(want < 0 ? -1 : 1);
-    const other = reach(want < 0 ? 1 : -1);
-    // The preferred side wins when it delivers a real detour; otherwise take
-    // whichever side the road actually has space on. Where neither clears the
-    // reach the road is simply too narrow there, and the flake is a gift - see
-    // FLAKE_OFFSET_MIN.
-    const at = wanted.got >= FLAKE_OFFSET_MIN || wanted.got >= other.got ? wanted.put : other.put;
-    return {
-      x: s.x + s.right.x * at,
-      y: f.y + FLAKE_HOVER,
-      z: s.z + s.right.z * at,
-      taken: false,
-    };
-  }
+
 
   const state: SurvivalState = {
     melt: 0, meltRate: 1, heat: 0, lap: 0, flakes: placeFlakes(0), flakesLeft: flakesPerLap,
@@ -318,11 +639,17 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
   // refuses a lap driven untidily, correct for a leaderboard and wrong for a
   // mode where untidy laps are the norm.
   let prevAt = -1;
+  // Where you are around this lap and the furthest you have ever been, both in
+  // metres. See the block in step() for why two numbers are needed.
+  let pos = 0;
+  let reached = 0;
   let lapped = false;
   let collected = false;
 
   function startLap(lap: number) {
     state.lap = lap;
+    pos = 0;
+    reached = 0;
     state.melt = 0;
     state.flakes = placeFlakes(lap);
     state.flakesLeft = flakesPerLap;
@@ -334,19 +661,49 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
     step(player: PlayerState, dt: number) {
       if (state.over) return;
       state.elapsedMs += dt * 1000;
-      // Straight-line travel, which keeps counting through a spin.
-      state.metres += Math.hypot(player.x - player.prevX, player.z - player.prevZ);
 
       const q = player.lastTrackQuery;
       if (q) {
-        const at = lapClock[q.index] ?? 0;
-        // A big jump backwards through the lap clock is the line crossed.
-        if (prevAt >= 0 && prevAt - at > drivenLapS * 0.5) {
-          startLap(state.lap + 1);
-          lapped = true;
+        const at = lapDistance[q.index] ?? 0;
+        // HOW FAR ROUND YOU HAVE GOT, INTEGRATED STEP BY STEP. Both scores hang
+        // off this and both were exploitable: metres was odometer distance so
+        // reversing ADDED to it, and any forward crossing counted a lap, so
+        // shuttling the gate paid a refill each time - 8,881m and thirteen laps
+        // without driving one.
+        //
+        // Reading the clock directly cannot fix it; the first attempt proved it.
+        // The clock WRAPS, so reversing over the line teleports `at` from nearly
+        // zero to nearly a full lap, which looks exactly like having gone round.
+        // Only the step-by-step sum tells those apart: a wrap is recognised and
+        // thrown away rather than counted.
+        //
+        // `pos` is where you are, which reversing pushes down. `reached` is the
+        // furthest you have been, which nothing pushes down - so ground covered
+        // twice is paid for once.
+        if (prevAt >= 0) {
+          const step = at - prevAt;
+          const half = lapMetres * 0.5;
+          if (step < -half) {
+            // Forward over the line. A lap only counts if one was actually
+            // driven; otherwise this is the gate being nudged, and the run
+            // starts the lap again with its earnings intact.
+            if (reached > lapMetres * LAP_MIN_PROGRESS) {
+              startLap(state.lap + 1);
+              lapped = true;
+            }
+            pos = 0;
+          } else if (step > half) {
+            pos = 0; // reversed over the line - you are behind it now
+          } else {
+            pos = Math.max(0, pos + step);
+            reached = Math.max(reached, pos);
+          }
         }
         prevAt = at;
       }
+      // Whole laps behind you, plus the furthest into this one you have been.
+      // Both already in metres, so there is no conversion to get wrong.
+      state.metres = state.lap * lapMetres + reached;
 
       // Flat XZ distance: a flake hovering above the road should be catchable
       // from a bank or a crest without asking the player to judge height.
@@ -364,14 +721,22 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
         collected = true;
       }
 
+      // NOT capped at ice. The ladder stops asking for anything past its top rung,
+      // but the melt does not stop climbing - otherwise the run has no ending, and
+      // measured, it had none: past ice every lap was identical and a clean driver
+      // went round forever. What ice caps is the flake LAYOUT (placeFlakes), so
+      // from there the refills stay put while the melt gains on them, and the lap
+      // after ice is the first one they cannot cover.
       const rung = Math.max(0, state.lap - (MELT_FLAT_LAPS - 1));
-      state.meltRate = Math.min(MELT_RATE_MAX, Math.pow(MELT_LAP_RAMP, rung));
+      state.meltRate = rampRate(rung);
+      // Clamped here rather than in the ramp: the sky has a hottest it can look,
+      // and the melt has no fastest it can go.
       // Square-rooted, and that is not decoration. The rate ramps GEOMETRICALLY,
       // so a linear reading of it sits at 0.08 on lap two and 0.18 on lap three -
       // the sky would not visibly move until lap five, by which point most runs
       // are over. The curve front-loads the change so the second lap already
       // looks hotter than the first, which is when the player needs telling.
-      state.heat = Math.sqrt((state.meltRate - 1) / (MELT_RATE_MAX - 1));
+      state.heat = Math.min(1, Math.sqrt((state.meltRate - 1) / (MELT_RATE_MAX - 1)));
       state.melt += (dt / MELT_FULL_S) * state.meltRate;
       if (state.melt >= 1) {
         state.melt = 1;
@@ -399,6 +764,8 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer): Survival {
       state.metres = 0;
       state.over = false;
       prevAt = -1;
+      pos = 0;
+      reached = 0;
       lapped = false;
       collected = false;
     },
