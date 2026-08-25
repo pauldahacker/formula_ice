@@ -9,6 +9,7 @@ import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { currentMode } from '../data/mode';
 import { fetchFieldSize, fetchTimeDistribution, fetchMyStanding } from '../net/leaderboard';
+import { fetchSurvivalStanding, fetchSurvivalFieldSize } from '../net/survivalboard';
 import { afterLoad } from '../core/afterload';
 import { getPreview, drawPreview } from './trackthumb';
 import { formatMs } from './format';
@@ -50,7 +51,24 @@ export function createTrackTile(
     .catch(() => {});
   const name = document.createElement('span');
   name.className = 'track-name';
-  name.textContent = track.name;
+  // Both names go in the DOM, stacked in one grid cell, and the theme picks
+  // which is visible (style.css). Rendering only the current mode's name sized
+  // the tile - and through it the whole grid and the board panel beside it - by
+  // whichever mode had the longest name, so the home page was bigger in
+  // survival than in time trial.
+  if (track.survivalName) {
+    const main = document.createElement('span');
+    main.className = 'tn-main';
+    main.textContent = track.name;
+    const sv = document.createElement('span');
+    sv.className = 'tn-sv';
+    sv.textContent = track.survivalName;
+    name.append(main, sv);
+  } else {
+    const only = document.createElement('span');
+    only.textContent = track.name;
+    name.appendChild(only);
+  }
   const best = document.createElement('span');
   best.className = 'track-best';
   best.textContent = survival
@@ -99,14 +117,30 @@ export function createTrackTile(
   // paid five times over on the landing page - and it pages now. An authored
   // ladder needs no network at all, so it draws in the same frame as the tile.
   if (survival) {
-    // Nothing else below applies: no time-trial ladder and no board fetch. The
-    // row is still ALWAYS appended, empty when there is no run yet - same reason
-    // as the rank row below, so every tile spends the same height on labels and
-    // the drawings all come out the same size.
+    // Nothing else below applies - no time-trial ladder - but the rank row now
+    // mirrors the time-trial one exactly: your standing on the survival board,
+    // or the size of the field when you have no run to rank. It used to carry
+    // "lap X", which the medal strip already says; where the distance PUTS you
+    // is the one thing on this tile nothing else answered. Row always appended,
+    // same reason as below - every tile spends the same height on labels.
     const svRank = document.createElement('span');
     svRank.className = 'track-rank';
-    if (svBest && svBest.metres > 0) svRank.textContent = `lap ${lapReached(svBest.laps)}`;
     best.append(svRank);
+    if (svBest && svBest.metres > 0) {
+      void fetchSurvivalStanding(track.url, track.version ?? 1, svBest.metres).then((s) => {
+        if (s) svRank.textContent = `#${s.rank} / ${s.total}`;
+      });
+    } else {
+      // Deferred like the time-trial field size below, and for its rationale.
+      void afterLoad()
+        .then(() => fetchSurvivalFieldSize(track.url, track.version ?? 1))
+        .then((n) => {
+          if (!n) return;
+          const count = n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
+          svRank.textContent = `${count} player${n === 1 ? '' : 's'}`;
+        })
+        .catch(() => {});
+    }
   } else if (track.medals) {
     drawMedals(computeTargets([], track.authorTimeMs, track.medals));
   } else {

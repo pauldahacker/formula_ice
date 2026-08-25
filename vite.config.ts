@@ -36,10 +36,11 @@ function dropCrazyGamesSdk(): Plugin {
 // NOT preload three: renderHome defers it behind afterLoad() on purpose, and a
 // preload would put it back on the critical path for exactly the page that was
 // carefully kept clear of it. The condition mirrors the one main.ts branches on,
-// and has to keep mirroring it: an explicit ?track=, or a first-time visitor ON
-// TOUCH, who firstVisitTrack() drops straight onto a track. A first-time visitor
-// on a mouse now gets the menu, so preloading for them would be the exact mistake
-// this paragraph exists to avoid. Anything that throws (storage blocked) simply
+// and has to keep mirroring it: an explicit ?track=, or ANY first-time visitor -
+// firstVisitTrack() drops them straight onto a track on every device since
+// 2026-08-24 (it was touch-only before; the reasoning moved with the code, see
+// trackselect.ts). Returning visitors without ?track= get the menu, and only
+// they should skip the preload. Anything that throws (storage blocked) simply
 // skips the preload, which costs a round trip and breaks nothing.
 function preloadTrackBoot(): Plugin {
   return {
@@ -68,9 +69,8 @@ function preloadTrackBoot(): Plugin {
               injectTo: 'head-prepend',
               children:
                 `try{var p=new URLSearchParams(location.search);` +
-                `var firstOnTouch=!localStorage.getItem('webcube.lastTrack')` +
-                `&&matchMedia('(pointer: coarse)').matches;` +
-                `if(p.has('track')||firstOnTouch){` +
+                `var firstVisit=!localStorage.getItem('webcube.lastTrack');` +
+                `if(p.has('track')||firstVisit){` +
                 `${JSON.stringify(boot)}.forEach(function(f){` +
                 `var l=document.createElement('link');l.rel='modulepreload';` +
                 `l.href='./'+f;document.head.appendChild(l)})}}catch(e){}`,

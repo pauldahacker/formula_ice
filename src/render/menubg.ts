@@ -27,7 +27,9 @@ export function createMenuBackground(): MenuBackground {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setClearColor(0x08114c); // shown until the first track finishes loading
+  // Shown until the first track finishes loading - the mode's own background,
+  // or the survival home flashes time trial's night blue for a beat.
+  renderer.setClearColor((currentMode() === 'survival' ? EMBER : ICE).background);
   const canvas = renderer.domElement;
   canvas.className = 'menu-bg';
   document.body.appendChild(canvas);
@@ -40,8 +42,8 @@ export function createMenuBackground(): MenuBackground {
   let head = 0; // float sample index the camera rides along
 
   // The preview is the world you are about to play, not a fixed ice one: pick
-  // survival on the toggle and the same six maps fly past as lava fields. It is
-  // the only place the choice can be SEEN before it is made.
+  // survival on the toggle and the same six maps fly past as sunlit desert. It
+  // is the only place the choice can be SEEN before it is made.
   function build(mapData: MapData): Built {
     const palette = currentMode() === 'survival' ? EMBER : ICE;
     // Mutates TERRAIN_STYLE, which the terrain bake reads - so it has to land
@@ -51,7 +53,9 @@ export function createMenuBackground(): MenuBackground {
     scene.background = new THREE.Color(palette.background);
     scene.fog = new THREE.Fog(palette.fog, 100, 400);
     const track = buildMap(mapData);
-    createAurora(scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain);
+    // The journey pins the flythrough at its day station (heat 0) - without it
+    // the preview would miss the sun glow and mid band the game opens on.
+    createAurora(scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain, palette.sky.journey);
     createWorld(scene, track, palette);
     // Bake the sky + world into an env map so the ice rails reflect like in-game.
     const pmrem = new THREE.PMREMGenerator(renderer);

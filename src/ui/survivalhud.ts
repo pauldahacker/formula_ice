@@ -8,6 +8,7 @@ import type { SurvivalState } from '../sim/survival';
 import type { SurvivalBest } from '../data/survivalrecords';
 import { createPanic } from './survivalpanic';
 import { createSurvivalResult } from './survivalresult';
+import { createSurvivalStartBoard } from './survivalstartboard';
 import type { TrackDef } from '../data/tracks';
 import { lapReached } from '../data/survivalmedals';
 import type { SurvivalTargets } from '../data/survivalmedals';
@@ -24,8 +25,9 @@ export type SurvivalHud = {
   setBoostBar(x: number, yCenter: number, frac: number, show: boolean): void;
   /** The run is over. Drops the live warnings - see endRun() below. */
   endRun(): void;
-  /** The start-line board. Empty html hides it. */
-  setBoard(html: string): void;
+  /** The start-line board: the whole field on the shared scroll window, with
+   *  the Top / own-row jumps (survivalstartboard.ts). Empty rows hide it. */
+  setBoard<T>(rows: T[], html: (slice: T[], offset: number) => string, ownIndex: number): void;
   /** `prev` is the best BEFORE this run - the screen is a comparison against it. */
   showResult(
     s: SurvivalState,
@@ -38,7 +40,7 @@ export type SurvivalHud = {
    *  way out of a track is the same object in both modes. */
   setNextTrack(track: TrackDef, onGo: () => void): void;
   hide(): void;
-  setStanding(rank: number, total: number, from: number | null): void;
+  setStanding(rank: number, total: number, from: number | null, chase?: { name: string; gapM: number } | null): void;
   setResultBoard(html: string, from: number | null, to: number): void;
 };
 
@@ -51,7 +53,7 @@ export type SurvivalHud = {
 // the cube, and a resource you are about to run out of should not look identical
 // to a full one at a glance.
 const ICE_STOPS = [[126, 200, 255], [216, 242, 255]];
-const FIRE_STOPS = [[255, 58, 18], [255, 176, 122]];
+const FIRE_STOPS = [[255, 84, 20], [255, 190, 128]];
 
 function mix(a: number[], b: number[], t: number): string {
   const c = a.map((v, i) => Math.round(v + (b[i] - v) * t));
@@ -62,6 +64,13 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
   const root = document.createElement('div');
   root.className = 'sv';
   root.innerHTML =
+    // The one sentence a first-time player gets about what this mode IS, at the
+    // start line, in the slot the distance readout takes over once they move.
+    // It existed nowhere a new player could see it: the mode note renders only
+    // on the home page, and first-time visitors skip the home page entirely
+    // (trackselect.ts) - so their entire briefing was "grab the snowflakes to
+    // refreeze", a callout that fires after the run has already started.
+    `<div class="sv-objective">Go as far as you can without melting!</div>` +
     // Distance is the score, so it gets the big number where the lap clock used
     // to be.
     `<div class="sv-dist"><b>0</b><span>metres</span></div>` +
@@ -74,9 +83,10 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
     // centred and hangs from y92, and "grab the snowflakes to refreeze" printed
     // straight through anything parked there.
     `<div class="sv-lap">Lap 1</div>` +
-    // The board, at the start line only. Same frame and same rows as the menu's,
-    // because it is the same question asked in the same words - who has gone
-    // furthest here - and a second look for it would be a second thing to learn.
+    // The board, at the start line only. Same frame, rows and jump buttons as
+    // the time-trial pre-race board, because it is the same question asked in
+    // the same place - where do you stand here - and a second look for it would
+    // be a second thing to learn. Filled by survivalstartboard.ts.
     `<div class="leaderboard sv-board hidden"></div>` +
     // No flake counter. It sat where the gap to Professor Ice used to, and it
     // was answering a question the road already answers - the flakes are
@@ -89,7 +99,11 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
     // Melting is constant, so the ice left is the thing being managed. A thick
     // named column up the left edge: draining downward reads as the cube
     // shrinking, which draining sideways never did.
-    `<div class="sv-ice"><span class="sv-ice-name">Size</span>` +
+    // "Ice", not "Size": the column IS the cube's size, but "Size" names the
+    // geometry while "Ice" names the resource - and the objective line above,
+    // the callout and the flakes all talk about freezing, so the bar should
+    // answer to the same word.
+    `<div class="sv-ice"><span class="sv-ice-name">Ice</span>` +
     `<div class="sv-ice-track"><div class="sv-ice-fill"></div></div>` +
     `<span class="sv-rate"></span></div>` +
     // The drift-boost bar - a small green fill stuck to the cube's right side,
@@ -99,8 +113,7 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
     // The last-moments red. Fades in over the final quarter of the cube rather
     // than snapping on at a threshold: a wash that ARRIVES is a warning you can
     // act on, one that appears is a jump scare you can only flinch at.
-    `<div class="sv-panic"></div>` +
-    `<div class="sv-result"></div>`;
+    `<div class="sv-panic"></div>`;
   document.body.appendChild(root);
 
   const distEl = root.querySelector('.sv-dist b') as HTMLElement;
@@ -116,12 +129,11 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
   // see survivalresult.ts. The three methods below are pass-throughs so callers
   // still see one survival HUD.
   const result = createSurvivalResult(root, targets);
+  // The start-line board is its own module too, same pattern as the two above.
+  const startBoard = createSurvivalStartBoard(boardEl);
 
   return {
-    setBoard(html) {
-      boardEl.innerHTML = html;
-      boardEl.classList.toggle('hidden', html === '');
-    },
+    setBoard: startBoard.set,
     setBoostBar(x, yCenter, frac, show) {
       boostEl.classList.toggle('hidden', !show);
       if (!show) return;

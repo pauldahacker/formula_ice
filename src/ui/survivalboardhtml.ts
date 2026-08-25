@@ -13,6 +13,75 @@ import type { SurvivalEntry } from '../net/survivalboard';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import type { SurvivalTargets } from '../data/survivalmedals';
 import { rowHtml } from './boardhtml';
+import type { SurvivalBest } from '../data/survivalrecords';
+import { escapeHtml } from './format';
+
+// One row of the BROWSABLE field - the start-line and pause boards, which run on
+// the same scroll window as the time-trial ones (rowwindow.ts) and so use its
+// .lb-row markup: the window measures that class to size itself, and matching
+// rows are what make the two modes' boards read as the same component. The
+// tov-row fragments above stay as they are - they belong to the menu overlay.
+// `metres` null is the player's own placeholder row, before they have a run.
+export type SvBoardRow = {
+  rank: number | null;
+  name: string;
+  metres: number | null;
+  laps: number;
+  isUser: boolean;
+};
+
+// The whole field as rows, ranked by position - the full fetch arrives in board
+// order, so rank is the index and needs no standing round-trip. The player is
+// appended last and unranked when the field does not hold them (no run, or an
+// unsubmitted local best), same as fetchFullLeaderboard, so the own-row jump
+// always has somewhere to land.
+export function buildSurvivalRows(
+  entries: SurvivalEntry[],
+  myName: string,
+  best: SurvivalBest | null
+): SvBoardRow[] {
+  const me = currentUserId();
+  const rows: SvBoardRow[] = entries.map((e, i) => ({
+    rank: i + 1,
+    name: e.name,
+    metres: e.metres,
+    laps: e.laps,
+    isUser: e.userId === me,
+  }));
+  if (!rows.some((r) => r.isUser))
+    rows.push({
+      rank: null,
+      name: myName,
+      metres: best && best.metres > 0 ? best.metres : null,
+      laps: best?.laps ?? 0,
+      isUser: true,
+    });
+  return rows;
+}
+
+// A slice of the field for the scroll window. `_offset` is part of the window's
+// renderer contract; nothing here is clickable, so no row needs its absolute
+// index the way the time-trial boards do. Own row only carries the tier tint,
+// same single-row rule as everywhere else.
+export function survivalLbRowsHtml(
+  rows: SvBoardRow[],
+  _offset: number,
+  targets: SurvivalTargets | null
+): string {
+  return rows
+    .map((r) => {
+      const tier =
+        r.isUser && r.metres !== null && targets ? survivalMedalFor(lapReached(r.laps), targets) : null;
+      return (
+        `<div class="lb-row${r.isUser ? ' me' : ''}">` +
+        `<span class="lb-rank">${r.rank ?? '—'}</span>` +
+        `<span class="lb-name">${escapeHtml(r.name)}</span>` +
+        `<span class="lb-time${tier ? ` tier-${tier}` : ''}">` +
+        `${r.metres === null ? '—' : `${r.metres} m`}</span></div>`
+      );
+    })
+    .join('');
+}
 
 export function survivalRowsHtml(rows: SurvivalEntry[], targets: SurvivalTargets | null): string {
   const me = currentUserId();

@@ -75,7 +75,7 @@ const { mapPaths } = await load('/src/sim/map.ts');
 const { decodeGhost, encodeGhost } = await load('/src/net/ghostcodec.ts');
 const { TRACKS } = await load('/src/data/tracks.ts');
 const { buildTracks } = await load('/src/sim/track.ts');
-const { createSurvival, buildLapDistance, maxGapS, splitLongGaps, rampCapRung, flakeFrames } =
+const { createSurvival, buildLapDistance, maxGapS, splitLongGaps, rampCapRung, flakeFrames, flakesPerLapFor } =
   await load('/src/sim/survival.ts');
 // MELT_FULL_S is private to the module; the budget arithmetic below only needs
 // its value, and a mismatch would surface as this test's own claim failing.
@@ -291,6 +291,47 @@ check('survival ladders ascend', () => {
   }
 });
 
+// Each rung must gate on a NEW, harder lap. The gap-split (splitLongGaps) makes
+// the lap after a split softer than the spike before it, so a medal placed past
+// the spike shares the spike as its gate with every medal above it - measured,
+// gold and ice paid out on the same breakthrough run on three tracks, and the
+// ladder emptied in a sitting. The wall for a medal is the worst refill gap (in
+// trainer seconds, against that lap's real melt budget) across every lap the
+// medal requires; walls must strictly rise up the ladder. Layout arithmetic
+// mirrors createSurvival: layouts clamp at the ice rung, budgets do not.
+check('survival medal walls rise with the ladder', () => {
+  for (const t of TRACKS) {
+    if (!t.survivalMedals) continue;
+    const slug = t.url.replace(/^maps\//, '').replace(/\.json$/, '');
+    const frames = pub(`tutors/${slug}_lap1.json`).frameCount;
+    const n = flakesPerLapFor(frames / 120);
+    const capRung = rampCapRung(t.survivalMedals.ice ?? null);
+    // Worst gap on 0-based lap `lap`, as a fraction of the melt budget the
+    // player actually has there (uncapped rung, matching step()).
+    const worstAt = (lap) => {
+      const idx = flakeFrames(Math.min(lap, capRung), n, frames, capRung);
+      const ends = [...idx, frames];
+      let worst = ends[0];
+      for (let i = 1; i < ends.length; i++) worst = Math.max(worst, ends[i] - ends[i - 1]);
+      return worst / 120 / maxGapS(lap, Infinity);
+    };
+    let prev = { tier: 'start', wall: 0 };
+    for (const [tier, disp] of Object.entries(t.survivalMedals).sort((a, b) => a[1] - b[1])) {
+      // Displayed medal M is awarded on crossing into displayed lap M, i.e.
+      // after surviving 0-based laps 0 .. M-2.
+      let wall = 0;
+      for (let lap = 0; lap <= disp - 2; lap++) wall = Math.max(wall, worstAt(lap));
+      if (wall <= prev.wall) {
+        throw new Error(
+          `${t.name}: ${tier}@${disp} binds ${(wall * 100).toFixed(0)}%, ` +
+            `no harder than ${prev.tier}'s ${(prev.wall * 100).toFixed(0)}% - the rung is free`
+        );
+      }
+      prev = { tier, wall };
+    }
+  }
+});
+
 check('survival bronze asks for a lap that was actually driven', () => {
   for (const t of TRACKS) {
     if (!t.survivalMedals) continue;
@@ -305,9 +346,10 @@ check('survival bronze asks for a lap that was actually driven', () => {
 });
 
 check('survival ladders stop at the melt cap', () => {
-  // meltRate = min(MELT_RATE_MAX, MELT_LAP_RAMP ** lap) reaches its cap on lap 8,
-  // and past that the run stops getting harder and only gets longer. A target up
-  // there asks for endurance rather than skill.
+  // The rate no longer caps at 4.5 (survival.ts keeps only the 10x sanity
+  // bound); what stops at ice is the flake LAYOUT. Past lap 8 the frozen layout
+  // is up against a melt that has more than doubled since it was laid, so a
+  // target out there sits on ground that gets strictly worse every lap.
   const CAP_LAP = 8;
   for (const t of TRACKS) {
     if (!t.survivalMedals) continue;

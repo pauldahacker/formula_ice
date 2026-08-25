@@ -69,7 +69,11 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
   scene.add(light);
 
   const startLine = createStartLine(scene, track);
-  return { flashStartLine: startLine.flash };
+  // The light handles ride along for survival's sky journey (main.ts applyHeat
+  // recolours them as the sun sets), and the terrain material with them - the
+  // baked sand is unlit, so its color multiplier is how dusk reaches the
+  // ground. menubg ignores all three.
+  return { flashStartLine: startLine.flash, ambientLight, sunLight: light, terrainMat: terrain.material };
 }
 
 // Start/finish: a vertical glowing net you drive through - a grid of bright
@@ -77,6 +81,9 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
 // sample (track.ts), a short way ahead of where the cube spawns, so a standing
 // start looks AT the line instead of standing on it. Local frame: X across the
 // road (right), Y up (surface normal), so the net stands upright across the track.
+// Deliberately icy in BOTH worlds: in survival the line is the refreeze, so the
+// one cold thing in the desert is the thing that saves you - and cyan on gold
+// is the strongest contrast the palette has.
 const GATE_HEIGHT = 2;
 const GATE_COL_STEP = 2; // spacing of vertical lines
 const GATE_ROW_STEP = 1.0; // spacing of horizontal lines

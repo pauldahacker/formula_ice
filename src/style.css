@@ -92,14 +92,12 @@ textarea {
   --tile-quiet: #2a6b85;
 }
 
-/* Fire rather than ice: a red face, charred edges, and a light that is firelight
-   instead of a cold sky. Same bevel, same motion - only the hue says which world
-   you are in.
-   The face was #b8563a, which is clay: too much orange in it to read as the same
-   world as the sky. The ink stays near-black because the ice look depends on a
-   dark label over a lit face; against a red that deep the contrast is the thing
-   to watch, so the face is a bright red rather than a deep one - it measures
-   3.8:1 against the ink, which is where the clay was. */
+/* Sand rather than ice: a sun-lit golden face, baked-earth edges, and a light
+   that is desert glare instead of a cold sky. Same bevel, same motion - only
+   the hue says which world you are in. Retuned with the sky overhaul: the old
+   ember red belonged to the orange-on-dark world (its own history - clay at
+   3.8:1, #e05f42 at 5.16 - is in git); the buttons now sit in the dunes'
+   palette, gold face over deep-brown ink. */
 body.survival-mode {
   /* How much room the distance readout takes at the top of the screen. Named
      because two elements need the answer: the readout draws it, and the pause
@@ -107,23 +105,22 @@ body.survival-mode {
      12px offset, the clamped number at line-height 1, and the "metres" label
      under it. */
   --sv-dist-h: calc(31px + clamp(30px, 6vw, 52px));
-  /* LIT, not deep. #c9382a measured 3.58:1 against the ink - a little over half
-     the ice theme's 6.55 - and it is the face that has to give, because the ink
-     cannot: taken all the way to pure black it only reaches 4.08. Raising the
-     face to #e05f42 puts the pair at 5.16:1, clear of the 4.5 readability bar,
-     while still reading as a hot ember rather than the coral that matching ice's
-     6.5 exactly would have forced. */
-  --btn-face: #e05f42;
-  --btn-sheet: #ef7a5e;
-  --btn-edge: rgba(74, 12, 6, 0.78);
-  --btn-edge-solid: rgba(74, 12, 6, 1);
-  --btn-ink: #2c0705;
-  --btn-ink-hover: rgb(46, 4, 2);
-  --btn-light: rgba(255, 190, 160, 0.7);
+  /* LIT, and finally legible. Gold is a bright hue by nature, so the pair lands
+     at 8.12:1 face-to-ink - past ice's 6.55 without forcing either colour; the
+     ember red (#e05f42 on #2c0705) topped out at 5.16 because red has no
+     brightness to give. The face is the dunes' lit-crest gold pulled toward
+     neutral so the labels sit on sand, not in it. */
+  --btn-face: #e8b25c;
+  --btn-sheet: #f2c47a;
+  --btn-edge: rgba(90, 42, 10, 0.78);
+  --btn-edge-solid: rgba(90, 42, 10, 1);
+  --btn-ink: #3a1c08;
+  --btn-ink-hover: rgb(46, 20, 4);
+  --btn-light: rgba(255, 228, 176, 0.7);
   /* The same two roles as the ice pair, at the same distance from their face:
-     3.76:1 and 2.40:1 against ice's 3.74 and 2.66. */
-  --tile-stat: #5c1508;
-  --tile-quiet: #8a2c14;
+     4.38:1 and 2.80:1 against ice's 3.74 and 2.66. */
+  --tile-stat: #7a3d12;
+  --tile-quiet: #9c5a28;
 }
 
 .ice-btn {
@@ -276,10 +273,19 @@ body.survival-mode {
      left below the board's own top. A CSS cap on top of that just shrank the
      window back and put the mismatch back. */
   /* #app is pointer-events:none so the HUD never eats a click meant for the
-     road. This board is the one part of it you're meant to touch: without this
-     it could be neither scrolled nor clicked, only looked at. */
-  pointer-events: auto;
+     road. This board is the one part of it you're meant to touch - but only
+     where it has CONTENT: the container itself passes events through, and the
+     scroller and jump row below re-enable them. In portrait touch the pre-race
+     rule stretches this container across the whole drift half, and a container
+     that ate taps there meant a first tap on "Hold this side to drift" did
+     nothing at all (input.ts treats .leaderboard.full as a UI target). */
+  pointer-events: none;
   padding: 8px 8px 6px;
+}
+
+.leaderboard.full .lb-scroll,
+.leaderboard.full .lb-nav {
+  pointer-events: auto;
 }
 
 /* The rows scroll; the jump buttons underneath stay put. */
@@ -292,7 +298,7 @@ body.survival-mode {
 
 /* The scrolling boards carry the WHOLE field - Try Not To Drift is already past
    2800 names - but only the rows near the viewport are ever in the DOM, so there
-   is no offscreen layout left to skip (createRowWindow in ui.ts). A
+   is no offscreen layout left to skip (createRowWindow in rowwindow.ts). A
    content-visibility pass lived here first and had to go with it: the row window
    measures a real row to size itself, and a placeholder height reported for a
    row that happens to sit outside the viewport would poison every offset it
@@ -1511,7 +1517,21 @@ body.is-paused .leaderboard {
    loop and this is the exit, and a screen with two equally loud buttons on it
    makes the player choose where they should just be able to react. Still a full
    touch target - 44px tall - because quiet must not mean fiddly. */
-.sv-home {
+.sv-home,
+/* The two doors out of the panel share one row - stacked, the second fell
+   below the fold on a landscape phone (ui.ts, .pause-doors). */
+.pause-doors {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* The row centres; the auto side-margins below would shove the pair apart. */
+.pause-doors .pause-home {
+  margin: 10px 0 0;
+}
+
+.pause-home {
   display: block;
   margin: 10px auto 0;
   min-height: 44px;
@@ -1526,7 +1546,9 @@ body.is-paused .leaderboard {
 }
 
 .sv-home:hover,
-.sv-home:focus-visible {
+.sv-home:focus-visible,
+.pause-home:hover,
+.pause-home:focus-visible {
   color: #fff;
   border-color: rgba(255, 255, 255, 0.45);
 }
@@ -1563,6 +1585,48 @@ body.is-paused .leaderboard {
 
 .sv-rank.hidden {
   display: none;
+}
+
+/* The named gap to the row above - the reason to press retry, so it reads as a
+   goal, warm against the grid's quiet stats. Spans the seam: it is a sentence,
+   not a left/right pair. */
+.sv-result-stats > p.sv-chase {
+  display: block;
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 214, 170, 0.92);
+}
+
+.sv-result-stats > p.sv-chase.hidden {
+  display: none;
+}
+
+/* The ask: one field, one button, centred across the seam. The input reuses
+   .pause-name-input wholesale (it IS that field, on a second door), so only
+   the row's own layout lives here. */
+.sv-result-stats > p.sv-name-ask {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: center;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.sv-result-stats > p.sv-name-ask.hidden {
+  display: none;
+}
+
+.sv-name-ask .pause-name-input {
+  flex: 0 1 180px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.sv-name-ask .sv-name-save {
+  font-size: 12px;
+  padding: 6px 14px;
 }
 
 .sv-result .sv-rank-now {
@@ -1725,6 +1789,17 @@ body.is-paused .leaderboard {
   z-index: 50; /* above .home (40) so the buttons stay clickable on the menu */
   display: flex;
   gap: 8px;
+  /* Fades with the melted screen below rather than blinking. */
+  transition: opacity 220ms ease;
+}
+
+/* Melted screen (survivalresult.ts toggles the class): the run is over, so a
+   pause button is an overlay over an overlay - and it sits a thumb's width from
+   the any-tap retry. Faded, not display:none, so it returns on the same curve
+   the result screen leaves on. */
+body.sv-melted .top-bar {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Small square icon button, so it takes a shallower bevel than a full tile. */
@@ -2591,10 +2666,32 @@ body.photo-mode #loading {
   /* The map yields, never the name: squeezed below its reserved line the text
      kept its two lines and painted them over the drawing instead. */
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  /* A one-cell grid holding BOTH of the track's names (tracktile.ts), so the
+     tile's intrinsic width - which sizes the whole grid, and through it the
+     board panel stretched beside it - is the same in either mode. Rendering
+     only the current name made the home page wider in whichever mode happened
+     to hold the longest one. */
+  display: grid;
+  place-items: center;
   overflow-wrap: break-word;
+}
+
+.track-name > span {
+  grid-area: 1 / 1;
+}
+
+/* visibility, not display: a display:none name stops contributing width, which
+   is the exact regression the stacked pair exists to prevent. */
+.track-name > .tn-sv {
+  visibility: hidden;
+}
+
+body.survival-mode .track-name > .tn-main {
+  visibility: hidden;
+}
+
+body.survival-mode .track-name > .tn-sv {
+  visibility: visible;
 }
 
 .track-best {
@@ -3154,6 +3251,28 @@ body.photo-mode #loading {
     display: none;
   }
 
+  /* Survival keeps a small map while driving. The flakes ARE the mode - from
+     lap three a missed one ends the run, and they sit further off the line and
+     nearer the walls every lap - and this map is the only thing that says
+     which side of the road the next one is on. Touch was playing the
+     information-poor version of exactly the mode where one blind pickup is
+     fatal. Parked under the lap corner, where neither thumb zone reaches and
+     pointer-events:none already lets every tap through; time trial stays
+     hidden - its map is decoration and the corner budget is tighter there.
+     Not pre-race (the start board owns that corner) and not paused (the pause
+     reveal below has its own, bigger placement). */
+  body.survival-mode:not(.pre-race):not(.is-paused) .minimap {
+    display: block;
+    top: 46px;
+    right: calc(12px + var(--safe-r, 0px));
+    bottom: auto;
+    left: auto;
+    width: 88px;
+    height: 88px;
+    padding: 4px;
+    opacity: 0.85;
+  }
+
   /* Revealed on touch only, and stood down while paused or on the menu so it
      can't sit over the overlay. */
   .drift-pad {
@@ -3240,6 +3359,7 @@ body.photo-mode #loading {
       right: 0;
       width: auto;
     }
+
   }
 
   .joystick-base {
@@ -4791,6 +4911,57 @@ body.survival-mode .sv {
   text-align: center;
 }
 
+/* Nothing driven yet, nothing to count - and in portrait the start board owns
+   the top of the screen, where the zero was printing under its left edge. Same
+   rule the lap corner follows (body.pre-race .sv-lap below). The objective
+   line takes the slot instead. */
+body.pre-race .sv-dist {
+  display: none;
+}
+
+/* The mode, in one sentence, at the start line only - it swaps with .sv-dist
+   above, so the top-centre slot always holds exactly one of the two. */
+.sv-objective {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: rgba(255, 236, 218, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  padding: 0 12px;
+}
+
+body:not(.pre-race) .sv-objective {
+  display: none;
+}
+
+/* Touch shares the top edge with more chrome than a desktop does, so the line
+   dodges it. HERE, after the base rule - these lose to it from the coarse
+   block up top, where the rest of the touch rules live, because the base rule
+   is later in the file at equal specificity. */
+@media (pointer: coarse) and (orientation: portrait) {
+  /* The start board owns the right half and the pause button the top-left
+     corner; the objective takes the strip between them. */
+  .sv-objective {
+    left: calc(64px + var(--safe-l, 0px));
+    right: 52%;
+    font-size: 12px;
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  /* The pause button and the start board flank the top edge; the objective
+     keeps to the middle instead of running under either. */
+  .sv-objective {
+    left: calc(72px + var(--safe-l, 0px));
+    right: calc(200px + var(--safe-r, 0px));
+    font-size: 12px;
+  }
+}
+
 .sv-dist b {
   display: block;
   /* 1, not normal. `normal` leaves ~9px of descender space under a line of
@@ -4837,7 +5008,9 @@ body.survival-mode .sv {
   background: rgba(0, 0, 0, 0.5);
   font-size: 26px;
   letter-spacing: 0.08em;
-  color: #ff6a2a;
+  /* Sunset gold, with the sky overhaul: the info channel warms with the world
+     while red stays reserved for danger (.sv-panic, the melt bar's hot end). */
+  color: #ffb04a;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 
@@ -4872,8 +5045,8 @@ body.pre-race .sv-lap-banner {
   font-size: 15px;
   letter-spacing: 0.12em;
   text-align: right;
-  color: #ff6a2a;
-  text-shadow: 0 0 14px rgba(255, 60, 10, 0.45);
+  color: #ffb04a;
+  text-shadow: 0 0 14px rgba(255, 150, 40, 0.45);
 }
 
 /* Before the first input the start-line board owns this corner, and the lap has
@@ -4887,10 +5060,12 @@ body.pre-race .sv-lap {
    becomes the lap's. */
 /* Survival's start-line board keeps the right corner to itself - the lap that
    used to share it has moved to the callout column. */
+/* No width here: this rule sits last in the file at .leaderboard's specificity,
+   so any width it set would cancel every breakpoint width above (220px short
+   embed, 330px big desktop) and the two boards would stop matching. */
 .sv-board {
   top: 16px;
   right: calc(16px + var(--safe-r));
-  width: min(240px, 46vw);
 }
 
 .sv-board.hidden,
@@ -4991,7 +5166,7 @@ body.survival-mode .timer {
 .sv-result h2 {
   margin: 0;
   font-size: clamp(30px, 6vw, 54px);
-  color: #ff5a1f;
+  color: #ffa347;
 }
 
 .sv-result p {
@@ -5109,11 +5284,12 @@ body.survival-mode .timer {
 .sv-result-lap {
   font-size: clamp(20px, 4vw, 30px);
   letter-spacing: 0.1em;
-  /* The rung you died on, in the colour of the thing that killed you. Ice blue
-     here was the last piece of the time-trial palette left on a survival
-     screen, and it read as a stray element from the other mode. */
-  color: #ff6a2a;
-  text-shadow: 0 0 18px rgba(255, 60, 10, 0.45);
+  /* The rung you died on, in the world's warmth. Ice blue here was the last
+     piece of the time-trial palette left on a survival screen, and it read as a
+     stray element from the other mode; sunset gold keeps it survival's without
+     borrowing the danger red. */
+  color: #ffb04a;
+  text-shadow: 0 0 18px rgba(255, 150, 40, 0.45);
 }
 
 /* The ice you have left. Constant melt means this is the thing the player is
@@ -5252,13 +5428,13 @@ body.survival-mode .timer {
   }
 }
 
-/* The heading stays ember on a best. It used to turn ice blue as the
+/* The heading stays warm on a best. It used to turn ice blue as the
    celebration, which put the time-trial palette back on a survival screen - the
    same stray note just removed from the lap line. The green badge beside the
    score carries the news now, and it carries it better: it says what happened
    in words instead of asking the player to notice a hue change. */
 .sv-result.best h2 {
-  color: #ff7a3a;
+  color: #ffc35e;
 }
 
 

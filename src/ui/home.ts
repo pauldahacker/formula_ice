@@ -1,7 +1,7 @@
 // The home/landing page: the track grid, the leaderboard overlay beside it, the
 // settings button, and the 3D flythrough behind it all.
 //
-// Desktop-first by measurement: firstVisitTrack sends a first-time TOUCH visitor
+// Returning visitors only: firstVisitTrack sends every first-time visitor
 // straight onto a track instead of here (data/trackselect.ts).
 import { setSfxMuted } from '../audio/sfx';
 import { createSettings } from './settings';

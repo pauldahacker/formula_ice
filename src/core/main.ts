@@ -1,17 +1,21 @@
 // lint-exempt:size init() is one closure over 92 locals; RaceSession extraction is Phase 3 work.
 import { bootPage } from './boot';
 import { currentMode } from '../data/mode';
-import { createSurvival } from '../sim/survival';
+// createSurvival, the palette and the survival visuals (melt, snowflake, lava)
+// are loaded inside init()'s Promise.all, NOT here: each of them chains to
+// three.js (trackquery's Vector3, palette -> aurora), and one static import
+// from this entry file drags the whole 725 kB three chunk - and an
+// unconditional modulepreload for it - onto the HOME page's first paint, which
+// is exactly what the dynamic block below exists to prevent. Types are fine:
+// they erase at compile time.
 import { createSurvivalHud } from '../ui/survivalhud';
 import { loadSurvivalBest, saveSurvivalBest } from '../data/survivalrecords';
-import { submitSurvivalRun, fetchSurvivalStanding, fetchSurvivalFieldSize, fetchSurvivalPage } from '../net/survivalboard';
-import { survivalRowsHtml, survivalMineHtml } from '../ui/survivalboardhtml';
-import { ICE, EMBER, applyPalette } from '../render/palette';
-import { createMeltVisual } from '../render/melt';
+import { submitSurvivalRun, fetchSurvivalStanding, fetchSurvivalAbove, fetchSurvivalFieldSize, fetchSurvivalPage, fetchFullSurvivalBoard } from '../net/survivalboard';
+import type { SurvivalEntry } from '../net/survivalboard';
+import { survivalRowsHtml, survivalMineHtml, buildSurvivalRows, survivalLbRowsHtml } from '../ui/survivalboardhtml';
+import type { SvBoardRow } from '../ui/survivalboardhtml';
 import type { MeltVisual } from '../render/melt';
-import { createSnowflakes } from '../render/snowflake';
-import { createLava } from '../render/lava';
-import { hideLoading } from './loading';
+import { hideLoading, showLoadFailure, webglAvailable } from './loading';
 import '../style.css';
 import { moveInput, resetAutoDrive } from '../input/input';
 import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
@@ -25,6 +29,8 @@ import {
   cgLoadingStop,
   cgGameplayStart,
   cgGameplayStop,
+  cgHappytime,
+  cgMidgameAd,
   crazyGamesMuted,
   watchCrazyGamesAudio,
 } from '../net/crazygames';
@@ -84,7 +90,7 @@ async function init() {
     { createPlayerObject, syncPlayerObject, resetPlayer, lightCube, muteCubeEnvironment },
     { updateCamera },
     { createWorld },
-    { createAurora, setSkyHeat },
+    { createAurora, setSkyHeat, sampleJourney },
     { createContrail },
     { createCubeEffects },
     { createGhost, createGhostRecorder },
@@ -98,6 +104,11 @@ async function init() {
     { RenderPass },
     { UnrealBloomPass },
     { OutputPass },
+    { createSurvival },
+    { ICE, EMBER, applyPalette },
+    { createMeltVisual },
+    { createSnowflakes },
+    { createLava },
   ] = await Promise.all([
     import('three'),
     import('../sim/player'),
@@ -118,6 +129,11 @@ async function init() {
     import('three/addons/postprocessing/RenderPass.js'),
     import('three/addons/postprocessing/UnrealBloomPass.js'),
     import('three/addons/postprocessing/OutputPass.js'),
+    import('../sim/survival'),
+    import('../render/palette'),
+    import('../render/melt'),
+    import('../render/snowflake'),
+    import('../render/lava'),
   ]);
 
   // The start screen carries only the controls; timer, board and gauges appear
@@ -180,7 +196,11 @@ async function init() {
   if (survival) document.body.classList.add('survival-mode');
 
   // Same maps, different world. Applied BEFORE anything is built, because the
-  // terrain texture is baked once from these numbers.
+  // terrain texture is baked once from these numbers. Keyed off `survival`, not
+  // the mode: if the trainer asset ever fails to load, survival is null and the
+  // run silently becomes a time trial - in the ICE world, so world and rules at
+  // least agree. Rare (same-origin build asset), but it is the "connection"
+  // variant of the sky-goes-dark reports.
   const palette = survival ? EMBER : ICE;
   applyPalette(palette);
 
@@ -213,9 +233,11 @@ async function init() {
     lava = createLava(scene, span, minY - palette.lavaLevel);
   }
 
-  // Survival's visible half. The cube shrinks and slumps as it melts, and the
-  // world warms as you lose Professor Ice - both driven by the same numbers the
-  // HUD reads, so what you see and what is happening cannot disagree.
+  // Survival's visible half, split by driver. The CUBE follows melt (applyMelt
+  // below) - it shrinks, slumps and refreezes with the number the ice bar reads.
+  // The WORLD follows heat (applyHeat, after the sky dome exists): the sun sets
+  // as the melt rate ramps, and heat is monotonic within a run, so refreezing
+  // saves the cube without un-setting the sun.
   //
   // Melt NEVER touches the physics: a cube that also handles worse would spiral,
   // and the players who melt are the ones least able to afford it.
@@ -224,8 +246,6 @@ async function init() {
   const coldFar = fogRef && 'far' in fogRef ? fogRef.far : 220;
   const bgRef = scene.background instanceof THREE.Color ? scene.background : null;
   const coldBg = new THREE.Color(palette.background);
-  const hotFog = new THREE.Color(0x3d1108);
-  const hotBg = new THREE.Color(0x1a0705);
 
   if (survival) {
     if (fogRef) fogRef.color.copy(coldFog);
@@ -252,15 +272,6 @@ async function init() {
       effects.setShadowScale(spread);
       cubeLeft = spread;
     }
-    // The world heats with the cube. It used to track how far behind the pace
-    // you were; there is no pace any more, and the melt is the same signal
-    // anyway - the closer you are to gone, the hotter the place looks.
-    const heat = Math.min(1, Math.max(0, melt));
-    if (fogRef) {
-      fogRef.color.copy(coldFog).lerp(hotFog, heat);
-      if ('far' in fogRef) fogRef.far = coldFar - heat * (coldFar * 0.45);
-    }
-    bgRef?.copy(coldBg).lerp(hotBg, heat);
   }
   // Dev-only handle on the melt, so its look can be judged at any fraction
   // without driving a run badly enough to get there: __melt(0.6) in the console.
@@ -269,14 +280,50 @@ async function init() {
   if (import.meta.env.DEV) {
     (window as unknown as { __melt?: (m: number) => void }).__melt = applyMelt;
   }
-  const skyDome = createAurora(scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain);
+  const skyDome = createAurora(
+    scene, palette.sky.horizon, palette.sky.zenith, palette.sky.boost, palette.sky.curtain, palette.sky.journey
+  );
+  // The whole atmosphere as one function of heat: sky dome, fog, background
+  // and the scene lights all sample the same journey blend, so the fog is
+  // always exactly the sky's horizon (the terrain-edge dissolve) and the rails
+  // are lit by the same sun the dome shows. No journey (time trial) - no-op.
+  function applyHeat(heat: number) {
+    const journey = palette.sky.journey;
+    if (!journey) return;
+    setSkyHeat(skyDome, heat);
+    const blend = sampleJourney(journey, heat);
+    if (fogRef) {
+      fogRef.color.copy(blend.fog);
+      // The distance still closes in as the run heats up - fog is the one
+      // pressure the sky sweep keeps from the old melt-driven version.
+      if ('far' in fogRef) fogRef.far = coldFar - heat * (coldFar * 0.45);
+    }
+    bgRef?.copy(blend.background);
+    world.ambientLight.color.copy(blend.ambient);
+    world.ambientLight.intensity = blend.ambientIntensity;
+    world.sunLight.color.copy(blend.sun);
+    world.terrainMat.color.copy(blend.ground);
+  }
+  // The real heat is a STAIRCASE - each crossing ramps the melt rate in one
+  // step - and a sky that snaps with it reads as a glitch, not a sunset. The
+  // shown heat glides up toward the real one at a rate slow enough that a lap's
+  // step plays out as a few seconds of the light turning. It only ever climbs
+  // within a run, so a target below it means a restart: snap, a fresh run
+  // starts at its own dawn.
+  const HEAT_FADE_PER_S = 0.06;
+  let shownHeat = 0;
+  function easeHeat(target: number, dt: number) {
+    shownHeat = target < shownHeat ? target : Math.min(target, shownHeat + HEAT_FADE_PER_S * dt);
+    applyHeat(shownHeat);
+  }
   const music = createMusicPlayer();
   const sfx = createSfx();
   // Same idea for the sky: __heat(0.6) in the console instead of surviving to
-  // lap five to find out what lap five looks like. Held until the next survival
-  // step overwrites it, and tree-shaken out of the published build.
+  // lap five to find out what lap five looks like. Drives the whole atmosphere
+  // - dome, fog, lights - held until the next survival step overwrites it, and
+  // tree-shaken out of the published build.
   if (import.meta.env.DEV) {
-    (window as unknown as { __heat?: (h: number) => void }).__heat = (h) => setSkyHeat(skyDome, h);
+    (window as unknown as { __heat?: (h: number) => void }).__heat = applyHeat;
   }
   // Mute state is restored from the saved preferences; the toggles themselves
   // live in the settings panel, which owns the prefs and hands us the music one.
@@ -372,11 +419,18 @@ async function init() {
   scene.add(player);
   scene.add(camera);
 
+  // Thrown rather than limped past: without WebGL nothing below can exist, and
+  // the guard on init() turns this into the no-WebGL sentence instead of the
+  // opaque exception THREE.WebGLRenderer raises on these machines.
+  if (!webglAvailable()) throw new Error('webgl-unavailable');
   const renderer = new THREE.WebGLRenderer();
   document.body.appendChild(renderer.domElement);
 
   // Silver walls need something to reflect: bake the aurora sky and world into
   // an environment map once. `far` must reach past the sky dome (radius 500).
+  // Baked ONCE means survival's rails keep reflecting the day sky after it has
+  // set - accepted: a mid-run rebake would hitch low-end devices for a
+  // reflection nobody reads at speed.
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(scene, 0, 0.1, 1000).texture;
   pmrem.dispose();
@@ -409,18 +463,27 @@ async function init() {
   window.addEventListener('resize', updateSize);
 
   // Resolution first: bloom cost scales with it, so shrinking the render buys
-  // most of the frame back while the scene still looks like itself. Dropping
-  // post entirely is the last resort - it takes the glow off the aurora and ice
-  // and reads as a different art direction, not a lower setting.
+  // most of the frame back while the scene still looks like itself. The last
+  // resort disables the bloom PASS but keeps the composer: the old fallback
+  // rendered raw and the whole sky collapsed to its dark base - a slow machine
+  // (or a throttled background tab) silently swapped the palette, which players
+  // saw as "the sky randomly goes dark". A disabled pass is skipped outright,
+  // so tier 3 costs what raw rendering did but only the glow is lost.
   const TIER_SCALE = [1, 0.8, 0.65, 0.65];
-  let usePost = true;
-  const quality = createQualityMonitor((tier) => {
+  const applyTier = (tier: number) => {
     renderScale = TIER_SCALE[tier];
-    usePost = tier < MAX_TIER;
+    bloom.enabled = tier < MAX_TIER;
     updateSize();
+  };
+  const quality = createQualityMonitor((tier) => {
+    applyTier(tier);
     // Distinct event names keep time_ms free for what it means everywhere else.
     trackEvent(`quality_tier_${tier}`, trackSlug(MAP_URL));
   });
+  // Seeded from where this device settled last session (quality.ts). Applied
+  // without the event: the event counts runtime degradations, and starting
+  // where you left off is not one.
+  if (quality.tier() > 0) applyTier(quality.tier());
 
   const timer = new THREE.Timer();
   timer.connect(document);
@@ -462,6 +525,11 @@ async function init() {
   // A function declaration so the top bar (built earlier) can reference it.
   // No gameplayStop here: a restart puts the cube back on the same line of the
   // same track, which is still gameplay. Only leaving for the menu ends it.
+  // But the mirror is needed: a survival death arrives here through
+  // freezeForWin, which DID stop the clock and pause both audio buses, and
+  // nothing on the retry path goes through togglePause to undo that. Without
+  // the restart below, CrazyGames (and our own active_ms) measured only the
+  // first run of every session, and engine SFX stayed dead from run two on.
   function restartRace() {
     survival?.reset();
     // A new run has earned nothing yet - and the medal it wins is what the end
@@ -501,6 +569,14 @@ async function init() {
     elapsedMs = 0;
     accumulator = 0;
     prevTouchingWall = false;
+    // Undo freezeForWin's pair when the restart came from a dead run. Guarded on
+    // paused so a restart pressed mid-run (pause bar) doesn't fire a spurious
+    // gameplayStart - the clock never stopped on that path.
+    if (paused) {
+      cgGameplayStart();
+      music.setPaused(false);
+      sfx.setPaused(false);
+    }
     paused = false;
     topBar.setPaused(false);
     ui.setTime(0);
@@ -515,7 +591,12 @@ async function init() {
     showPreRaceBoard();
   }
 
-  const ui = createUI(restartRace, () => togglePause(false));
+  const ui = createUI(restartRace, () => togglePause(false), () => {
+    // Same pair as the top bar's home icon: play has stopped before the
+    // navigation takes the page.
+    cgGameplayStop();
+    goHome();
+  });
   // Dev-only handle on the UI, so callout and hint timing can be driven from the
   // console without completing a lap. Tree-shaken out of the published build.
   if (import.meta.env.DEV) (window as unknown as { __ui?: typeof ui }).__ui = ui;
@@ -623,11 +704,15 @@ async function init() {
   // The board, in the HUD board's own corner, for as long as the cube is parked.
   // Rows with a stored lap can be clicked to watch it.
   function showPreRaceBoard() {
-    // SURVIVAL HAS NO LEADERBOARD. The mode writes no lap times and no rows, so a
-    // board here is a scoreboard for a game the player is not playing - and it
-    // was still saying "Beat Professor Ice to enter" over a mode he is not in.
-    if (survival) return;
     if (raceState !== 'idle') return;
+    // Survival's own field, in survival's own corner board rather than this one:
+    // repainted on every return to the line, because the fetch can land while
+    // the board is display:none (mid-run), where the scroll window measures rows
+    // at zero height and needs a visible pass to size itself.
+    if (survival) {
+      paintSvStartBoard();
+      return;
+    }
     // Not before the player has driven at all. On a first-ever start the board can
     // only be the locked one, so the first thing the game would say to a brand-new
     // arrival is that they are not allowed in - before they have touched the
@@ -943,6 +1028,40 @@ async function init() {
     bestMs = savedRecord.timeMs;
     bestRecording = savedRecord.ghost;
   }
+  // Survival's board, for the start-line corner and the pause panel both. One
+  // fetch, two consumers - and the WHOLE field now, not a top ten: both surfaces
+  // window it on the same scroller and jump buttons the time-trial boards use.
+  // Rank is position in the fetched list, so the standing round-trip the old top
+  // ten needed to pin the own row is gone with it.
+  //
+  // The rows are still rendered HERE rather than inside either surface, because
+  // ui.ts is the time-trial closure - handing it a renderer keeps survival out
+  // of it (the same seam setPauseSurvivalMedals uses), and the start-line board
+  // takes the identical pair so the two can never drift.
+  //
+  // Declared above the showPreRaceBoard() boot call below, which repaints this
+  // board in survival - a `let` any later would be read before it exists.
+  let svBoardEntries: SurvivalEntry[] = [];
+  async function loadSvBoard() {
+    svBoardEntries = await fetchFullSurvivalBoard(MAP_URL, TRACK_VERSION);
+    paintSvStartBoard();
+  }
+  // Rebuilt per paint rather than cached: the own row takes playerName() and the
+  // local best at render time, so a rename or a fresh run lands on the next open.
+  function svBoardRows(): SvBoardRow[] {
+    if (svBoardEntries.length === 0) return [];
+    return buildSurvivalRows(svBoardEntries, playerName(), loadSurvivalBest(MAP_URL));
+  }
+  function paintSvStartBoard() {
+    const rows = svBoardRows();
+    survivalHud?.setBoard(
+      rows,
+      (slice: SvBoardRow[], offset: number) => survivalLbRowsHtml(slice, offset, survivalTargets),
+      rows.findIndex((r) => r.isUser)
+    );
+  }
+  if (survival) void loadSvBoard();
+
   // Load the rival to chase: the player just above our best, or - with no time
   // yet - the slowest player on the board, so the first lap has a target too.
   refreshRival(bestMs);
@@ -1078,42 +1197,21 @@ async function init() {
   }
   if (survival) void captureSvStart();
 
-  // Survival's board, for the start-line corner and the pause panel both. One
-  // fetch, two consumers: the pause panel opens over a run that has already begun,
-  // so re-reading it there would only ever show the same ten rows a moment older.
-  //
-  // Rendered here rather than inside either surface, because both want the same
-  // ten rows with the player's own line pinned under them, and ui.ts is the
-  // time-trial closure - handing it finished HTML is what keeps survival out of
-  // it (the same seam setPauseSurvivalMedals uses).
-  let svBoardHtml = '';
-  async function loadSvBoard() {
-    const best = loadSurvivalBest(MAP_URL);
-    const board = await fetchSurvivalPage(MAP_URL, TRACK_VERSION, 10);
-    if (board.entries.length === 0) return;
-    const standing =
-      best.metres > 0 ? await fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres) : null;
-    const mine =
-      best.metres > 0 && standing
-        ? { rank: standing.rank, metres: best.metres, laps: best.laps, name: playerName() }
-        : null;
-    const targets = survivalTargets;
-    svBoardHtml =
-      survivalRowsHtml(board.entries, targets) + survivalMineHtml(board.entries, mine, targets);
-    survivalHud?.setBoard(svBoardHtml);
-  }
-  if (survival) void loadSvBoard();
-
   // The pause strip, in whichever ladder this mode has.
   function paintPauseMedals() {
     if (survival) ui.setPauseSurvivalMedals(survivalTargets, survivalBestLap());
     else ui.setPauseMedals(medalTargets, bestMs);
   }
 
-  // The same rows in the pause panel. Painted on every open rather than once, so
-  // a run finished since the last pause is on it.
+  // The same field in the pause panel. Painted on every open rather than once,
+  // so a run finished since the last pause is on it.
   function paintPauseSurvivalBoard() {
-    ui.setPauseSurvivalBoard(svBoardHtml);
+    const rows = svBoardRows();
+    ui.setPauseSurvivalBoard(
+      rows,
+      (slice: SvBoardRow[], offset: number) => survivalLbRowsHtml(slice, offset, survivalTargets),
+      rows.findIndex((r) => r.isUser)
+    );
   }
 
   function freezeForWin() {
@@ -1337,6 +1435,9 @@ async function init() {
                 // the run away from them.
                 runMedal = won;
                 trackEvent('survival_medal', trackSlug(MAP_URL), lapReached(survival.state.lap));
+                // Here, at the crossing that won it - not at the end-of-run
+                // celebration, which replays this same medal minutes later.
+                cgHappytime();
                 ui.flashLapDelta(null, won);
               }
               // THE GATE, not the medal. A medal is always won ON a crossing, so
@@ -1349,9 +1450,10 @@ async function init() {
             // rather than from inside the HUD because the column is ui.ts's, and this
             // is the one line of survival that reaches into it.
             ui.setSurvivalLap(`Lap ${lapReached(survival.state.lap)}`);
-            // The sky is the ladder, told in colour: hotter every lap, and the
-            // same number the melt rate comes from.
-            setSkyHeat(skyDome, survival.state.heat);
+            // The sky is the ladder, told in colour: the sun sets a little more
+            // every lap, driven by the same number the melt rate comes from -
+            // eased, so the crossing turns the light instead of switching it.
+            easeHeat(survival.state.heat, PHYSICS_TIMESTEP);
             applyMelt(survival.state.melt);
             if (survival.takeCollected()) {
               // A snowflake is a full refill - the same refreeze the line gives -
@@ -1402,18 +1504,31 @@ async function init() {
                   ? submitSurvivalRun(MAP_URL, TRACK_VERSION, metres, survival.state.lap)
                   : Promise.resolve(null);
                 void posted
-                  .then(() => {
+                  .then(async () => {
                     const best = loadSurvivalBest(MAP_URL);
-                    return best.metres > 0
-                      ? fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres)
-                      : null;
+                    if (best.metres <= 0) return null;
+                    // The standing and the nearest row above it, together: the
+                    // rank says where the run left you, the named gap is what
+                    // the next run is for (survivalstanding.ts).
+                    const [standing, above] = await Promise.all([
+                      fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres),
+                      fetchSurvivalAbove(MAP_URL, TRACK_VERSION, best.metres),
+                    ]);
+                    return standing ? { standing, above, best } : null;
                   })
-                  .then(async (standing) => {
-                    if (!standing) return;
-                    survivalHud?.setStanding(standing.rank, standing.total, cameFrom);
+                  .then(async (got) => {
+                    if (!got) return;
+                    const { standing, above, best: myBest } = got;
+                    const chase = above
+                      ? { name: above.name, gapM: Math.max(1, above.metres - myBest.metres) }
+                      : null;
+                    survivalHud?.setStanding(standing.rank, standing.total, cameFrom, chase);
                     // Now that there IS a rank on record, a later run in this
                     // session climbs from it rather than from nothing.
                     noteSvStartRank(standing.rank);
+                    // The full field this run just wrote itself into, so the
+                    // next start line and pause open on a board that has it.
+                    void loadSvBoard();
                     // Refetched, not reused: svBoardHtml was read at load and does
                     // not have the row this run just wrote, which is the one the
                     // climb is about. Five rows, because the result screen also
@@ -1460,12 +1575,20 @@ async function init() {
               // unshownMedal() alone is asking the one question guaranteed to
               // come back empty. The fallback still covers a tier held from an
               // earlier session that was never celebrated.
+              // The ad break sits BETWEEN the celebration and the paperwork:
+              // after the medal moment (an ad stomping the reward would spend
+              // it), before the result screen (which is where the player sits
+              // reading anyway). cgMidgameAd continues immediately when no ad
+              // is due, so the common path is unchanged. gameplayStop has
+              // already run via freezeForWin, which is what the SDK requires;
+              // the clock restarts on retry (restartRace).
+              const toResult = () => cgMidgameAd(showResult);
               const owed = runMedal ?? unshownMedal();
               if (owed) {
                 markMedalShown(owed);
-                ui.celebrateTrainerWin(owed, null, {}, showResult);
+                ui.celebrateTrainerWin(owed, null, {}, toResult);
               } else {
-                showResult();
+                toResult();
               }
               // Distance is the score, so that is what the event carries.
               trackEvent('survival_end', trackSlug(MAP_URL), metres);
@@ -1525,6 +1648,12 @@ async function init() {
             // whether this lap is the one that crossed the line - not whether the
             // player is past it now, which they will be for the rest of the game.
             const wasLocked = boardLocked();
+            // Set by the medal hand-off further down, read by the board fetch
+            // that resolves during it. Crossing-local on purpose: the question
+            // is whether THIS lap opened the celebration, and the fetch's
+            // callback cannot run before this whole crossing has, so the flag
+            // is always settled by the time it is read.
+            let medalHandoff = false;
             // Advance before the PB handling below: a board redrawn here must
             // already show the flying trainer time, not lap 1's standing one.
             lapIndex++;
@@ -1570,6 +1699,10 @@ async function init() {
             playSound('gate');
             if (!isNewBest) window.setTimeout(() => playSound('lapFail'), GATE_TO_BUZZER_MS);
             if (isNewBest) {
+              // A personal best is CrazyGames' textbook happytime moment; their
+              // SDK rate-limits it, so early sessions improving every lap are
+              // their problem to smooth, not ours to pre-filter.
+              cgHappytime();
               bestMs = lapMs;
               bestRecording = ghostRecorder.takeRecording();
               saveRecord(MAP_URL, { timeMs: bestMs, ghost: bestRecording });
@@ -1599,6 +1732,12 @@ async function init() {
               const isFirstLap = prevBest === null;
               void refreshLeaderboard().then((rankAfter) => {
                 if (rankAfter === null) return;
+                // A medal lap says both of these things somewhere better: the
+                // win screen carries the climb reel, and the pause panel it
+                // opens holds the nickname field with the pointer on the board.
+                // The ask is not spent - namePrompted stays unset, so a later
+                // celebration-less board entry still gets the prompt.
+                if (medalHandoff) return;
                 if (rankBefore !== null && rankAfter < rankBefore) ui.flashRankGain(rankBefore, rankAfter);
                 else if (isFirstLap) ui.flashRankGain(null, rankAfter);
                 // Immediately behind the rank line, because that line is what makes
@@ -1664,7 +1803,10 @@ async function init() {
               // track whose ladder is derived and whose fetch has not landed, and
               // guessing a tier there would be worse than naming none.
               if (won) {
+                medalHandoff = true;
                 trackEvent('trainer_beaten', trackSlug(MAP_URL), lapMs);
+                // The single biggest win in time trial - the board just opened.
+                cgHappytime();
                 // Recorded as shown, so the pause-time replay below does not
                 // celebrate this same medal a second time thirty seconds later.
                 markMedalShown(won);
@@ -1762,8 +1904,7 @@ async function init() {
     updateGhostTag('rival', rivalGhost, shownRivalName);
     // Same projection rule as the tags: after updateMatrixWorld, or it swims.
     if (survival) updateBoostBar();
-    if (usePost) composer.render();
-    else renderer.render(scene, camera);
+    composer.render();
     quality.sample(delta);
   }
 
@@ -1842,4 +1983,17 @@ async function init() {
 
 // Fades out and removes the boot loading overlay (index.html #loading).
 
-init();
+// Guarded: an unhandled throw anywhere on the boot path (a map fetch against a
+// stale deploy, a machine without WebGL) used to leave the spinner up forever
+// with CrazyGames' loadingStart never answered - the exact failure their QA
+// writes up. The catch closes the loading bracket, says what happened in a
+// sentence, and offers the one action that helps.
+init().catch((e: unknown) => {
+  console.error('[boot]', e);
+  cgLoadingStop();
+  showLoadFailure(
+    e instanceof Error && e.message === 'webgl-unavailable'
+      ? 'Formula Ice needs WebGL, which this browser or device has disabled. Try another browser, or enable hardware acceleration.'
+      : "The game couldn't load - the connection may have dropped mid-download."
+  );
+});

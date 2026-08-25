@@ -46,15 +46,17 @@ export function defaultTrack(): TrackDef {
 // Returning visitors still get the menu - they have already been sold the game,
 // and choosing where to race is what they came for.
 //
-// TOUCH ONLY. The 11.4% measured above is a mixed number, and the two halves are
-// not the same problem. A phone shows the menu as a wall of tiles with the play
-// button below the fold and no keyboard to hurry it along, so the menu really is
-// a door in the way. A desktop window shows the whole menu at once - six tiles,
-// the board and the play button in one view - where it reads as a choice rather
-// than an obstacle, and skipping it costs a newcomer the one place that says
-// there are six tracks and a leaderboard at all.
+// EVERY DEVICE, since 2026-08-24. This was touch-only for a while: a desktop
+// window shows the whole menu in one view, where it read as a choice rather than
+// an obstacle, and skipping it cost a newcomer the one place that said there are
+// six tracks and a leaderboard at all. Survival-by-default retired that argument
+// - the survival result screen carries the board, the medal ladder and the
+// next-track tile thirty seconds after landing, so the menu's teaching job now
+// happens on its own - while the cost it was bought with stayed measured and
+// real: desktop conversion sat at 70.14% against the 75% bar, with the menu
+// drop-off the largest identifiable piece. The preload condition in
+// vite.config.ts mirrors this function and has to keep mirroring it.
 export function firstVisitTrack(): TrackDef | null {
-  if (!window.matchMedia('(pointer: coarse)').matches) return null;
   let seen: string | null;
   try {
     seen = localStorage.getItem(LAST_KEY);

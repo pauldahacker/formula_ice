@@ -9,9 +9,12 @@ import type { SurvivalTargets } from '../data/survivalmedals';
 import { submitName } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from '../net/identity';
+import { currentMode, setMode } from '../data/mode';
 import { playSound, playSoundFor } from '../audio/oneshots';
 import { createTrackTile } from './menu';
 import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
+import { createRowWindow, VISIBLE_ROWS } from './rowwindow';
+import type { RowWindow } from './rowwindow';
 import type { TrackDef } from '../data/tracks';
 import { TRAINER_NAME } from '../data/trainer';
 
@@ -106,10 +109,12 @@ export type GameUI = {
   setPauseMedals(targets: MedalTargets | null, bestMs: number | null): void;
   /** Survival's ladder in the same strip: lap targets, and the best lap reached. */
   setPauseSurvivalMedals(targets: SurvivalTargets | null, bestLap: number | null): void;
-  /** Survival's board in the pause panel, as rendered rows. HTML rather than a
-   *  row type because survival's rows are not this board's rows - no time, no
-   *  rival, nothing clickable - and the only thing shared is the frame. */
-  setPauseSurvivalBoard(rowsHtml: string): void;
+  /** Survival's board in the pause panel: the whole field, scrolled and jumped
+   *  exactly like the time-trial one. A renderer rather than a row type because
+   *  survival's rows are not this board's rows - no time, no rival, nothing
+   *  clickable - so ui.ts windows them without ever reading them. `ownIndex` is
+   *  the player's row, where "Your distance" jumps. Empty rows hide the board. */
+  setPauseSurvivalBoard<T>(rows: T[], html: (slice: T[], offset: number) => string, ownIndex: number): void;
   /** Survival's lap, in the centre column under the callouts. */
   setSurvivalLap(text: string): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
@@ -156,7 +161,7 @@ export type GameUI = {
 // lint-exempt:fn One closure over 106 locals; the pause panel alone reads 69 of
 // them. See the block at the top of this file for the measurement and for the
 // seam to cut on first if it is ever redesigned.
-export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
+export function createUI(onRestart: () => void, onTogglePause: () => void, onHome: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
 
@@ -234,159 +239,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       .join('');
   }
 
-  // How many rows beyond the visible window stay rendered on each side. Enough
-  // that a flick of the wheel never outruns the repaint, few enough that the DOM
-  // stays small.
-  const OVERSCAN = 10;
-
-  // A scrolling board that holds the whole field but only ever puts the rows near
-  // the viewport into the DOM. Try Not To Drift is past 2800 names and laying all
-  // of them out cost over a second of blocked main thread every time a board was
-  // built; a window of ~40 rows costs single-digit milliseconds.
-  //
-  // Every row is the same height, so the field above and below the window is
-  // represented by padding on an inner element rather than by elements. That is
-  // what keeps scrollTop, the scrollbar and the index jumps below exact - there
-  // is nothing to measure per row, and the scroller's full height is real.
-  type RowWindow = {
-    setRows(rows: LeaderboardRow[]): void;
-    scrollToIndex(i: number, place: 'centre' | 'bottom'): void;
-    repaint(): void;
-    rowHeight(): number;
-  };
-
-  // The board sounding as it moves, ONE TICK PER ROW THAT PASSES.
-  //
-  // Not per unit of time, which is what this was first: a ratchet on a timer
-  // ticks at the same rate whether the board crawled or flew, so one flick that
-  // coasted a long way sounded like a machine gun while a careful drag of two
-  // rows sounded the same. Rows are what the player sees going by, so rows are
-  // what should click - and it falls out of the geometry for free, because every
-  // row in this list is the same height.
-  //
-  // ARMED BY A GESTURE, and only then. The scroll event cannot tell a flick from
-  // a jump the game performed itself, and this list scrolls itself often: it
-  // jumps to your row when it opens, restores its position on every redraw, and
-  // moves when a jump button is pressed. Sounding those would put a ratchet under
-  // opening the pause menu. `wheel` and `touchstart` only ever come from a
-  // player, so one of those has to have happened recently for a tick to fire.
-  //
-  // That also ends the sound when the FINGER does: a fling on touch keeps
-  // scrolling after the finger has gone, and those rows travel in silence, which
-  // is the half of this that reads as letting go. A trackpad is the exception -
-  // its inertia arrives as more wheel events, so a coast there keeps ticking.
-  const SCROLL_ARM_MS = 140;
-  // Never faster than this, however quickly the rows go by: past about twenty a
-  // second the ticks stop being separable and become a tone again, which is the
-  // thing this whole mechanism exists to avoid.
-  const SCROLL_MIN_GAP_MS = 45;
-
-  function soundScrolling(scroller: HTMLElement, rowHeight: () => number): void {
-    let armedUntil = 0;
-    let lastTop = 0;
-    let lastTick = 0;
-    const arm = () => {
-      armedUntil = performance.now() + SCROLL_ARM_MS;
-    };
-    scroller.addEventListener('wheel', arm, { passive: true });
-    scroller.addEventListener('touchstart', arm, { passive: true });
-    scroller.addEventListener('touchmove', arm, { passive: true });
-    scroller.addEventListener(
-      'scroll',
-      () => {
-        const now = performance.now();
-        const top = scroller.scrollTop;
-        // Unarmed means the game moved the board, not the player: follow the
-        // position so the next real gesture measures from where it starts.
-        if (now > armedUntil) {
-          lastTop = top;
-          return;
-        }
-        const h = rowHeight();
-        if (h <= 0 || Math.abs(top - lastTop) < h) return;
-        lastTop = top;
-        if (now - lastTick < SCROLL_MIN_GAP_MS) return;
-        lastTick = now;
-        playSound('scroll');
-      },
-      { passive: true }
-    );
-  }
-
-  function createRowWindow(
-    scroller: HTMLElement,
-    html: (rows: LeaderboardRow[], offset: number) => string
-  ): RowWindow {
-    const inner = document.createElement('div');
-    scroller.replaceChildren(inner);
-    let all: LeaderboardRow[] = [];
-    let rowH = 0;
-    let first = -1;
-    let shown = 0;
-
-    // Taken from a real rendered row, and re-taken whenever the list is replaced:
-    // the webfonts land after the first paint and grow every row, and the
-    // breakpoints size rows differently.
-    function measure(): number {
-      const el = inner.querySelector('.lb-row') as HTMLElement | null;
-      const h = el?.getBoundingClientRect().height ?? 0;
-      if (h > 0) rowH = h;
-      return rowH;
-    }
-
-    function paint(force = false): void {
-      if (!all.length) {
-        inner.replaceChildren();
-        return;
-      }
-      const h = rowH || measure();
-      if (h <= 0) return;
-      // clientHeight is 0 while the board is hidden or still being sized; fall
-      // back to the window the board is about to be sized to, so the first paint
-      // is never a single row that then has to be redone.
-      const view = scroller.clientHeight || h * VISIBLE_ROWS;
-      const start = Math.max(0, Math.floor(scroller.scrollTop / h) - OVERSCAN);
-      const end = Math.min(all.length, Math.ceil((scroller.scrollTop + view) / h) + OVERSCAN);
-      if (!force && start === first && end - start === shown) return;
-      first = start;
-      shown = end - start;
-      inner.style.paddingTop = `${start * h}px`;
-      inner.style.paddingBottom = `${(all.length - end) * h}px`;
-      inner.innerHTML = html(all.slice(start, end), start);
-    }
-
-    scroller.addEventListener('scroll', () => paint(), { passive: true });
-    soundScrolling(scroller, () => rowH || measure());
-
-    return {
-      setRows(rows) {
-        all = rows;
-        first = -1;
-        shown = 0;
-        // A first pass with no padding, purely so there is a real row to measure;
-        // the padded paint that follows is the one the player sees.
-        inner.style.padding = '0';
-        inner.innerHTML = html(all.slice(0, OVERSCAN * 2), 0);
-        measure();
-        paint(true);
-      },
-      scrollToIndex(i, place) {
-        const h = rowH || measure();
-        if (h <= 0 || i < 0) return;
-        const view = scroller.clientHeight || h * VISIBLE_ROWS;
-        const top = place === 'bottom' ? i * h + h - view : i * h - view / 2 + h / 2;
-        scroller.scrollTop = Math.max(0, top);
-        paint(true);
-      },
-      repaint() {
-        rowH = 0;
-        paint(true);
-      },
-      rowHeight() {
-        return rowH || measure();
-      },
-    };
-  }
+  // The scroll window and its per-row tick live in rowwindow.ts now, shared with
+  // survival's start-line board - the seam the header block above names.
 
   // The rank column is a fixed width per breakpoint, which was right while a
   // board was a top-N: three digits covered everything. The field is now the
@@ -441,6 +295,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // Whether the pause panel is up. Everything that puts a message on screen checks
   // this and waits rather than firing into a stopped game.
   let uiPaused = false;
+  // Whether the medal celebration is up. Same suppression as uiPaused, but its
+  // own flag: the celebration runs BEFORE showPause turns uiPaused on, and on
+  // the survival path it hands off to the result screen, which is not a pause.
+  // Without it, the rank line and the name ask - which land a fetch after the
+  // crossing that started the celebration - printed behind the win screen.
+  let celebrating = false;
   // Driving, as opposed to parked on the line. Only the driving state hides the
   // board: parked, it is what the player is reading before they set off, and the
   // pre-race mode below turns it into the full clickable field.
@@ -739,8 +599,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
 
     const attempt = () => {
       // Held, not cancelled: the lesson is still owed, it just cannot be taught to
-      // someone looking at the pause panel.
-      if (uiPaused) {
+      // someone looking at the pause panel - or at the medal celebration.
+      if (uiPaused || celebrating) {
         showTimer = window.setTimeout(attempt, 400);
         return;
       }
@@ -1180,6 +1040,38 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   });
   pauseEl.appendChild(continueBtn);
 
+  // The way out entirely, under the way back in. The top bar's slide-out already
+  // carries a home icon, but it is a 52px glyph back in the corner - the same
+  // reason the panel grew its own Continue applies to leaving. Same quiet style
+  // as the survival result screen's button (.sv-home rules, style.css): the loud
+  // action on this panel is Continue, and home must not compete with it.
+  const homeBtn = document.createElement('button');
+  homeBtn.className = 'pause-home';
+  homeBtn.textContent = 'Back to menu';
+  homeBtn.addEventListener('click', onHome);
+
+  // The other mode, one press away. The only mode toggle lived on the home
+  // page, and a first-time visitor never sees the home page - so the default
+  // audience (survival, since 2026-08-24) could play for weeks without learning
+  // time trial, its ghosts and its whole medal ladder exist. Same quiet style
+  // as home: it is a door, not the action. A reload rather than replaceState,
+  // because the mode is decided once at boot (main.ts builds survival or not)
+  // and this page cannot change its rules mid-stand.
+  const modeBtn = document.createElement('button');
+  modeBtn.className = 'pause-home pause-mode';
+  modeBtn.textContent = currentMode() === 'survival' ? 'Switch to Time Trial' : 'Switch to Survival';
+  modeBtn.addEventListener('click', () => {
+    setMode(currentMode() === 'survival' ? 'trial' : 'survival');
+    location.reload();
+  });
+  // One ROW, not a second stacked button: the panel already runs the height of
+  // a landscape phone, and a third row put whichever door came last below the
+  // fold (measured at 800x400: top 488 in a 457px window).
+  const doorsRow = document.createElement('div');
+  doorsRow.className = 'pause-doors';
+  doorsRow.append(homeBtn, modeBtn);
+  pauseEl.appendChild(doorsRow);
+
   // Filled by setNextTrack with a real track tile - the same one the landing page
   // builds (createTrackTile), so the map, the name, your best and the medals all
   // read exactly as they do there. Held in a slot of its own so the tile can be
@@ -1188,10 +1080,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   nextTrackSlot.className = 'pause-next-track hidden';
   pauseMiddle.appendChild(nextTrackSlot);
 
-  // A ten-position window over the whole field, which scrolls behind it.
-  const VISIBLE_ROWS = 10;
   // The pause board's row window, rebuilt each time the board is filled.
   let pauseWindow: RowWindow | null = null;
+  // The row the pause board's own-row jump lands on. An index of its own rather
+  // than a search of pauseRows, because the survival board's rows are not
+  // pauseRows - ui.ts never sees them as data, only as rendered slices.
+  let pauseOwnIndex = -1;
 
   // Sized from a real row rather than a hard-coded pixel height, so the window
   // stays exactly ten rows at any font size or browser zoom.
@@ -1279,10 +1173,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // Instant, not smooth: it's a jump, and it must land the same way for players
   // who have reduced motion enabled.
   function scrollToOwnRow() {
-    pauseWindow?.scrollToIndex(
-      pauseRows.findIndex((r) => r.isUser),
-      'centre'
-    );
+    pauseWindow?.scrollToIndex(pauseOwnIndex, 'centre');
   }
 
   jumpTopBtn.addEventListener('click', () => {
@@ -1332,8 +1223,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     // lesson is owed until it has been taught and nothing about it goes stale.
     // Anything already QUEUED when the pause began still runs, from hidePause -
     // it was going to be seen a moment later and the pause is not a reason to
-    // bin it.
-    if (uiPaused) return;
+    // bin it. The celebration drops rather than defers for the same reason the
+    // pause does: what fires during it is about a lap the win screen is already
+    // celebrating.
+    if (uiPaused || celebrating) return;
     if (!isTouch) {
       clearTimeout(calloutTimers.get(el));
       el.classList.add('show');
@@ -1414,8 +1307,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       return;
     }
     // Same rule as the lessons: the queue stalls rather than draining into a
-    // paused game, and picks up again from hidePause.
-    if (uiPaused) {
+    // paused game - or into the celebration - and picks up again from hidePause.
+    if (uiPaused || celebrating) {
       queueTimer = window.setTimeout(() => startNextCallout(), 400);
       return;
     }
@@ -1499,6 +1392,17 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       onDone: () => void
     ) {
       clearTimeout(winTimer);
+      // The celebration owns the screen. Set before the drops below, so the
+      // queue they advance stalls instead of showing the next message. What the
+      // crossing already put up - the delta banner, the goal line, the name ask
+      // - is all news the win screen carries better, and a live lesson goes
+      // through the same take-over the callouts use, so an unread one is
+      // re-queued for after the panel rather than lost.
+      celebrating = true;
+      dropCallout(bannerEl);
+      dropCallout(chaseEl);
+      dropCallout(namePromptEl);
+      calloutsTookOver();
       const cube = winEl.querySelector('.tw-cube') as HTMLElement;
       const rays = winEl.querySelector('.tw-rays') as HTMLElement;
       // The rays alternate the tier's colour with pale ice, so a gold win throws
@@ -1570,6 +1474,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
         // Matches the fade-out, so the panel opens onto a clear screen.
         winTimer = window.setTimeout(() => {
           winEl.classList.add('hidden');
+          // Cleared here rather than in onDone's hands: the pause path raises
+          // uiPaused inside onDone in the same tick, so nothing can slip in
+          // between, and the survival path hands to its result screen.
+          celebrating = false;
           onDone();
         }, 320);
       };
@@ -1621,6 +1529,11 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     },
     showPause() {
       pauseEl.classList.remove('hidden');
+      // Re-read on every open: the field used to be the only door to a rename,
+      // so painting it once at creation was enough. The survival result screen
+      // carries its own ask now (survivalnameask.ts), and a name set there left
+      // this field showing the placeholder over a player who has one.
+      paintName();
       // Nothing new arrives on screen while the game is stopped. A lesson or a
       // lap message landing over the pause panel is the game talking over itself:
       // the player has deliberately stepped out, and the plate they were reading
@@ -1734,7 +1647,11 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
         `</div>`;
       const scroller = leaderboardEl.querySelector('.lb-scroll') as HTMLElement;
       setRankWidth(leaderboardEl, rows);
-      preRaceWindow = createRowWindow(scroller, (slice, offset) =>
+      // This scroller is rebuilt by the innerHTML above, so the old listeners
+      // die with the node - destroyed anyway so the window can't hold the
+      // detached scroller (and its rows) alive through a closure.
+      preRaceWindow?.destroy();
+      preRaceWindow = createRowWindow(scroller, (slice: LeaderboardRow[], offset: number) =>
         rowsHtml(slice, true, !locked, false, offset)
       );
       preRaceWindow.setRows(rows);
@@ -1776,8 +1693,14 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // Only when the rows actually answer a click. Without a pick handler the
       // line would be advertising a control that isn't there.
       pauseNote.classList.toggle('hidden', !pausePick);
+      // Restored on every fill: the survival board borrows this button for
+      // distances, and the label has to say what the jump actually lands on.
+      (jumpMeBtn.querySelector('span') as HTMLElement).textContent = 'Your time';
+      pauseOwnIndex = rows.findIndex((r) => r.isUser);
       setRankWidth(pauseBoard, rows);
-      pauseWindow = createRowWindow(pauseBoardRows, (slice, offset) =>
+      // pauseBoardRows persists across opens - drop the old window's listeners.
+      pauseWindow?.destroy();
+      pauseWindow = createRowWindow(pauseBoardRows, (slice: LeaderboardRow[], offset: number) =>
         rowsHtml(slice, false, !!pausePick, true, offset)
       );
       pauseWindow.setRows(rows);
@@ -1807,19 +1730,33 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       clearTimeout(svLapTimer);
       svLapTimer = window.setTimeout(() => svLapEl.classList.remove('show'), SV_LAP_MS);
     },
-    setPauseSurvivalBoard(rowsHtml: string) {
-      pauseBoard.classList.toggle('hidden', rowsHtml === '');
-      if (rowsHtml === '') return;
-      // No note: the line under the heading offers to chase a player, and there
-      // is nobody to chase in a mode with no ghosts. No row window either - ten
-      // rows do not need virtualising, and the window exists to page a field of
-      // thousands the pre-race board has to scroll through.
+    setPauseSurvivalBoard<T>(rows: T[], html: (slice: T[], offset: number) => string, ownIndex: number) {
+      pauseBoard.classList.toggle('hidden', rows.length === 0);
+      if (rows.length === 0) return;
+      // No note and no pick handler: the line under the heading offers to chase
+      // a player, and there is nobody to chase in a mode with no ghosts.
       pauseNote.classList.add('hidden');
-      // ...and no jump buttons. Top / Your time page a virtualised field of
-      // thousands; against ten rows that all fit at once they are two controls
-      // that visibly do nothing.
-      pauseNav.classList.add('hidden');
-      pauseBoardRows.innerHTML = rowsHtml;
+      pausePick = null;
+      pauseRows = [];
+      // The board is the whole field now, so the jump buttons page something
+      // again - they were hidden while this was a static top ten.
+      pauseNav.classList.remove('hidden');
+      (jumpMeBtn.querySelector('span') as HTMLElement).textContent = 'Your distance';
+      pauseOwnIndex = ownIndex;
+      // The widest rank on the field is its size; survival rows never carry a
+      // wider one, and ui.ts only ever sees them rendered.
+      pauseBoard.style.setProperty('--lb-rank-w', `${Math.max(2, String(rows.length).length)}ch`);
+      // Same element every open - see the time-trial fill above.
+      pauseWindow?.destroy();
+      pauseWindow = createRowWindow(pauseBoardRows, html);
+      pauseWindow.setRows(rows);
+      const settle = () => {
+        sizeToVisibleRows();
+        scrollToOwnRow();
+      };
+      // Same two-stage settle as the time-trial fill above, for the same fonts.
+      requestAnimationFrame(() => requestAnimationFrame(settle));
+      void document.fonts?.ready.then(settle);
     },
     setPauseMedals(targets: MedalTargets | null, bestMs: number | null) {
       // Set before the early return: the board below reads these to colour the

@@ -10,8 +10,9 @@
 import type { SurvivalState } from '../sim/survival';
 import type { SurvivalBest } from '../data/survivalrecords';
 import { createTrackTile } from './tracktile';
-import { playClimb } from './survivalclimb';
+import { createSurvivalStanding } from './survivalstanding';
 import { createRetryLatch } from './survivalretry';
+import { createNameAsk } from './survivalnameask';
 import type { TrackDef } from '../data/tracks';
 import { survivalMedalFor, nextSurvivalTarget, lapReached } from '../data/survivalmedals';
 import type { SurvivalTargets } from '../data/survivalmedals';
@@ -20,8 +21,9 @@ import { MEDAL_ORDER } from '../data/medals';
 export type SurvivalResult = {
   /** Both land from the network, after the screen is already up - a rank arriving
    *  a moment later beats a screen that waits for one. `from`/`to` drive the
-   *  climb: the row starts where the player was and travels to where they are. */
-  setStanding(rank: number, total: number, from: number | null): void;
+   *  climb: the row starts where the player was and travels to where they are.
+   *  `chase` is the nearest player above - see survivalstanding.ts. */
+  setStanding(rank: number, total: number, from: number | null, chase?: { name: string; gapM: number } | null): void;
   setBoard(html: string, from: number | null, to: number): void;
   /** `prev` is the best BEFORE this run - the screen is a comparison against it. */
   show(s: SurvivalState, prev: SurvivalBest, isBest: boolean, onRetry: () => void, onHome: () => void): void;
@@ -54,6 +56,10 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
     // - as a line rather than a reel, because this screen is read at rest while
     // that one is a moment that has to perform.
     `<p class="sv-rank hidden"></p>` +
+    // The player one place up, by name and by gap. The rank above says where
+    // you are; this says what the next run is FOR - and unlike the ladder,
+    // which empties, there is always another row to catch.
+    `<p class="sv-chase hidden"></p>` +
     `</div>` +
     // THE PAUSE PANEL'S SHAPE: board in the middle, next track off its right, the
     // button underneath - so the two screens a survival player sees are one
@@ -81,13 +87,22 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
   const toNextEl = root.querySelector('.sv-to-next') as HTMLElement;
   const ladderRow = root.querySelector('.sv-result-ladder') as HTMLElement;
   const rankEl = root.querySelector('.sv-rank') as HTMLElement;
+  const chaseEl = root.querySelector('.sv-chase') as HTMLElement;
   const boardEl = root.querySelector('.sv-result-board') as HTMLElement;
   const retryEl = root.querySelector('.sv-retry') as HTMLButtonElement;
   const homeEl = root.querySelector('.sv-home') as HTMLButtonElement;
   const nextEl = root.querySelector('.sv-next') as HTMLElement;
+  // The nickname ask - its own module (survivalnameask.ts), mounted under the
+  // rank it is about.
+  const ask = createNameAsk();
+  (root.querySelector('.sv-result-stats') as HTMLElement).appendChild(ask.el);
   // How this screen is dismissed - its own module, see survivalretry.ts.
-  // Both exempt from the any-tap restart - see survivalretry.ts.
-  const retry = createRetryLatch(retryEl, [nextEl, homeEl]);
+  // All exempt from the any-tap restart - see survivalretry.ts.
+  const retry = createRetryLatch(retryEl, [nextEl, homeEl, ask.el]);
+  // The rank line and the board - the network-fed half, its own module the way
+  // the retry latch is. It needs to know when the panel is up: a climb landing
+  // behind the medal celebration is held until show() - see survivalstanding.ts.
+  const standing = createSurvivalStanding(rankEl, chaseEl, boardEl, () => root.classList.contains('on'));
 
   function show(s: SurvivalState, prev: SurvivalBest, isBest: boolean, onRetry: () => void, onHome: () => void) {
     homeEl.onclick = onHome;
@@ -147,8 +162,12 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
           `<b class="medal-line ${next.tier}">${next.tier}</b>`
         : '';
     }
+    ask.sync();
     root.classList.toggle('best', isBest);
     root.classList.add('on');
+    // The pause button steps aside - see body.sv-melted in style.css.
+    document.body.classList.add('sv-melted');
+    standing.flush();
     retry.arm(onRetry);
     retryEl.focus();
   }
@@ -159,41 +178,12 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
     nextEl.appendChild(createTrackTile(track, { onPick: onGo }));
   }
   function hide() {
-    // CLEARED WHEN THE SCREEN GOES, not when it arrives. Both of these land from
-    // the network, and show() is itself deferred behind the medal celebration
-    // when one is owed - so a board that had already arrived was being wiped by
-    // the very screen it was waiting for, which is why a new best (the run most
-    // likely to earn a medal) was the case that never showed one.
-    // Clearing on the way out instead means either order works: land early and
-    // survive the show, or land late and paint into it.
-    rankEl.classList.add('hidden');
-    rankEl.textContent = '';
-    boardEl.classList.add('hidden');
-    boardEl.innerHTML = '';
+    // The rank and board clear on the way OUT - the why is on clear() itself.
+    standing.clear();
     retry.disarm();
     root.classList.remove('on');
+    document.body.classList.remove('sv-melted');
   }
 
-  function setStanding(rank: number, total: number, from: number | null) {
-    // Only a real climb gets the arrow. A player who has not moved gets their
-    // rank plainly rather than an arrow between two identical numbers, which
-    // would read as the game reporting that nothing happened - the same rule the
-    // medal screen's reel follows.
-    const climbed = from !== null && from > rank;
-    rankEl.innerHTML = climbed
-      ? `<span class="sv-l"><span class="sv-prev">${from}</span>` +
-        `<i class="sv-climb-arrow"></i>` +
-        `<b class="sv-rank-now">#${rank}</b></span>` +
-        `<span class="sv-r sv-prev">of ${total}</span>`
-      : `<b class="sv-l sv-rank-now">#${rank}</b><span class="sv-r sv-prev">of ${total}</span>`;
-    rankEl.classList.remove('hidden');
-  }
-
-  function setBoard(html: string, from: number | null, to: number) {
-    boardEl.innerHTML = html;
-    boardEl.classList.toggle('hidden', html === '');
-    if (html !== '') playClimb(boardEl, from, to);
-  }
-
-  return { show, setNextTrack, hide, setStanding, setBoard };
+  return { show, setNextTrack, hide, setStanding: standing.setStanding, setBoard: standing.setBoard };
 }

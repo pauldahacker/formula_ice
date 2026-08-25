@@ -16,6 +16,8 @@ export { TERRAIN_STYLE };
 // the tarmac is literally cut from the picture of the ground it runs over.
 export type TerrainSurface = {
   texture: THREE.Texture;
+  /** The unlit ground material - its color multiplier is survival dusk's one way in. */
+  material: THREE.MeshBasicMaterial;
   /** Overwrites a WORLD-SPACE geometry's uv so it samples the landscape where it stands. */
   projectUv(geometry: THREE.BufferGeometry): void;
 };
@@ -60,7 +62,11 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack): TerrainSur
   for (let i = 0; i < heights.length; i++) heights[i] = vertices[i * 3 + 1];
 
   const texture = bakeTerrainTexture(heights);
-  scene.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture })));
+  // Unlit on purpose - the sunlight is painted into the texture. The material's
+  // color is the one lever left: a white multiplier by day, tinted down by
+  // survival's sky journey so the baked noon sand can still fall into dusk.
+  const material = new THREE.MeshBasicMaterial({ map: texture });
+  scene.add(new THREE.Mesh(geometry, material));
 
   // The inverse of what the plane above did to itself: PlaneGeometry's uv is
   // (localX + size/2) / size horizontally and the same in localY, and rotateX
@@ -70,6 +76,7 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack): TerrainSur
   const centerZ = (minZ + maxZ) / 2;
   return {
     texture,
+    material,
     projectUv(target: THREE.BufferGeometry) {
       const position = target.attributes.position;
       const uv = new Float32Array(position.count * 2);

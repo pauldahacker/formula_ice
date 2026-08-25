@@ -92,12 +92,11 @@ const MELT_FLAT_LAPS = 1;
 // `rung` is 0-based and the ladder is authored in displayed laps, so the cap is
 // ice - 1. Null ladder falls back to the geometric ceiling, which is where this
 // used to stop for everyone.
-// THE WORLD KEEPS HEATING PAST THE CAP, even though the melt does not. The cap
-// is a fairness decision about what the track may ASK of you; the sky is how the
-// track feels, and a victory lap through a world that has stopped reacting reads
-// as the mode having run out rather than as ground you won. So `heat` follows the
-// UNCAPPED rung and still reaches full at lap eight on every map, while the rate
-// holds at whatever the ladder's top rung set.
+// THE WORLD KEEPS HEATING PAST THE CAP, and so does the melt - the cap freezes
+// only the LAYOUT (placeFlakes), which is what actually ends a run: the refills
+// stay put while the rate keeps climbing past them (see the block in step()).
+// `heat` follows the uncapped rung too and still reaches full at lap eight on
+// every map, so the sky and the melt read the ladder the same way.
 // The ramp itself, so the melt and the sky read it the same way and can only
 // differ in which rung they are handed.
 function rampRate(rung: number): number {
@@ -306,6 +305,11 @@ const LAP_MIN_PROGRESS = 0.6;
 // of coins you follow.
 const FLAKES_MIN = 2;
 const FLAKES_MAX = 6;
+// How many flakes a lap of this length carries. Exported for the ladder test,
+// which replays the shipped layouts to prove each medal rung gates on a new,
+// harder lap - the constants stay private, the derivation stays here.
+export const flakesPerLapFor = (drivenLapS: number): number =>
+  Math.min(FLAKES_MAX, Math.max(FLAKES_MIN, Math.round(drivenLapS / FLAKE_GAP_S)));
 // Where the taught first flake sits, as a fraction of his lap. Far enough in
 // that the player has stopped reading the start line and is driving, early
 // enough that it lands well inside the first melt.
@@ -555,7 +559,7 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
   const drivenLapS = trainer.recording.frames.length / 120;
   const frames = trainer.recording.frames;
   const frameCount = frames.length;
-  const flakesPerLap = Math.min(FLAKES_MAX, Math.max(FLAKES_MIN, Math.round(drivenLapS / FLAKE_GAP_S)));
+  const flakesPerLap = flakesPerLapFor(drivenLapS);
 
   // Spread around HIS RECORDED LAP rather than around the sample array. The
   // recording is a complete, drivable lap on every map, so no flake can strand
@@ -596,11 +600,20 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
     const d = Math.min(lap, capLap);
     const idx = flakeFrames(d, flakesPerLap, frameCount, capRung);
     for (let i = 0; i < idx.length; i++) {
-      // THE FIRST FLAKE OF LAP ONE IS A FREEBIE: exactly on his line, no offset,
-      // so a player who only follows the road drives through it. It is the
-      // sentence teaching what a flake DOES, and it has to be read before the
-      // mechanic is tested. flakeFrames puts it first.
-      const want = lap === 0 && i === 0 ? 0 : offsetForLap(d, hash01(d + 7, i), hash01(d + 19, i));
+      // EVERY FLAKE OF LAP ONE IS A FREEBIE: exactly on his line, no offset, so
+      // a player who only follows the road survives the lap. It was only the
+      // first (the sentence teaching what a flake DOES), but the budget
+      // arithmetic in MELT_FULL_S is in trainer seconds while a first-ever lap
+      // runs 1.6-2.2x his pace - measured, the modal first run died at ~90% of
+      // lap one having missed the second, offset flake, a 26-second first
+      // impression ending in an empty medal strip. Lap one is now the tutorial
+      // the freebie comment always claimed; lap two, where the 1.28x ramp
+      // already bites and the offsets start, is the first real test. Collecting
+      // is not invisible at zero offset the way the FLAKE_OFFSET_MIN block
+      // fears, because the refill is announced (bar snap, freeze whoosh) - what
+      // that block protects is laps whose flakes are meant to COST something,
+      // and lap one is no longer one of them.
+      const want = lap === 0 ? 0 : offsetForLap(d, hash01(d + 7, i), hash01(d + 19, i));
       pushAt(out, frames[idx[i]], want, d);
     }
     return out;

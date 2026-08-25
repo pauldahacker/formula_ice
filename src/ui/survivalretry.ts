@@ -27,6 +27,9 @@ let pending: (() => void) | null = null;
 
 function fire(e?: Event) {
   if (e instanceof KeyboardEvent && e.repeat) return;
+  // Typing is not a retry. The screen carries a name field now (the ask on the
+  // result panel), and every letter of a nickname arrives here as a keydown.
+  if (e instanceof KeyboardEvent && e.target instanceof HTMLInputElement) return;
   // A tap on the next-track tile, or on the way home, is a different answer to
   // the same screen and has its own handler. Without this the any-tap restart
   // claimed the pointerdown first and restarted the map you had just chosen to

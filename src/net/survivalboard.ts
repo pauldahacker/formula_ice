@@ -9,7 +9,7 @@
 //
 // Fails soft, like the rest of net/: a blocked network or a missing env var
 // leaves the game playable with no board rather than throwing into the run.
-import { BASE, KEY, leaderboardEnabled, trackSlug, parseCount, restGetResult, playerNameOf } from './rest';
+import { BASE, KEY, leaderboardEnabled, trackSlug, parseCount, restGetResult, restGetPaged, playerNameOf } from './rest';
 import { authFields } from './identity';
 
 /** One row of the survival board. `laps` is 0-BASED, as stored - callers put it
@@ -80,6 +80,33 @@ export async function fetchSurvivalPage(
   };
 }
 
+/** The whole field, furthest first - what the start-line and pause boards
+ *  scroll, in 1000-row pages like the time-trial fetchFullLeaderboard. The cap
+ *  is the same runaway guard that one carries, far above any real field, not a
+ *  design choice. Rank is position in this list; a separate standing fetch
+ *  would only re-derive it. */
+export async function fetchFullSurvivalBoard(
+  mapUrl: string,
+  trackVersion: number,
+  limit = 20000
+): Promise<SurvivalEntry[]> {
+  const q = new URLSearchParams({
+    select: 'user_id,metres,laps,verified,players(display_name)',
+    track_slug: `eq.${trackSlug(mapUrl)}`,
+    track_version: `eq.${trackVersion}`,
+    // Same tie-break as the page fetch above, for the same page-boundary reason.
+    order: `${ORDER},user_id.asc`,
+  });
+  const rows = await restGetPaged(`survival_scores?${q}`, limit);
+  return rows.map((r) => ({
+    userId: r.user_id,
+    name: playerNameOf(r),
+    metres: r.metres,
+    laps: r.laps ?? 0,
+    verified: r.verified,
+  }));
+}
+
 /** Where a distance stands: rank and field size. count=exact + limit=1 means
  *  PostgREST answers with the total in Content-Range and one row of payload. */
 export async function fetchSurvivalStanding(
@@ -108,6 +135,30 @@ export async function fetchSurvivalStanding(
   } catch {
     return null;
   }
+}
+
+/** The row immediately ABOVE a distance: the nearest player still to catch.
+ *  This is the result screen's "38 m to #21" line - a rank alone says where you
+ *  are, a named gap forty metres wide says why to press retry. Ascending over
+ *  the rows that beat you puts the nearest first; the user_id tie-break mirrors
+ *  the board's, so the target named here is the row drawn above yours. */
+export async function fetchSurvivalAbove(
+  mapUrl: string,
+  trackVersion: number,
+  metres: number
+): Promise<{ name: string; metres: number } | null> {
+  if (!leaderboardEnabled()) return null;
+  const q = new URLSearchParams({
+    select: 'metres,players(display_name)',
+    track_slug: `eq.${trackSlug(mapUrl)}`,
+    track_version: `eq.${trackVersion}`,
+    metres: `gt.${Math.round(metres)}`,
+    order: 'metres.asc,user_id.desc',
+    limit: '1',
+  });
+  const { rows } = await restGetResult(`survival_scores?${q}`);
+  if (rows.length === 0) return null;
+  return { name: playerNameOf(rows[0]), metres: rows[0].metres };
 }
 
 /** How many players hold a survival run on a track. The number a tile wants

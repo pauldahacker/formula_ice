@@ -10,6 +10,7 @@ import { fetchSurvivalPage, fetchSurvivalStanding } from '../net/survivalboard';
 import { loadSurvivalBest } from '../data/survivalrecords';
 import { computeTargets } from '../data/medals';
 import { currentMode } from '../data/mode';
+import { displayName } from '../data/tracks';
 import type { TrackDef } from '../data/tracks';
 import { trainerFor, ladderHtml, rowsHtml, mineHtml } from './boardhtml';
 import { survivalRowsHtml, survivalMineHtml, survivalLadderHtml } from './survivalboardhtml';
@@ -52,7 +53,7 @@ export function createTrackPreview(onHover: (url: string) => void): TrackPreview
       return;
     }
 
-    lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div><div class="tov-empty">Loading…</div>`;
+    lbEl.innerHTML = `<div class="tov-title">${escapeHtml(displayName(track))}</div><div class="tov-empty">Loading…</div>`;
     // A top ten, and the player's own row under it if they rank below it. Fifty
     // rows filled the panel by sheer length: the board became a wall of mostly
     // anonymous guests, and nobody reads past the tenth line on a menu. The rows
@@ -92,7 +93,7 @@ export function createTrackPreview(onHover: (url: string) => void): TrackPreview
         // one part of this that says what you are aiming at - sat below the fold.
         // Out here the rows scroll under a fixed footer instead.
         lbEl.innerHTML =
-          `<div class="tov-title">${escapeHtml(track.name)}</div>` +
+          `<div class="tov-title">${escapeHtml(displayName(track))}</div>` +
           (rows.length === 0
             ? ''
             : `<div class="tov-rows" style="--lb-rank-w:${digits}ch">${rowsHtml(rows, targets)}</div>` +
@@ -110,7 +111,7 @@ export function createTrackPreview(onHover: (url: string) => void): TrackPreview
   // player one place ahead of you is not someone a survival run can chase - there
   // is no ghost to race, only a distance to beat.
   function showSurvival(track: TrackDef, token: number) {
-    lbEl.innerHTML = `<div class="tov-title">${escapeHtml(track.name)}</div><div class="tov-empty">Loading…</div>`;
+    lbEl.innerHTML = `<div class="tov-title">${escapeHtml(displayName(track))}</div><div class="tov-empty">Loading…</div>`;
     const best = loadSurvivalBest(track.url);
     const version = track.version ?? 1;
     void Promise.all([
@@ -133,7 +134,7 @@ export function createTrackPreview(onHover: (url: string) => void): TrackPreview
           rows.length > 0 ? null : board.reachable ? 'No runs yet - set the first' : 'Connect to see the leaderboard';
         const digits = Math.max(2, String(mine?.rank ?? 10).length);
         lbEl.innerHTML =
-          `<div class="tov-title">${escapeHtml(track.name)}</div>` +
+          `<div class="tov-title">${escapeHtml(displayName(track))}</div>` +
           (rows.length === 0
             ? `<div class="tov-empty">${status}</div>`
             : `<div class="tov-rows" style="--lb-rank-w:${digits}ch">${survivalRowsHtml(rows, targets)}</div>` +

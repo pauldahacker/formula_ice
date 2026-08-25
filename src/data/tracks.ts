@@ -1,4 +1,5 @@
 import type { SurvivalTargets } from './survivalmedals';
+import { currentMode } from './mode';
 
 // The playable tracks, shown on the home page. Add an entry per map you author
 // (closed-loop maps in public/maps). Rename freely. Bump `version` whenever a
@@ -12,6 +13,11 @@ import type { SurvivalTargets } from './survivalmedals';
 // of to whoever happens to be on the board; leave it off to keep deriving.
 export type TrackDef = {
   name: string;
+  // What survival mode calls the track - the ice puns read wrong on an ember
+  // page. Display only, resolved by displayName(); identity everywhere (boards,
+  // records, LAST_KEY, the DB tracks table) stays `url`, and `name` above is
+  // still the one the tracks table mirrors.
+  survivalName?: string;
   url: string;
   // Seconds to add to the shipped trainer lap, in ms. The recording is replayed
   // that much slower (trainer.ts) and `bronze` below must match the eased time,
@@ -35,10 +41,19 @@ export type TrackDef = {
   // uniform: a lap of Cold Cuts is 2.3x a lap of Try Not To Drift in melt charged,
   // so its second lap already asks more than a short map's third.
   //
-  // THE UPPER END IS PINNED TO THE MELT RAMP, not to taste. survival.ts ramps
-  // meltRate by 1.28 per lap and caps it at 4.5, which it reaches on lap 8 - so
-  // from there the run stops getting harder and only gets longer, and a target
-  // above it asks for endurance rather than skill. Nothing goes past 8, tested.
+  // THE UPPER END IS PINNED TO THE FLAKE LAYOUT'S FREEZE, not to taste. The
+  // rate no longer caps at 4.5 (only the 10x sanity bound remains); what stops
+  // at `ice` is the LAYOUT (placeFlakes), so past ice the frozen refills sit
+  // under a still-climbing melt. Nothing goes past 8, tested.
+  //
+  // EACH RUNG MUST GATE ON A NEW, HARDER LAP. Measured (worst refill gap vs
+  // melt budget per lap - tests/run.mjs 'survival medal walls rise'): the lap
+  // before the gap-split is a spike and the split lap after it is relief, so a
+  // gold placed past the spike shared it with ice and one breakthrough run paid
+  // out both, emptying the ladder in a sitting. Gold now stops at the spike's
+  // doorstep and ice alone owns it; walls rise strictly on every track. Ice
+  // never moved, so every layout is untouched - and gold only slid DOWN, which
+  // can grant a stored medal but never revoke one.
   //
   // SILVER AND GOLD ARE PER-TRACK BECAUSE A LAP IS NOT A CONSTANT. Melt is
   // charged per second (melt += dt / MELT_FULL_S * meltRate), so a lap costs
@@ -100,21 +115,23 @@ export type TrackDef = {
 // and an interpolated ladder is the wrong thing to point the handoff at.
 export const TRACKS: TrackDef[] = [
   {
-    name: 'Try Not To Drift',
+    name: 'Short Circuit',
     url: 'maps/track2.json',
     authorTimeMs: 12000,
     // trainer 15.600 as driven, 17.600 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 17600, silver: 14000, gold: 13250, ice: 12000 },
-    survivalMedals: { bronze: 3, silver: 4, gold: 6, ice: 7 },
+    // gold 6 -> 5: it shared lap five's spike with ice. Walls now 41/49/58/88.
+    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 7 },
   },
   {
-    name: 'Try Not To Drift 2',
+    name: 'Try Not To Slip',
     url: 'maps/forkspike.json',
     // trainer 15.809 as driven, 17.809 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 17809, silver: 14750, gold: 13500, ice: 12250 },
-    survivalMedals: { bronze: 3, silver: 4, gold: 6, ice: 7 },
+    // gold 6 -> 5, same spike-sharing fix as Short Circuit. Walls 41/49/59/89.
+    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 7 },
   },
   {
     name: 'Bumpy Slide',
@@ -129,26 +146,31 @@ export const TRACKS: TrackDef[] = [
   },
   {
     name: 'Icy Corners',
+    survivalName: 'Steamy Corners',
     url: 'maps/firstreal.json',
     // trainer 16.900 as driven, 18.900 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 18900, silver: 15000, gold: 13500, ice: 12250 },
-    survivalMedals: { bronze: 3, silver: 4, gold: 6, ice: 7 },
+    // gold 6 -> 5, same spike-sharing fix as Short Circuit. Walls 44/53/63/95.
+    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 7 },
   },
   {
     name: 'Cold Cuts',
+    survivalName: 'Charred Cuts',
     url: 'maps/track3.json',
     // trainer 36.200 as driven, 38.200 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 38200, silver: 32500, gold: 29750, ice: 26000 },
     // Raised a rung each, on Paul's play: six laps here were not hard, and ice
-    // is also where the melt ramp stops (createSurvival) - so a top rung set too
-    // low caps the difficulty early and makes its own case for being easy.
-    survivalMedals: { bronze: 2, silver: 3, gold: 5, ice: 6 },
+    // is also where the flake layout freezes (createSurvival) - so a top rung
+    // set too low caps the difficulty early and makes its own case for easy.
+    // Then gold 5 -> 4: at 5 its wall matched ice's (74 vs 75); now 42/45/60/75.
+    survivalMedals: { bronze: 2, silver: 3, gold: 4, ice: 6 },
   },
   {
     // Named in the tracks table too (0023) - keep the two in step.
     name: 'Snow Splits',
+    survivalName: 'Scorch Splits',
     url: 'maps/track6.json',
     // trainer 33.703, and ice authored at a flat 25s.
     //
@@ -167,3 +189,11 @@ export const TRACKS: TrackDef[] = [
     survivalMedals: { bronze: 2, silver: 3, gold: 4, ice: 5 },
   },
 ];
+
+// The name the UI shows for the current mode. Every render site goes through
+// this rather than `name`, so a track can wear its ember alias in survival and
+// its real name everywhere else - including in metrics and the DB, which never
+// see the alias.
+export function displayName(t: TrackDef): string {
+  return currentMode() === 'survival' ? (t.survivalName ?? t.name) : t.name;
+}
