@@ -12,9 +12,7 @@ type CgGame = {
   addSettingsChangeListener?(cb: (s: CgSettings) => void): void;
 };
 type CgSettings = { muteAudio?: boolean };
-type CgAdCallbacks = { adStarted?(): void; adFinished?(): void; adError?(error: unknown): void };
-type CgAd = { requestAd(type: 'midgame' | 'rewarded', callbacks: CgAdCallbacks): void };
-type CgSdk = { init(): Promise<void>; game: CgGame; ad?: CgAd };
+type CgSdk = { init(): Promise<void>; game: CgGame };
 
 // Replaced at build time (vite.config.ts): false in the Y8 build, which drops the
 // SDK script tag. Constant-folding it here takes the CrazyGames lookup out of the
@@ -106,46 +104,10 @@ export const cgHappytime = () => {
   }
 };
 
-// Fewest milliseconds between midgame ads. Survival runs can end every ~30s,
-// and an ad on every death would make the retry loop - the thing the mode
-// exists for - feel like an ad loop with a game attached. Two minutes keeps it
-// to roughly once per handful of runs; CrazyGames' own SDK also caps frequency
-// on their side, so this is our floor, not theirs.
-const AD_MIN_GAP_MS = 120_000;
-// Seeded at boot, not zero: the gap then also covers the first minutes of the
-// session, so a newcomer's first death - the moment they decide whether to
-// retry at all - is never an ad break.
-let lastAdAt = Date.now();
-
-// Show a midgame ad if one is due, then continue. onDone ALWAYS fires exactly
-// once - synchronously when there is no SDK, no ad inventory, an adblocker, or
-// the cooldown hasn't elapsed - so the caller can put the next screen behind it
-// unconditionally. The caller must have called cgGameplayStop() already (the
-// SDK requires gameplay to be stopped and our call sites are all inside a
-// frozen run); gameplay restarts wherever the caller's flow resumes it.
-export function cgMidgameAd(onDone: () => void): void {
-  const ad = sdk()?.ad;
-  if (!ad || Date.now() - lastAdAt < AD_MIN_GAP_MS) {
-    onDone();
-    return;
-  }
-  let done = false;
-  const finish = () => {
-    // adError after adStarted, or a double adFinished, must not re-run the
-    // caller's continuation.
-    if (done) return;
-    done = true;
-    onDone();
-  };
-  try {
-    ad.requestAd('midgame', {
-      adStarted: () => {
-        lastAdAt = Date.now();
-      },
-      adFinished: finish,
-      adError: finish,
-    });
-  } catch {
-    finish();
-  }
-}
+// NO ADS, by choice (Paul, 2026-08-25). A midgame-ad seam lived here briefly -
+// requestAd('midgame') behind a 2-minute cooldown, wired between the survival
+// death and its result screen - and was removed before ever shipping: the game
+// goes out ad-free for now. If it comes back, the contract that mattered was:
+// onDone fires exactly once on every path (no SDK, adblock, error, cooldown),
+// gameplayStop must already hold when the ad is requested, and the cooldown is
+// seeded at boot so a newcomer's first death is never an ad break.

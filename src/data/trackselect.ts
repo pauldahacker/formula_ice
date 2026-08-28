@@ -46,17 +46,20 @@ export function defaultTrack(): TrackDef {
 // Returning visitors still get the menu - they have already been sold the game,
 // and choosing where to race is what they came for.
 //
-// EVERY DEVICE, since 2026-08-24. This was touch-only for a while: a desktop
-// window shows the whole menu in one view, where it read as a choice rather than
-// an obstacle, and skipping it cost a newcomer the one place that said there are
-// six tracks and a leaderboard at all. Survival-by-default retired that argument
-// - the survival result screen carries the board, the medal ladder and the
-// next-track tile thirty seconds after landing, so the menu's teaching job now
-// happens on its own - while the cost it was bought with stayed measured and
-// real: desktop conversion sat at 70.14% against the 75% bar, with the menu
-// drop-off the largest identifiable piece. The preload condition in
+// TOUCH ONLY, again, since 2026-08-26. It went every-device on 2026-08-24, and
+// the two review rejections bracket exactly that change: a CrazyGames reviewer
+// is a desktop first-time visitor, and this function was handing them a brown
+// survival start line as the game's first frame instead of the ice title page -
+// the strongest production value the game has, and the screen the ACCEPTED
+// version opened on. A reviewer's first thirty seconds are worth more than the
+// conversion point the every-device version chased.
+// The conversion argument stays where it was measured: on touch, where the menu
+// is genuinely in the way and where the 44% of players live. Desktop's 70.14%
+// vs the 75% bar is real, but a desktop menu reads as a choice, not an
+// obstacle - and a delisted game converts nobody. The preload condition in
 // vite.config.ts mirrors this function and has to keep mirroring it.
 export function firstVisitTrack(): TrackDef | null {
+  if (!window.matchMedia('(pointer: coarse)').matches) return null;
   let seen: string | null;
   try {
     seen = localStorage.getItem(LAST_KEY);

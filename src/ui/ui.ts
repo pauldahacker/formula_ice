@@ -9,7 +9,6 @@ import type { SurvivalTargets } from '../data/survivalmedals';
 import { submitName } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from '../net/identity';
-import { currentMode, setMode } from '../data/mode';
 import { playSound, playSoundFor } from '../audio/oneshots';
 import { createTrackTile } from './menu';
 import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
@@ -59,12 +58,15 @@ export type GameUI = {
   // Calls back when it has finished, which is main.ts's cue to open the pause
   // panel - the celebration says what you can now do, the panel is where you do it.
   // `climb` is where the player stood when the session began and where they stand
-  // now; null, or a climb of zero, simply shows no line.
+  // now; null, or a climb of zero, simply shows no line. A PROMISE is accepted
+  // because the landing rank is usually a fetch behind the moment the medal is
+  // won, and the celebration must start at that moment - the reel simply joins
+  // when the number arrives (or never, on null).
   // `opts.skipAfterMs` is when a tap or key starts ending it early; 0 means from
   // the first frame. Defaults to TRAINER_WIN_SKIP_MS.
   celebrateTrainerWin(
     tier: MedalTier,
-    climb: { from: number; to: number } | null,
+    climb: { from: number; to: number } | null | Promise<{ from: number; to: number } | null>,
     opts: { skipAfterMs?: number },
     onDone: () => void
   ): void;
@@ -1042,35 +1044,14 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
 
   // The way out entirely, under the way back in. The top bar's slide-out already
   // carries a home icon, but it is a 52px glyph back in the corner - the same
-  // reason the panel grew its own Continue applies to leaving. Same quiet style
-  // as the survival result screen's button (.sv-home rules, style.css): the loud
-  // action on this panel is Continue, and home must not compete with it.
+  // reason the panel grew its own Continue applies to leaving. Same footprint as
+  // Continue but a transparent face (.pause-home): the loud action on this panel
+  // is Continue, and home must not compete with it.
   const homeBtn = document.createElement('button');
   homeBtn.className = 'pause-home';
   homeBtn.textContent = 'Back to menu';
   homeBtn.addEventListener('click', onHome);
-
-  // The other mode, one press away. The only mode toggle lived on the home
-  // page, and a first-time visitor never sees the home page - so the default
-  // audience (survival, since 2026-08-24) could play for weeks without learning
-  // time trial, its ghosts and its whole medal ladder exist. Same quiet style
-  // as home: it is a door, not the action. A reload rather than replaceState,
-  // because the mode is decided once at boot (main.ts builds survival or not)
-  // and this page cannot change its rules mid-stand.
-  const modeBtn = document.createElement('button');
-  modeBtn.className = 'pause-home pause-mode';
-  modeBtn.textContent = currentMode() === 'survival' ? 'Switch to Time Trial' : 'Switch to Survival';
-  modeBtn.addEventListener('click', () => {
-    setMode(currentMode() === 'survival' ? 'trial' : 'survival');
-    location.reload();
-  });
-  // One ROW, not a second stacked button: the panel already runs the height of
-  // a landscape phone, and a third row put whichever door came last below the
-  // fold (measured at 800x400: top 488 in a 457px window).
-  const doorsRow = document.createElement('div');
-  doorsRow.className = 'pause-doors';
-  doorsRow.append(homeBtn, modeBtn);
-  pauseEl.appendChild(doorsRow);
+  pauseEl.appendChild(homeBtn);
 
   // Filled by setNextTrack with a real track tile - the same one the landing page
   // builds (createTrackTile), so the map, the name, your best and the medals all
@@ -1387,7 +1368,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
     },
     celebrateTrainerWin(
       tier: MedalTier,
-      climb: { from: number; to: number } | null,
+      climb: { from: number; to: number } | null | Promise<{ from: number; to: number } | null>,
       opts: { skipAfterMs?: number },
       onDone: () => void
     ) {
@@ -1417,40 +1398,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
       // rays carry.
       tierEl.className = `tw-tier ${tier}`;
       // What the session has been worth on the board, under the medal it earned.
-      // Only when there is a climb to show: a player who has not moved gets no
-      // line rather than an arrow between two identical numbers, which would read
-      // as the game reporting that nothing happened.
+      // Hidden until installReel below decides otherwise - a player who has not
+      // moved gets no line rather than an arrow between two identical numbers,
+      // which would read as the game reporting that nothing happened.
       const climbEl = winEl.querySelector('.tw-climb') as HTMLElement;
       const reel = winEl.querySelector('.tw-reel') as HTMLElement;
-      const showClimb = climb !== null && climb.from > climb.to;
-      climbEl.classList.toggle('hidden', !showClimb);
-      if (showClimb) {
-        // A REEL of positions that scrolls up to the new one, rather than two
-        // numbers with an arrow between them. The climb is the thing being
-        // celebrated, and a printed pair states it where this one performs it -
-        // the positions visibly stream past and slow to a stop, which is what
-        // makes 340 places feel like 340 places.
-        //
-        // Sampled rather than complete: a climb of several hundred would be
-        // several hundred nodes, and at reel speed nobody reads more than the
-        // first and last anyway. Sixteen steps is enough to blur convincingly.
-        const STEPS = 16;
-        const stops = Array.from({ length: STEPS }, (_, i) => {
-          // Eased towards the destination so the numbers bunch up at the end -
-          // the reel decelerates in VALUE as well as in position, which is what
-          // stops the last few frames looking like a jump cut.
-          const p = (i + 1) / STEPS;
-          const eased = 1 - Math.pow(1 - p, 3);
-          return Math.round(climb.from + (climb.to - climb.from) * eased);
-        });
-        // Ends on the exact destination whatever the easing rounded to.
-        stops[stops.length - 1] = climb.to;
-        reel.innerHTML = [climb.from, ...stops].map((n) => `<b>${ordinal(n)}</b>`).join('');
-        // Parked at the top on the starting position; the animation below pulls it
-        // up by every row but the last.
-        reel.style.setProperty('--stops', String(stops.length));
-        reel.style.transform = 'translateY(0)';
-      }
+      climbEl.classList.add('hidden');
       // Hand the wash its duration, so the colour drains exactly as the panel
       // takes over rather than on a number copied into the stylesheet.
       winEl.style.setProperty('--hold', `${TRAINER_WIN_MS}ms`);
@@ -1482,13 +1435,55 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
         }, 320);
       };
 
-      // Only when there is a climb to hear: a win with no places gained shows no
-      // reel, and a scroll over a still board is a sound about nothing.
-      if (showClimb) {
+      // The reel, from a value or a promise. The landing rank is usually a
+      // fetch behind the crossing that earned the medal - and the celebration
+      // fires AT the crossing - so waiting was never an option and the line
+      // just failed to appear for exactly the player it is most for: a
+      // first-timer entering the board from last place. Installed late instead:
+      // .tw-climb is display:none until here, and un-hiding restarts its CSS
+      // animations from zero, so a late reel plays its full name-then-climb
+      // beat measured from when it appeared. The scroll sound is scheduled at
+      // the same moment, which is what keeps the two in step (REEL_DELAY_MS
+      // mirrors the stylesheet's animation delay - see the constant).
+      const installReel = (c: { from: number; to: number } | null) => {
+        // A win with no places gained shows no reel; after finish there is no
+        // screen left to install it on.
+        if (done || c === null || c.from <= c.to) return;
+        // A REEL of positions that scrolls up to the new one, rather than two
+        // numbers with an arrow between them. The climb is the thing being
+        // celebrated, and a printed pair states it where this one performs it -
+        // the positions visibly stream past and slow to a stop, which is what
+        // makes 340 places feel like 340 places.
+        //
+        // Sampled rather than complete: a climb of several hundred would be
+        // several hundred nodes, and at reel speed nobody reads more than the
+        // first and last anyway. Sixteen steps is enough to blur convincingly.
+        const STEPS = 16;
+        const stops = Array.from({ length: STEPS }, (_, i) => {
+          // Eased towards the destination so the numbers bunch up at the end -
+          // the reel decelerates in VALUE as well as in position, which is what
+          // stops the last few frames looking like a jump cut.
+          const p = (i + 1) / STEPS;
+          const eased = 1 - Math.pow(1 - p, 3);
+          return Math.round(c.from + (c.to - c.from) * eased);
+        });
+        // Ends on the exact destination whatever the easing rounded to.
+        stops[stops.length - 1] = c.to;
+        reel.innerHTML = [c.from, ...stops].map((n) => `<b>${ordinal(n)}</b>`).join('');
+        // Parked at the top on the starting position; the animation below pulls it
+        // up by every row but the last.
+        reel.style.setProperty('--stops', String(stops.length));
+        reel.style.transform = 'translateY(0)';
+        climbEl.classList.remove('hidden');
         reelTimer = window.setTimeout(() => {
           if (!done) playSoundFor('scroll', REEL_RUN_MS);
         }, REEL_DELAY_MS);
-      }
+      };
+      if (climb instanceof Promise) {
+        void climb.then(installReel).catch(() => {
+          /* no rank arrived - the celebration simply keeps no climb line */
+        });
+      } else installReel(climb);
 
       winTimer = window.setTimeout(finish, TRAINER_WIN_MS);
       // The overlay is pointer-events: none until it is skippable, so a tap in the

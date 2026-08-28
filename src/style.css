@@ -717,8 +717,13 @@ body.callout-up .controls-hint {
   bottom: 16px;
   left: 16px;
   z-index: 20;
-  width: clamp(150px, 12vw, 230px);
-  height: clamp(150px, 12vw, 230px);
+  /* Was clamp(150px, 12vw, 230px) - a quarter-screen instrument for a glance's
+     worth of information (Paul's call, 2026-08-25: smaller, nearly deleted).
+     It stays because in survival it is the only advance notice of which side
+     of the road the next flake is on; at this size that still reads, and the
+     dots/flakes are SVG viewBox units so they scale with it. */
+  width: clamp(110px, 8.5vw, 160px);
+  height: clamp(110px, 8.5vw, 160px);
   padding: 6px;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.5);
@@ -1120,6 +1125,18 @@ body.is-paused .controls-hint {
   height: 100dvh;
 }
 
+/* The escape hatch, at every size. The column is a fixed-height centred flex
+   box: whenever its content outgrows the window, plain `center` clips BOTH ends
+   with no scrollbar - the title off the top, the buttons off the bottom. This
+   used to live only behind max-width: 620px and max-height: 560px, which left
+   an uncovered band (e.g. 870x570) where nothing fired. `safe` keeps the top
+   reachable once the stack is taller than the screen. */
+body.is-paused .pause {
+  overflow-y: auto;
+  justify-content: safe center;
+  padding: 16px 12px;
+}
+
 /* The medal ladder above the board: each tier's target time, dimmed until the
    player's best clears it. */
 /* The strip and the board share one width, so the ladder reads as the board's
@@ -1199,11 +1216,16 @@ body.is-paused .controls-hint {
   display: none;
 }
 
-.result p,
-.pause p {
+.result p {
   font-size: 64px;
   margin: 0;
-  
+}
+
+/* Scales with the window rather than a flat 64px: mid-size windows (~570px
+   tall) clipped the title before the max-height query below could help. */
+.pause p {
+  font-size: clamp(28px, 9vh, 64px);
+  margin: 0;
 }
 
 .result button {
@@ -1270,8 +1292,13 @@ body.is-paused .controls-hint {
   white-space: nowrap;
 }
 
-/* One board at a time: the pause panel replaces the in-race standings. */
-body.is-paused .leaderboard {
+/* The race HUD steps aside whenever a pause-family screen is up, both modes:
+   the board is replaced by the panel's own, and the timer, speed gauge and
+   minimap are readouts about driving you are not doing. */
+body.is-paused .leaderboard,
+body.is-paused .timer,
+body.is-paused .speed,
+body.is-paused .minimap {
   display: none;
 }
 
@@ -1312,13 +1339,6 @@ body.is-paused .leaderboard {
   .pause-medals {
     gap: 8px;
   }
-
-  body.is-paused .pause {
-    overflow-y: auto;
-    /* `safe` keeps the top reachable once the stack is taller than the screen. */
-    justify-content: safe center;
-    padding: 16px 12px;
-  }
 }
 
 /* Short windows: the 64px heading plus the name field, medal strip and board
@@ -1326,13 +1346,6 @@ body.is-paused .leaderboard {
 @media (max-height: 560px) {
   .pause p {
     font-size: clamp(28px, 9vh, 44px);
-  }
-
-  /* The centred timer and the centred "Paused" both want the top strip here and
-     print over each other. The overlay covers the track anyway, so the clock is
-     the one that goes. */
-  body.is-paused .timer {
-    display: none;
   }
 
   /* Every row in this column has to pay for itself on a landscape phone: the
@@ -1347,18 +1360,6 @@ body.is-paused .leaderboard {
   /* The middle row pays the same tax, and .pause-standings inherits it. */
   .pause-middle {
     gap: 8px;
-  }
-
-  /* Insurance for the heights even that can't save. The board floors at two
-     rows, so past a certain point the column cannot shrink any further and the
-     last thing in it - the next-track button - lands off the bottom with no way
-     to reach it. This is the same escape hatch the narrow query below already
-     had; it was only ever gated on the wrong axis, and a short landscape phone
-     is far wider than 620px. */
-  body.is-paused .pause {
-    overflow-y: auto;
-    /* `safe` keeps the top reachable once the stack is taller than the screen. */
-    justify-content: safe center;
   }
 }
 
@@ -1513,35 +1514,52 @@ body.is-paused .leaderboard {
   width: min(300px, 60vw);
 }
 
-/* THE DOOR, under the button. Deliberately without .ice-btn: the retry is the
-   loop and this is the exit, and a screen with two equally loud buttons on it
-   makes the player choose where they should just be able to react. Still a full
-   touch target - 44px tall - because quiet must not mean fiddly. */
-.sv-home,
-/* The two doors out of the panel share one row - stacked, the second fell
-   below the fold on a landscape phone (ui.ts, .pause-doors). */
-.pause-doors {
+/* THE DOOR, under the button: the way back to the menu. Deliberately without
+   .ice-btn: the retry is the loop and this is the exit, and a screen with
+   equally loud buttons makes the player choose where they should just be able
+   to react. */
+.sv-doors {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
-/* The row centres; the auto side-margins below would shove the pair apart. */
-.pause-doors .pause-home {
-  margin: 10px 0 0;
-}
-
-.pause-home {
-  display: block;
-  margin: 10px auto 0;
+/* Same quiet family as the pause panel's exit (.pause-home below): square
+   corners, 3px border, pixel face, transparent. Sized by its label rather than
+   its 340px. Still a full 44px touch target: quiet, not fiddly. */
+.sv-home {
+  min-width: 0;
+  box-sizing: border-box;
   min-height: 44px;
-  padding: 8px 18px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 8px;
+  padding: 8px 16px;
+  border: 3px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0;
   background: transparent;
   color: var(--dim, #9fb6cc);
-  font: inherit;
-  font-size: 0.95rem;
+  font-family: 'Stalinist One', system-ui, sans-serif;
+  font-size: 12px;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+/* The pause panel's exit. Continue's footprint - same width, square corners,
+   3px border, pixel font - so the pair reads as one button family, but with a
+   transparent face: home stays the quiet option under the loud action. */
+.pause-home {
+  display: block;
+  margin: 0 auto;
+  width: min(340px, 86vw);
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 3px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim, #9fb6cc);
+  font-family: 'Stalinist One', system-ui, sans-serif;
+  font-size: 13px;
+  image-rendering: pixelated;
   cursor: pointer;
 }
 
@@ -1722,19 +1740,17 @@ body.is-paused .leaderboard {
   height: 1.5em;
 }
 
-/* The side-by-side layout costs the board's 520px plus the tile twice over - once
-   for the tile, once for the mirror that keeps the board centred - and 920px is
-   where that stops fitting. Below it the tile goes under the board instead of
-   squeezing: the alternative is watching the mirror collapse, which slides the
-   board off-centre by however much is missing and leaves the tile flush against
-   the screen edge. Stacking keeps the board on the centre line at EVERY width,
-   which is the whole point of the mirror in the first place.
-   Not on a SHORT window though. A landscape phone is narrow and short at once,
-   and there height is the scarce thing: stacking would add the tile's 168px to a
-   column that already has to fit inside 375px. Those keep the pair side by side
-   and wear the off-centre board, which is the cheaper fault when the alternative
-   is a panel you have to scroll to leave. */
-@media (max-width: 920px) and (min-height: 561px) {
+/* Board (520) plus column-gap (32) plus tile (168) is 720px: below 760 the tile
+   goes under the board instead of squeezing. Only the MIRROR column collapses
+   above that, which slides the board slightly off-centre - the cheaper fault
+   (the comment on .pause-middle already accepts it) when the alternative is
+   stacking: the old 920px cutoff stacked the tile on mid-size desktop windows
+   too, adding ~180px to a column that at 870x570 already clipped both ends.
+   Stacking is now strictly a can't-fit-sideways move, whatever the height: the
+   old min-height guard kept short landscape phones side-by-side, but below 760
+   that layout overflows the RIGHT edge (720px of content), and the base
+   escape hatch above means a stacked column scrolls instead of clipping. */
+@media (max-width: 760px) {
   .pause-middle {
     /* One column, no mirror: with the tile below the board there is nothing to
        balance, and an empty column would only shove the board off-centre in the
@@ -1800,6 +1816,25 @@ body.is-paused .leaderboard {
 body.sv-melted .top-bar {
   opacity: 0;
   pointer-events: none;
+}
+
+/* The rest of the HUD steps aside with it - the same standdown the pause panel
+   gets (body.is-paused above), for the same reason: the melted screen is read,
+   and every live readout under it is about driving that has stopped. Measured
+   at 667x375 before this: the metres printed THROUGH "Melted", the speed gauge
+   over the stats, and a mid-race callout ("Pause to set a name") queued its way
+   onto the result screen. The survival trio (.sv-dist/.sv-ice/.sv-lap) is
+   included: their final numbers are restated by the screen itself, better. */
+body.sv-melted .sv-dist,
+body.sv-melted .sv-ice,
+body.sv-melted .sv-lap,
+body.sv-melted .minimap,
+body.sv-melted .speed,
+body.sv-melted .timer,
+body.sv-melted .callouts,
+body.sv-melted .drift-pad,
+body.sv-melted .joystick-base {
+  display: none;
 }
 
 /* Small square icon button, so it takes a shallower bevel than a full tile. */
@@ -1955,16 +1990,39 @@ body.photo-mode #loading {
 }
 
 .home .track-list {
-  /* Caps the grid's width; 90vw is the guard for narrow screens. The cap scales
-     with the viewport so a 1080p screen gets tiles big enough for what they hold
-     rather than small squares floating in the middle. */
-  /* The vw term is what makes the tiles shrink with the window instead of
-     sitting at a fixed size and looking oversized on a smaller one; the +120px
-     keeps them from collapsing on a phone, where 90vw takes over anyway.
-     Sized so three columns still leave two rows of tiles inside the viewport
-     height - the preview board takes its height from this grid, so a grid taller
-     than the window drags the board off the bottom of the page with it. */
-  max-width: min(780px, 90vw, calc(42vw + 120px));
+  /* ONE cap, driven by the room the column actually has left - not by viewport
+     arithmetic. 100cqh is .home-content's height (it is a size container and
+     the flex remainder below the title and mode toggle), so the formula is just
+     geometry: two rows of square tiles and a gap must fit the room, and the
+     grid is three tiles and two gaps wide. This replaces five hand-summed
+     viewport formulas (base, two landscape bands, portrait, short) that all
+     subtracted the heights of the siblings above the grid - and every one of
+     them predated the mode toggle, so none counted its ~87px and the grid ran
+     ~90-125px past the fold at the exact sizes CrazyGames reviews at (1280x720,
+     844x390, 667x375). A flex remainder cannot go stale when a sibling is
+     added; that is the whole point of the change.
+     780px is the desktop aesthetic cap (tiles big enough for what they hold,
+     not oversized); 92vw guards narrow screens. If container units are ever
+     unsupported, cqh falls back to viewport height - a looser cap, never a
+     tighter one. */
+  /* Rows sit mid-room when the width cap binds and the room is taller. */
+  align-content: safe center;
+  max-width: min(780px, 92vw, calc((100cqh - var(--tile-gap)) * 1.5 + 2 * var(--tile-gap)));
+}
+
+/* Desktop, board beside the tiles: the grid GROWS to the caps above rather than
+   sitting at its intrinsic width. max-width alone never widens a flex item past
+   its content size, so the tiles parked at ~160px while the room - and the
+   board, which stretches to the room - stood ~115px taller, which read as a
+   dead band between the mode note and the tiles. Forced, the cqh term makes
+   two tile rows exactly fill the height the board stretches to, at every
+   desktop size (the room's own max-height already equals two 780-cap rows).
+   Scoped above the two-column band (721-1060), whose THREE tile rows must not
+   be inflated to fill a two-row room. */
+@media (min-width: 1061px) {
+  .home .track-list {
+    width: min(780px, 92vw, calc((100cqh - var(--tile-gap)) * 1.5 + 2 * var(--tile-gap)));
+  }
 }
 
 /* Settings overlay (home page and pause bar): dark HUD-style panel, ice buttons
@@ -2197,6 +2255,18 @@ body.photo-mode #loading {
   /* Grows with the screen: the old flat 920px left a 1080p display with three
      small tiles and a lot of empty space either side. */
   max-width: min(1180px, 92vw);
+  /* THE ROOM THE GRID IS SIZED BY. Takes whatever height the column has left
+     (flex remainder), and .track-list reads it back as 100cqh - see the cap
+     there for why this replaces five viewport formulas. Bounded by the tallest
+     the grid itself can be, so the preview slot - which stretches to this box
+     and whose board frame fills it (inset: 0) - can never stand taller than
+     the tiles it mirrors on a big display. That bound depends only on the
+     grid's own width caps ((min(780px,92vw) - 2 gaps) / 3 columns * 2 rows +
+     1 gap), never on siblings, so it cannot rot the way the old formulas did. */
+  flex: 1 1 auto;
+  min-height: 0;
+  container-type: size;
+  max-height: calc((min(780px, 92vw) - 24px) / 3 * 2 + 12px);
 }
 
 /* Track preview panel: map preview (left) beside the track's top-10 leaderboard
@@ -2520,16 +2590,12 @@ body.photo-mode #loading {
      Three columns: six tracks make a 3x2 block whose height is two tiles, which
      is the height the board panel beside it is sized against. */
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-/* Under 720px the board panel is gone (see .track-overlay), so the grid has the
-   whole window: the vw term above is sized to leave room for a board that is no
-   longer there and would keep squeezing. Needs the .home prefix to outrank it. */
-@media (max-width: 720px) {
-  .home .track-list {
-    max-width: 90vw;
-  }
+  /* The var is what lets the height cap on .home .track-list follow whichever
+     gap a breakpoint sets. Blocks override --tile-gap, never gap itself - and
+     they override it at THIS selector's specificity (.track-list), because the
+     declaration here is what they must beat by file order. */
+  --tile-gap: 12px;
+  gap: var(--tile-gap);
 }
 
 /* Two columns wherever a third would starve the map drawing. Every tile reserves
@@ -2555,40 +2621,6 @@ body.photo-mode #loading {
   }
 }
 
-/* Three columns on a phone puts each tile at ~107px, and the label stack does not
-   shrink with it: name, PB, the reserved rank row and the medals came to 88px of
-   a 91px box and left the circuit 3px. The map is what makes a tile recognisable
-   at a glance, so the labels give way instead - the same trade the landscape
-   block already makes, keyed on width here because it is tile size that decides
-   it, not orientation.
-   The rank goes first: the PB directly above it already says how you are doing.
-   The name keeps both its lines - clamping it to one turns "Try Not To Drift" and
-   "Try Not To Drift 2" into two tiles both reading "Try Not", which is worse than
-   a small drawing. */
-@media (max-width: 480px) {
-  .track-rank {
-    display: none;
-  }
-
-  .track-name {
-    font-size: 11px;
-  }
-
-  .track-best {
-    font-size: 11px;
-  }
-
-  .track-medals {
-    /* The chips are drawn from font-size, so this is what makes the row shorter. */
-    font-size: 11px;
-  }
-
-  .track-thumb {
-    /* Free to take what the labels no longer want; without raising the cap the
-       drawing stays at 55% of a box it is now the largest thing in. */
-    max-height: 70%;
-  }
-}
 
 /* The circuit drawing that makes each tile recognisable at a glance. Height is
    fixed per viewport rather than flexed, so a tile carrying a PB and a rank
@@ -2849,6 +2881,22 @@ body.survival-mode .track-name > .tn-sv {
   color: #7fd0ff;
 }
 
+/* The player's rank out of the field, under their PB time on the track tile. */
+/* Deliberately quiet: the map and the name lead, the PB follows, and the rank is
+   detail you look for rather than something competing for the glance. */
+.track-rank {
+  font-size: 12px;
+  /* Fixed, not a minimum: an empty row honours min-height but a filled one draws
+     taller, which left the ranked tile's map 3px shorter than the others. */
+  height: 1.5em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--tile-quiet);
+  /* Quiet by colour alone now - at 0.7 the rough face was greying itself out on
+     top of a colour already chosen to sit back. */
+  opacity: 0.85;
+}
+
 /* Small tiles: the label block is a fixed stack (two reserved name lines, PB,
    rank, medals) that does not shrink with the tile, so on a phone it ate the map
    drawing the tile exists to show. Below this size the labels give ground first. */
@@ -2885,20 +2933,45 @@ body.survival-mode .track-name > .tn-sv {
   }
 }
 
-/* The player's rank out of the field, under their PB time on the track tile. */
-/* Deliberately quiet: the map and the name lead, the PB follows, and the rank is
-   detail you look for rather than something competing for the glance. */
-.track-rank {
-  font-size: 12px;
-  /* Fixed, not a minimum: an empty row honours min-height but a filled one draws
-     taller, which left the ranked tile's map 3px shorter than the others. */
-  height: 1.5em;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-  color: var(--tile-quiet);
-  /* Quiet by colour alone now - at 0.7 the rough face was greying itself out on
-     top of a colour already chosen to sit back. */
-  opacity: 0.85;
+
+/* AFTER the base .track-rank and the small-tiles step above, ON PURPOSE: media
+   queries add no specificity, and this block spent its whole life before the
+   rules it was written to override - every declaration in it except the rank
+   hide was dead (the audit that found it calls this cascade decay). Order is
+   the only thing making these win at <=480px; keep it last of the tile steps. */
+/* Three columns on a phone puts each tile at ~107px, and the label stack does not
+   shrink with it: name, PB, the reserved rank row and the medals came to 88px of
+   a 91px box and left the circuit 3px. The map is what makes a tile recognisable
+   at a glance, so the labels give way instead - the same trade the landscape
+   block already makes, keyed on width here because it is tile size that decides
+   it, not orientation.
+   The rank goes first: the PB directly above it already says how you are doing.
+   The name keeps both its lines - clamping it to one turns "Try Not To Drift" and
+   "Try Not To Drift 2" into two tiles both reading "Try Not", which is worse than
+   a small drawing. */
+@media (max-width: 480px) {
+  .track-rank {
+    display: none;
+  }
+
+  .track-name {
+    font-size: 11px;
+  }
+
+  .track-best {
+    font-size: 11px;
+  }
+
+  .track-medals {
+    /* The chips are drawn from font-size, so this is what makes the row shorter. */
+    font-size: 11px;
+  }
+
+  .track-thumb {
+    /* Free to take what the labels no longer want; without raising the cap the
+       drawing stays at 55% of a box it is now the largest thing in. */
+    max-height: 70%;
+  }
 }
 
 .music {
@@ -3115,11 +3188,6 @@ body.survival-mode .track-name > .tn-sv {
     height: 128px;
   }
 
-  /* Nothing to read while paused, and it would sit on the pause buttons. */
-  body.is-paused .speed {
-    display: none;
-  }
-
   .speed-value {
     font-size: 24px;
   }
@@ -3198,15 +3266,12 @@ body.survival-mode .track-name > .tn-sv {
      tracks are a 3x2 block here, exactly as on the desktop menu. */
   .track-list {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    --tile-gap: 8px;
   }
 
-  /* Capped by HEIGHT, not width: on a landscape phone the width is generous and
-     the height is not, so sizing tiles off 94vw made two rows taller than the
-     screen. T is half the room the title and the privacy link leave. */
-  .home .track-list {
-    max-width: min(94vw, calc((100vh - 137px) / 2 * 3 + 16px));
-  }
+  /* No height formula any more: the base .home .track-list cap reads the flex
+     remainder through 100cqh, which already IS "the room the title and the
+     privacy link leave" - measured, not hand-summed. */
 
   /* At ~120px per tile the label stack leaves the map a smudge, so the least
      load-bearing line stands down: the rank, since the PB right above it already
@@ -3261,7 +3326,7 @@ body.survival-mode .track-name > .tn-sv {
      hidden - its map is decoration and the corner budget is tighter there.
      Not pre-race (the start board owns that corner) and not paused (the pause
      reveal below has its own, bigger placement). */
-  body.survival-mode:not(.pre-race):not(.is-paused) .minimap {
+  body.survival-mode:not(.pre-race):not(.is-paused):not(.sv-melted) .minimap {
     display: block;
     top: 46px;
     right: calc(12px + var(--safe-r, 0px));
@@ -3373,8 +3438,14 @@ body.survival-mode .track-name > .tn-sv {
 
   /* Stood down on the menu and while paused, so it can't sit over the overlay.
      A body class, not a sibling selector: input.ts appends the controls to
-     <body> at import time, before renderHome runs (see menu.ts). */
+     <body> at import time, before renderHome runs (see menu.ts).
+     And at the start line: the pre-race board runs the right edge floor to
+     ceiling on a landscape phone and the rail printed straight across its
+     bottom rows and jump buttons. The controls plate is already teaching
+     "hold this side to drift" at that moment; the rail takes over the second
+     the run starts, which is when the board leaves the corner. */
   body.is-paused .drift-pad,
+  body.pre-race .drift-pad,
   body.on-home .drift-pad {
     display: none;
   }
@@ -3686,7 +3757,7 @@ body.survival-mode .track-name > .tn-sv {
   }
 
   .track-list {
-    gap: 8px;
+    --tile-gap: 8px;
   }
 
   .track-item {
@@ -3822,20 +3893,11 @@ body.survival-mode .track-name > .tn-sv {
 
   /* Three across, two rows - as under max-height: 480px, but it has to hold for
      the taller landscape phones too, which the 721-1060px rule would otherwise
-     give two columns and a third row that doesn't fit. */
+     give two columns and a third row that doesn't fit. No height formula: the
+     base cap reads the real remainder through 100cqh. */
   .home .track-list {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  /* Capped by HEIGHT: the tiles are squares, so what the title, the privacy link
-     and the top clearance leave (120px plus the title's 11dvh) is what decides
-     how wide the grid may be. Two rows of T plus the gap, so the grid is 3T + 2
-     gaps. dvh, not vh: a phone's toolbars count towards vh but not towards the
-     fixed .home box, and that difference is exactly what used to scroll. */
-  .home .track-list {
-    max-width: min(94vw, calc((100vh - 11vh - 120px) / 2 * 3 + 4px));
-    max-width: min(94vw, calc((89dvh - 120px) / 2 * 3 + 4px));
+    --tile-gap: 8px;
   }
 }
 
@@ -3881,15 +3943,11 @@ body.survival-mode .track-name > .tn-sv {
     font-size: min(clamp(30px, 11dvh, 110px), calc(15vw - 25px));
   }
 
-  /* Two rows of T plus their 8px gap have to fit 100dvh less 42px of chrome (6
-     top, the 11dvh title, the 4px stack gap, the 32px footer strip), so the grid
-     is 3T + 2 gaps wide: 1.5 * (89dvh - 50px) + 16px. Sized off the biggest the
-     title can be, so a narrow screen - where the 15vw cap makes it smaller -
-     only ever leaves the cubes more room than this. */
-  .home .track-list {
-    max-width: min(92vw, calc(133.5vh - 59px));
-    max-width: min(92vw, calc(133.5dvh - 59px));
-  }
+  /* No height formula: the base cap reads the real remainder through 100cqh.
+     The old one here subtracted every sibling's height by hand and predated
+     the mode toggle, which is exactly how two rows ran ~90px past the fold on
+     every landscape phone. The 32px footer strip in the padding above is still
+     honoured automatically - padding shrinks the flex remainder. */
 }
 
 /* Wide landscape phone (19.5:9 and up), where the preview panel is already gone.
@@ -3907,7 +3965,10 @@ body.survival-mode .track-name > .tn-sv {
      tile unless the row is inset out of its way. */
   .home {
     padding: 6px calc(12px + var(--safe-r)) calc(30px + var(--safe-b)) calc(12px + var(--safe-l));
-    gap: 16px;
+    /* No gap override: 16px was a leftover from the one-row-of-five layout the
+       comment below says is gone, and five stack gaps at 16 instead of the
+       parent block's 4 cost 60px of tile height - only on 2:1 phones, so an
+       iPhone 14 landscape laid out worse than a 667x375 SE. */
   }
 
   /* The tiles have the whole width now, so stop reserving the board's 92vw slot. */
@@ -3948,18 +4009,10 @@ body.survival-mode .track-name > .tn-sv {
     font-size: min(clamp(34px, 11.5vw, 200px), 11vw);
   }
 
-  /* Two rows of tiles have to fit what the title and the padding leave, so the
-     grid is capped by HEIGHT here, not just by width: 3 columns of T plus their
-     two gaps, where T is half the room below the title. Without this the 90vw cap
-     sizes tiles for the width alone and the second row hangs off the screen.
-     Was three rows of two, which is what five tracks wanted. Six makes a 3x2
-     block - the same shape the desktop menu and the landscape phone already use -
-     and it is both shorter and wider, so it fills the width a 2-column grid was
-     leaving empty (135px of a 375px phone) instead of running past the fold. */
-  .home .track-list {
-    max-width: min(90vw, calc((100vh - 286px) / 2 * 3 + 16px));
-    max-width: min(90vw, calc((100dvh - 286px) / 2 * 3 + 16px));
-  }
+  /* No height formula: the base .home .track-list cap reads what the title and
+     the padding leave through 100cqh - the room itself, not a hand-summed guess
+     at it. (The old subtraction here was the portrait copy of the stale-sibling
+     bug: it predated the mode toggle too.) */
 }
 
 /* Landscape phone. The hard case: ~329pt of visible height once Safari's bars are
@@ -4938,6 +4991,13 @@ body:not(.pre-race) .sv-objective {
   display: none;
 }
 
+/* ...and steps aside for the pause panel: a pause AT the start line kept it up,
+   where it printed straight through the "Paused" title (verified at 880x500 and
+   1280x720). The panel restates nothing it needs. */
+body.is-paused .sv-objective {
+  display: none;
+}
+
 /* Touch shares the top edge with more chrome than a desktop does, so the line
    dodges it. HERE, after the base rule - these lose to it from the coarse
    block up top, where the rest of the touch rules live, because the base rule
@@ -5145,11 +5205,19 @@ body.survival-mode .timer {
   position: absolute;
   inset: 0;
   display: grid;
-  place-content: center;
+  /* `safe` + the scroll below are the same escape hatch the pause panel got
+     (body.is-paused .pause): a centred fixed-height box clips BOTH ends the
+     moment its stack outgrows the window - measured on the melted screen at
+     667x375, "Melted" ran off the top with "Back to menu" off the bottom and
+     nothing scrollable. safe centring degrades to top-aligned, and the
+     overflow makes the rest reachable. */
+  place-content: safe center;
   /* Every row on its own centre line. .pause-action pins the button at 280px, so
      without this the grid stretched its column to the board-and-tile row and left
      a 280px button sitting against the left edge of it. */
   justify-items: center;
+  overflow-y: auto;
+  padding: 16px 12px;
   gap: 10px;
   text-align: center;
   background: rgba(10, 6, 14, 0.72);
@@ -5337,32 +5405,44 @@ body.survival-mode .timer {
 }
 
 /* The drift-boost bar: a small green fill stuck to the cube's right side, moved
-   every frame by main.ts (transform). Square-cornered like the size bar, and the
-   height here MUST equal BOOST_BAR_H in survivalhud.ts. */
-.sv-boost {
-  position: absolute;
+   every frame by main.ts (transform). Both modes - drifting is shared physics,
+   so it lives in its own layer (boostbar.ts), not the survival-only .sv one.
+   Square-cornered like the size bar. No height here: main.ts sets it per frame
+   to the cube's projected screen height, so the bar always spans the cube. */
+.boost-bar {
+  position: fixed;
   top: 0;
   left: 0;
   width: 14px;
-  height: 64px;
   background: rgba(8, 22, 34, 0.55);
   box-shadow: inset 0 0 0 1px rgba(120, 255, 160, 0.28);
   overflow: hidden;
   will-change: transform;
+  z-index: 30;
+  pointer-events: none;
 }
 
-.sv-boost.hidden {
+.boost-bar.hidden {
   display: none;
 }
 
-/* Bottom-anchored, so the reserve settles at the base and rises as it fills. */
-.sv-boost-fill {
+/* It sits above #app (z 30 vs 10), so left alone it would float over the pause
+   overlay and the home page, still updating. Race HUD only. */
+body.is-paused .boost-bar,
+body.on-home .boost-bar {
+  display: none;
+}
+
+/* Bottom-anchored, so the reserve settles at the base and rises as it fills.
+   One flat green, no gradient - at cube height the bar is small enough that a
+   fade just read as the top being lighter for no reason. */
+.boost-fill {
   position: absolute;
   left: 0;
   bottom: 0;
   width: 100%;
   height: 0%;
-  background: linear-gradient(to top, #2fe57f, #b6ffcf);
+  background: rgb(38, 150, 0);
 }
 
 .sv-ice-name {

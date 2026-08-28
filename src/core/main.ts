@@ -9,6 +9,7 @@ import { currentMode } from '../data/mode';
 // is exactly what the dynamic block below exists to prevent. Types are fine:
 // they erase at compile time.
 import { createSurvivalHud } from '../ui/survivalhud';
+import { createBoostBar } from '../ui/boostbar';
 import { loadSurvivalBest, saveSurvivalBest } from '../data/survivalrecords';
 import { submitSurvivalRun, fetchSurvivalStanding, fetchSurvivalAbove, fetchSurvivalFieldSize, fetchSurvivalPage, fetchFullSurvivalBoard } from '../net/survivalboard';
 import type { SurvivalEntry } from '../net/survivalboard';
@@ -30,7 +31,6 @@ import {
   cgGameplayStart,
   cgGameplayStop,
   cgHappytime,
-  cgMidgameAd,
   crazyGamesMuted,
   watchCrazyGamesAudio,
 } from '../net/crazygames';
@@ -192,6 +192,8 @@ async function init() {
   // Gap in px from the cube's screen centre to the left edge of the boost bar -
   // enough to clear the cube at its parked size. Tune by eye.
   const BOOST_BAR_OFFSET_PX = 48;
+  // Both modes: drifting is shared physics, so the bar rides the cube everywhere.
+  const boostBar = createBoostBar();
   const survivalHud = survival ? createSurvivalHud(survivalTargets) : null;
   if (survival) document.body.classList.add('survival-mode');
 
@@ -996,6 +998,14 @@ async function init() {
       // its largest rank is whoever sits just below, not the size of the field.
       if (myRank === null) {
         fieldSize = rows.reduce((max, r) => (r.rank !== null && r.rank > max ? r.rank : max), 0);
+        // The honest session start for a player not on the board: behind
+        // everyone who is. The START_RANK_KEY comment has promised this since
+        // it was written; without the note here a first-timer's start was
+        // never captured at all, so the medal reel - the one moment built to
+        // say "you came in from 6,025th" - stayed blank for exactly the player
+        // it is most for. noteStartRank only fills an empty slot, so a ranked
+        // player's real start is never overwritten.
+        if (fieldSize > 0) noteStartRank(fieldSize + 1);
       }
       return myRank;
     });
@@ -1475,6 +1485,10 @@ async function init() {
               // play from every player, to be told no most of the time.
               // Fire-and-forget: the result screen is already going up behind
               // this, and a board that fails must not hold up the retry loop.
+              // ...except the medal celebration's climb reel, which rides the
+              // same fetch: assigned inside the block, read by the celebration
+              // below it. Resolves null on every path that has nothing to say.
+              let celebClimb: Promise<{ from: number; to: number } | null> = Promise.resolve(null);
               {
                 // POSTED ONLY ON A BEST, READ ON EVERY RUN. Gating both on isBest
                 // is why an ordinary run showed no leaderboard at all: standing on
@@ -1503,19 +1517,32 @@ async function init() {
                 const posted = isBest
                   ? submitSurvivalRun(MAP_URL, TRACK_VERSION, metres, survival.state.lap)
                   : Promise.resolve(null);
-                void posted
-                  .then(async () => {
-                    const best = loadSurvivalBest(MAP_URL);
-                    if (best.metres <= 0) return null;
-                    // The standing and the nearest row above it, together: the
-                    // rank says where the run left you, the named gap is what
-                    // the next run is for (survivalstanding.ts).
-                    const [standing, above] = await Promise.all([
-                      fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres),
-                      fetchSurvivalAbove(MAP_URL, TRACK_VERSION, best.metres),
-                    ]);
-                    return standing ? { standing, above, best } : null;
-                  })
+                const gotP = posted.then(async () => {
+                  const best = loadSurvivalBest(MAP_URL);
+                  if (best.metres <= 0) return null;
+                  // The standing and the nearest row above it, together: the
+                  // rank says where the run left you, the named gap is what
+                  // the next run is for (survivalstanding.ts).
+                  const [standing, above] = await Promise.all([
+                    fetchSurvivalStanding(MAP_URL, TRACK_VERSION, best.metres),
+                    fetchSurvivalAbove(MAP_URL, TRACK_VERSION, best.metres),
+                  ]);
+                  return standing ? { standing, above, best } : null;
+                });
+                // The reel on the medal celebration: from where the run started
+                // (svStartRank - which captureSvStart seeds at fieldSize + 1
+                // for a first-timer, i.e. entering the board from last place)
+                // to where it landed. cameFrom is null on a run that didn't
+                // improve, and a medal-earning run always improves, so the
+                // reel and the result screen's climb tell one story.
+                celebClimb = gotP
+                  .then((got) =>
+                    got && cameFrom !== null && cameFrom > got.standing.rank
+                      ? { from: cameFrom, to: got.standing.rank }
+                      : null
+                  )
+                  .catch(() => null);
+                void gotP
                   .then(async (got) => {
                     if (!got) return;
                     const { standing, above, best: myBest } = got;
@@ -1567,28 +1594,25 @@ async function init() {
               // the celebration is the reward and the result screen is the
               // paperwork, and paperwork first would spend the moment.
               //
-              // No climb line - that reads the leaderboard, and survival has no
-              // board yet. celebrateTrainerWin already hides it on a null.
+              // The climb is a promise (celebClimb above): the rank is a fetch
+              // behind the death and the celebration must not wait for it - the
+              // reel joins mid-animation when the number lands, first-timers
+              // counting in from last place, everyone else from their old rank.
               // freezeForWin has run above, so the world is already still.
               // This run's medal first, then the never-shown fallback: the
               // banner already marked the run's own tier as shown, so asking
               // unshownMedal() alone is asking the one question guaranteed to
               // come back empty. The fallback still covers a tier held from an
               // earlier session that was never celebrated.
-              // The ad break sits BETWEEN the celebration and the paperwork:
-              // after the medal moment (an ad stomping the reward would spend
-              // it), before the result screen (which is where the player sits
-              // reading anyway). cgMidgameAd continues immediately when no ad
-              // is due, so the common path is unchanged. gameplayStop has
-              // already run via freezeForWin, which is what the SDK requires;
-              // the clock restarts on retry (restartRace).
-              const toResult = () => cgMidgameAd(showResult);
+              // If ads ever come back, this seam - between the celebration and
+              // the result screen - is where a midgame break belongs; the
+              // removed wrapper's contract is recorded in net/crazygames.ts.
               const owed = runMedal ?? unshownMedal();
               if (owed) {
                 markMedalShown(owed);
-                ui.celebrateTrainerWin(owed, null, {}, toResult);
+                ui.celebrateTrainerWin(owed, celebClimb, {}, showResult);
               } else {
-                toResult();
+                showResult();
               }
               // Distance is the score, so that is what the event carries.
               trackEvent('survival_end', trackSlug(MAP_URL), metres);
@@ -1698,6 +1722,10 @@ async function init() {
             // as a sentence rather than as a chord.
             playSound('gate');
             if (!isNewBest) window.setTimeout(() => playSound('lapFail'), GATE_TO_BUZZER_MS);
+            // The rank fetch this crossing fires, when it fires one - the
+            // trainer-win celebration further down reads its resolution for
+            // the climb reel.
+            let rankAfterP: Promise<number | null> | null = null;
             if (isNewBest) {
               // A personal best is CrazyGames' textbook happytime moment; their
               // SDK rate-limits it, so early sessions improving every lap are
@@ -1730,7 +1758,11 @@ async function init() {
               // states the position.
               const rankBefore = myRank ?? (fieldSize > 0 ? fieldSize + 1 : null);
               const isFirstLap = prevBest === null;
-              void refreshLeaderboard().then((rankAfter) => {
+              // Held, not just voided: the trainer-win celebration below rides
+              // this same fetch for its climb reel (the new rank is not known
+              // until it lands).
+              rankAfterP = refreshLeaderboard();
+              void rankAfterP.then((rankAfter) => {
                 if (rankAfter === null) return;
                 // A medal lap says both of these things somewhere better: the
                 // win screen carries the climb reel, and the pause panel it
@@ -1815,7 +1847,14 @@ async function init() {
                 // togglePause - this is not the player asking, so it must not
                 // count as a pause_open or teach hasPausedPref.
                 freezeForWin();
-                ui.celebrateTrainerWin(won, sessionClimb(), {}, () => {
+                // The climb resolves off the crossing's own rank fetch:
+                // sessionClimb() read synchronously here was empty for exactly
+                // the player the reel is most for - a first-timer, whose new
+                // rank has not landed yet and whose start (fieldSize + 1, i.e.
+                // last place) is noted by refreshLeaderboard while unranked.
+                // The trainer-beating lap is always a new best, so rankAfterP
+                // is always set here; the fallback is for safety, not a path.
+                ui.celebrateTrainerWin(won, (rankAfterP ?? Promise.resolve(null)).then(() => sessionClimb()), {}, () => {
                   // Straight into the panel, which is where the offer lives: the
                   // board is unlocked and clickable now, Continue is under it and
                   // the next track beside it.
@@ -1903,25 +1942,38 @@ async function init() {
     updateGhostTag('player', ghost, isAutoGuestName(ownName) ? `${ownName} (you)` : ownName);
     updateGhostTag('rival', rivalGhost, shownRivalName);
     // Same projection rule as the tags: after updateMatrixWorld, or it swims.
-    if (survival) updateBoostBar();
+    updateBoostBar();
     composer.render();
     quality.sample(delta);
   }
 
   // Glue the drift-boost bar to the cube: project its centre to the screen and
-  // hand the survival HUD the px position plus the current boost fraction. Hidden
-  // when the cube is behind the camera or the run is over. Same order rule as the
+  // hand the bar the px position plus the current boost fraction. Hidden when
+  // the cube is behind the camera or the survival run is over (a trial win opens
+  // the pause panel, which hides it via body.is-paused). Same order rule as the
   // tags below - runs after camera.updateMatrixWorld().
   const boostNdc = new THREE.Vector3();
+  const boostTopNdc = new THREE.Vector3();
   function updateBoostBar() {
-    if (!survivalHud) return;
     boostNdc.copy(player.position).project(camera);
-    if (boostNdc.z > 1 || survival!.state.over) {
-      survivalHud.setBoostBar(0, 0, 0, false);
+    if (boostNdc.z > 1 || (survival !== null && survival.state.over)) {
+      boostBar.set(0, 0, 0, 0, false);
       return;
     }
     const x = (boostNdc.x * 0.5 + 0.5) * window.innerWidth;
-    const y = (-boostNdc.y * 0.5 + 0.5) * window.innerHeight;
+    // The bar spans exactly the cube as DRAWN: bottom stays planted (melt.ts
+    // keeps the underside on the road) and the top is the drawn size -
+    // footprint() is the silhouette's measured half-width, which IS the half
+    // height on an unmelted cube and tracks regrow animations frame-exactly.
+    // Projecting both ends makes the bar follow melt AND perspective.
+    const drawnH = 2 * (meltVisual?.footprint() ?? PLAYER_SIZE / 2);
+    const bottomY = player.position.y - PLAYER_SIZE / 2;
+    boostNdc.set(player.position.x, bottomY, player.position.z).project(camera);
+    boostTopNdc.set(player.position.x, bottomY + drawnH, player.position.z).project(camera);
+    const yBottom = (-boostNdc.y * 0.5 + 0.5) * window.innerHeight;
+    const yTop = (-boostTopNdc.y * 0.5 + 0.5) * window.innerHeight;
+    const y = (yTop + yBottom) / 2;
+    const h = Math.max(0, yBottom - yTop);
     // While the drift is HELD, show the reward earned so far, so the bar fills as
     // you drift. Once released it must fall back to the banked boost, which DRAINS
     // as it is spent - driftWork is stale after release (only cleared on the next
@@ -1935,7 +1987,7 @@ async function init() {
     // before the drift has earned anything, because filling from nothing IS the
     // feedback; the moment the boost runs out it goes.
     const live = moveInput.drift || playerState.boost > 0;
-    survivalHud.setBoostBar(x + BOOST_BAR_OFFSET_PX, y, frac, live);
+    boostBar.set(x + BOOST_BAR_OFFSET_PX, y, h, frac, live);
   }
 
   // Project a ghost's world anchor to screen space and place its name tag, or

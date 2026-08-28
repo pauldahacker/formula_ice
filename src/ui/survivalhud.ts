@@ -13,16 +13,8 @@ import type { TrackDef } from '../data/tracks';
 import { lapReached } from '../data/survivalmedals';
 import type { SurvivalTargets } from '../data/survivalmedals';
 
-// Fixed on-screen height of the boost bar, in px. Small - it is an object stuck
-// to the cube, not a column. Shared with the .sv-boost height in style.css.
-const BOOST_BAR_H = 64;
-
 export type SurvivalHud = {
   update(s: SurvivalState): void;
-  /** The drift-boost bar, glued to the cube each frame. `x`/`yCenter` are the
-   *  cube's screen position (px); `frac` is 0..1 of full boost; `show` hides it
-   *  when off-screen or the run is over. */
-  setBoostBar(x: number, yCenter: number, frac: number, show: boolean): void;
   /** The run is over. Drops the live warnings - see endRun() below. */
   endRun(): void;
   /** The start-line board: the whole field on the shared scroll window, with
@@ -106,10 +98,6 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
     `<div class="sv-ice"><span class="sv-ice-name">Ice</span>` +
     `<div class="sv-ice-track"><div class="sv-ice-fill"></div></div>` +
     `<span class="sv-rate"></span></div>` +
-    // The drift-boost bar - a small green fill stuck to the cube's right side,
-    // positioned every frame from main.ts (setBoostBar). No label: it sits ON the
-    // cube, so what it belongs to is never in question.
-    `<div class="sv-boost hidden"><div class="sv-boost-fill"></div></div>` +
     // The last-moments red. Fades in over the final quarter of the cube rather
     // than snapping on at a threshold: a wash that ARRIVES is a warning you can
     // act on, one that appears is a jump scare you can only flinch at.
@@ -120,8 +108,6 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
   const lapEl = root.querySelector('.sv-lap') as HTMLElement;
   const boardEl = root.querySelector('.sv-board') as HTMLElement;
   const iceFill = root.querySelector('.sv-ice-fill') as HTMLElement;
-  const boostEl = root.querySelector('.sv-boost') as HTMLElement;
-  const boostFill = root.querySelector('.sv-boost-fill') as HTMLElement;
   const panicEl = root.querySelector('.sv-panic') as HTMLElement;
   const rateEl = root.querySelector('.sv-rate') as HTMLElement;
   const panic = createPanic(root, panicEl);
@@ -134,13 +120,6 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
 
   return {
     setBoard: startBoard.set,
-    setBoostBar(x, yCenter, frac, show) {
-      boostEl.classList.toggle('hidden', !show);
-      if (!show) return;
-      // yCenter is the cube's screen centre; the bar hangs half its height above it.
-      boostEl.style.transform = `translate3d(${x}px, ${yCenter - BOOST_BAR_H / 2}px, 0)`;
-      boostFill.style.height = (frac * 100).toFixed(1) + '%';
-    },
     endRun() {
       // THE PANIC IS A WARNING, and the thing it warns about has happened. It is
       // painted from update(), update() only runs while a run is live, so the red

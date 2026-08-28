@@ -18,10 +18,20 @@ const SAMPLES_PER_SEC = 18; // how fast the camera rides along the track (sample
 const LOOK_AHEAD = 30; // samples ahead the camera aims at
 const CAM_BACK = 11; // world units the camera trails behind its road point
 const CAM_HEIGHT = 25; // world units the camera floats above the road
+// How high the camera aims, as a share of CAM_HEIGHT added to the road ahead.
+// PER MODE, because the two worlds keep their production value in different
+// places: survival's is the dunes, so its flythrough looks down the road
+// (0.4 = the original framing); time trial's is the AURORA, which lives in the
+// upper half of the sky dome and at 0.4 never entered the frame at all - the
+// menu was rendering the curtains every frame and showing a strip of horizon.
+// 1.1 puts the look target level with the camera, splitting the frame between
+// mountains below and curtains above.
+const LOOK_UP_SURVIVAL = 0.4;
+const LOOK_UP_TRIAL = 1.1;
 
 export type MenuBackground = { showTrack(url: string): void; dispose(): void };
 
-type Built = { scene: THREE.Scene; track: BuiltTrack };
+type Built = { scene: THREE.Scene; track: BuiltTrack; lookUp: number };
 
 export function createMenuBackground(): MenuBackground {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -61,7 +71,11 @@ export function createMenuBackground(): MenuBackground {
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(scene, 0, 0.1, 1000).texture;
     pmrem.dispose();
-    return { scene, track };
+    // Stored on the build rather than read per frame: currentMode() hits
+    // localStorage, and the mode this world was built FOR is the one its
+    // framing belongs to.
+    const lookUp = currentMode() === 'survival' ? LOOK_UP_SURVIVAL : LOOK_UP_TRIAL;
+    return { scene, track, lookUp };
   }
 
   function showTrack(url: string): void {
@@ -122,7 +136,7 @@ export function createMenuBackground(): MenuBackground {
     dir.copy(ahead).sub(here).setY(0);
     if (dir.lengthSq() > 1e-6) dir.normalize();
     camera.position.copy(here).addScaledVector(dir, -CAM_BACK).addScaledVector(up, CAM_HEIGHT);
-    camera.lookAt(ahead.x, ahead.y + CAM_HEIGHT * 0.4, ahead.z);
+    camera.lookAt(ahead.x, ahead.y + CAM_HEIGHT * active.lookUp, ahead.z);
     renderer.render(active.scene, camera);
   }
   frame();

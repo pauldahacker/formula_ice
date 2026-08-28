@@ -3,10 +3,8 @@
 //
 // Split from survivalhud.ts, which is the LIVE readout - the size bar, the
 // distance, the red closing in. This is the panel that appears once all of that
-// has stopped, it owns its own retry latch and its own next-track tile, and the
-// two share nothing but the .sv element they sit in. They were one file until the
-// ladder arrived and pushed it past 200 lines, which is the linter noticing the
-// same thing.
+// has stopped; it owns its own retry latch and next-track tile, and the two
+// share nothing but the .sv element they sit in.
 import type { SurvivalState } from '../sim/survival';
 import type { SurvivalBest } from '../data/survivalrecords';
 import { createTrackTile } from './tracktile';
@@ -75,10 +73,11 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
     `<div class="sv-next"><span>up next</span></div>` +
     `</div>` +
     `<button class="ice-btn pause-action sv-retry">Try again</button>` +
-    // UNDERNEATH and quieter: the screen restarts on ANY tap, so a button beside
-    // Try again is one a thumb can clip - and clipping THIS one leaves the game
-    // instead of replaying it. The loop is the button; this is the door.
-    `<button class="sv-home">Back to menu</button>`;
+    // One quiet door under the loud action - mode switching lives on the home
+    // page only (Paul's call, 2026-08-28: no switch buttons on in-game screens).
+    `<div class="sv-doors">` +
+    `<button class="sv-home">Back to menu</button>` +
+    `</div>`;
   host.appendChild(root);
 
   const resultLap = root.querySelector('.sv-result-lap') as HTMLElement;
@@ -90,6 +89,7 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
   const chaseEl = root.querySelector('.sv-chase') as HTMLElement;
   const boardEl = root.querySelector('.sv-result-board') as HTMLElement;
   const retryEl = root.querySelector('.sv-retry') as HTMLButtonElement;
+  const doorsEl = root.querySelector('.sv-doors') as HTMLElement;
   const homeEl = root.querySelector('.sv-home') as HTMLButtonElement;
   const nextEl = root.querySelector('.sv-next') as HTMLElement;
   // The nickname ask - its own module (survivalnameask.ts), mounted under the
@@ -98,7 +98,7 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
   (root.querySelector('.sv-result-stats') as HTMLElement).appendChild(ask.el);
   // How this screen is dismissed - its own module, see survivalretry.ts.
   // All exempt from the any-tap restart - see survivalretry.ts.
-  const retry = createRetryLatch(retryEl, [nextEl, homeEl, ask.el]);
+  const retry = createRetryLatch(retryEl, [nextEl, doorsEl, ask.el]);
   // The rank line and the board - the network-fed half, its own module the way
   // the retry latch is. It needs to know when the panel is up: a climb landing
   // behind the medal celebration is held until show() - see survivalstanding.ts.
