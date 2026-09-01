@@ -1,14 +1,16 @@
-// The network-fed half of the melted screen: the rank line and the board with
+// The network-fed half of the melted screen: the chase line and the board with
 // its climb. Split from survivalresult.ts - that file is the panel (layout,
 // retry latch, the ways out), while both of these land from the network after
-// the death and share nothing with it but two elements it hands over.
+// the death and share nothing with it but the elements it hands over.
 import { playClimb } from './survivalclimb';
 
 export type SurvivalStanding = {
-  /** `chase` is the nearest player above, when there is one - the rank line
-   *  grows a second half naming them and the metres they are ahead by. A rank
-   *  is where you are; a named forty-metre gap is a reason to press retry, and
-   *  unlike the medal ladder it never runs out. */
+  /** `chase` is the nearest player above, when there is one: their name and
+   *  the metres they are ahead by. A named forty-metre gap is a reason to
+   *  press retry, and unlike the medal ladder it never runs out. `total` and
+   *  `from` are kept for the callers - the rank LINE they once painted is
+   *  gone (2026-08-31: it duplicated the board's own highlighted row), but
+   *  rank still decides the "You lead the board" case. */
   setStanding(
     rank: number,
     total: number,
@@ -28,7 +30,6 @@ export type SurvivalStanding = {
  *  thing invisibly, with the scroll sound under the medal instead of under
  *  the rows moving. */
 export function createSurvivalStanding(
-  rankEl: HTMLElement,
   chaseEl: HTMLElement,
   boardEl: HTMLElement,
   shown: () => boolean
@@ -36,19 +37,7 @@ export function createSurvivalStanding(
   let pendingClimb: { from: number | null; to: number } | null = null;
 
   return {
-    setStanding(rank, total, from, chase) {
-      // Only a real climb gets the arrow. A player who has not moved gets their
-      // rank plainly rather than an arrow between two identical numbers, which
-      // would read as the game reporting that nothing happened - the same rule
-      // the medal screen's reel follows.
-      const climbed = from !== null && from > rank;
-      rankEl.innerHTML = climbed
-        ? `<span class="sv-l"><span class="sv-prev">${from}</span>` +
-          `<i class="sv-climb-arrow"></i>` +
-          `<b class="sv-rank-now">#${rank}</b></span>` +
-          `<span class="sv-r sv-prev">of ${total}</span>`
-        : `<b class="sv-l sv-rank-now">#${rank}</b><span class="sv-r sv-prev">of ${total}</span>`;
-      rankEl.classList.remove('hidden');
+    setStanding(rank, _total, _from, chase) {
       // textContent, deliberately: the name is another player's and unescaped.
       if (chase && chase.gapM > 0) {
         chaseEl.textContent = `${chase.gapM} m to catch ${chase.name}`;
@@ -80,8 +69,6 @@ export function createSurvivalStanding(
     // showed one. Clearing on the way out instead means either order works:
     // land early and survive the show, or land late and paint into it.
     clear() {
-      rankEl.classList.add('hidden');
-      rankEl.textContent = '';
       chaseEl.classList.add('hidden');
       chaseEl.textContent = '';
       boardEl.classList.add('hidden');

@@ -1,6 +1,6 @@
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
 import { setSfxMuted } from '../audio/sfx';
-import { iconCancel, iconComplete, iconSoundOff, iconSoundOn } from './icons';
+import { iconCancel, iconClose, iconComplete, iconSoundOff, iconSoundOn } from './icons';
 import { buildControlsSection } from './keybind';
 import type { ControlsSection } from './keybind';
 
@@ -45,7 +45,7 @@ export function createSettings(hooks: SettingsHooks): Settings {
   title.textContent = 'Settings';
   const closeBtn = document.createElement('button');
   closeBtn.className = 'ice-btn pause-btn settings-close';
-  closeBtn.innerHTML = iconCancel;
+  closeBtn.innerHTML = iconClose;
   closeBtn.setAttribute('aria-label', 'Close settings');
   closeBtn.addEventListener('click', () => close());
   header.append(title, closeBtn);

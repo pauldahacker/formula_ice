@@ -7,6 +7,7 @@
 // decides whether a visitor is a newcomer.
 import { TRACKS } from './tracks';
 import type { TrackDef } from './tracks';
+import { currentMode } from './mode';
 
 // The chosen track from the ?track= URL param (set by the home page), or null
 // when absent/invalid - in which case main shows the home/landing page.
@@ -97,11 +98,14 @@ export function nextTrack(current: TrackDef): TrackDef {
   return TRACKS[(i + 1) % TRACKS.length];
 }
 
+// The mode rides along explicitly. It used to be dropped, so a deep-linked
+// ?mode=survival home (stored preference: trial) sent every tile click to a
+// TIME TRIAL race - the page you leave and the page you land on must agree.
 export function openTrack(url: string): void {
   try {
     localStorage.setItem(LAST_KEY, url);
   } catch {
     // the choice just won't be remembered
   }
-  location.href = location.pathname + '?track=' + encodeURIComponent(url);
+  location.href = location.pathname + '?track=' + encodeURIComponent(url) + '&mode=' + currentMode();
 }

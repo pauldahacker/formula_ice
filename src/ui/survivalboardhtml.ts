@@ -74,10 +74,10 @@ export function survivalLbRowsHtml(
         r.isUser && r.metres !== null && targets ? survivalMedalFor(lapReached(r.laps), targets) : null;
       return (
         `<div class="lb-row${r.isUser ? ' me' : ''}">` +
-        `<span class="lb-rank">${r.rank ?? '—'}</span>` +
+        `<span class="lb-rank">${r.rank ?? '-'}</span>` +
         `<span class="lb-name">${escapeHtml(r.name)}</span>` +
         `<span class="lb-time${tier ? ` tier-${tier}` : ''}">` +
-        `${r.metres === null ? '—' : `${r.metres} m`}</span></div>`
+        `${r.metres === null ? '-' : `${r.metres} m`}</span></div>`
       );
     })
     .join('');

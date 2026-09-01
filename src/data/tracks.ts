@@ -2,15 +2,13 @@ import type { SurvivalTargets } from './survivalmedals';
 import { currentMode } from './mode';
 
 // The playable tracks, shown on the home page. Add an entry per map you author
-// (closed-loop maps in public/maps). Rename freely. Bump `version` whenever a
-// map's shape changes so its leaderboard starts fresh (must match tracks.version
-// in the DB); defaults to 1.
+// (closed-loop maps in public/maps). Rename freely. Bump `version` (default 1)
+// when a map's shape changes so its board starts fresh (must match the DB).
 // authorTimeMs is your own best on the map - it becomes the "ice" medal target
 // and the fallback seed for bronze/silver/gold on boards too small to derive
 // percentiles from. Update it whenever you beat yourself.
 // `medals` overrides the derived targets entirely (see medals.ts). Author it once
-// the track has a trainer, so the ladder can be placed relative to Professor Ice instead
-// of to whoever happens to be on the board; leave it off to keep deriving.
+// the track has a trainer, placing the ladder against Professor Ice; omit to derive.
 export type TrackDef = {
   name: string;
   // What survival mode calls the track - the ice puns read wrong on an ember
@@ -121,7 +119,7 @@ export const TRACKS: TrackDef[] = [
     // trainer 15.600 as driven, 17.600 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 17600, silver: 14000, gold: 13250, ice: 12000 },
-    // gold 6 -> 5: it shared lap five's spike with ice. Walls now 41/49/58/88.
+    // gold 6 -> 5: it shared lap five's spike with ice. Walls now 41/49/58/76.
     survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 7 },
   },
   {
@@ -130,8 +128,9 @@ export const TRACKS: TrackDef[] = [
     // trainer 15.809 as driven, 17.809 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 17809, silver: 14750, gold: 13500, ice: 12250 },
-    // gold 6 -> 5, same spike-sharing fix as Short Circuit. Walls 41/49/59/89.
-    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 7 },
+    // gold 6 -> 5 (spike fix, as Short Circuit). ice 7 -> 6: rung five on a
+    // 15.8s two-flake lap needs 1.11x his pace (flakeFrames). Walls 41/49/59/65.
+    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 6 },
   },
   {
     name: 'Bumpy Slide',
@@ -151,8 +150,9 @@ export const TRACKS: TrackDef[] = [
     // trainer 16.900 as driven, 18.900 as replayed.
     trainerEaseMs: 2000,
     medals: { bronze: 18900, silver: 15000, gold: 13500, ice: 12250 },
-    // gold 6 -> 5, same spike-sharing fix as Short Circuit. Walls 44/53/63/95.
-    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 7 },
+    // gold 6 -> 5 (spike fix, as Short Circuit). ice 7 -> 6: rung five here was
+    // a closed rung, 1.04x HIS pace on two flakes. Walls 44/53/63/70.
+    survivalMedals: { bronze: 3, silver: 4, gold: 5, ice: 6 },
   },
   {
     name: 'Cold Cuts',

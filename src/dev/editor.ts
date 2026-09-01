@@ -816,7 +816,7 @@ function refreshRoutes() {
   if (joining && mergeSource !== null) {
     const hint = document.createElement('div');
     hint.className = 'merge-hint';
-    hint.textContent = `Merging "${paths[mergeSource].id}" — click a control point on the route it should join. Esc to cancel.`;
+    hint.textContent = `Merging "${paths[mergeSource].id}". Click a control point on the route it should join. Esc to cancel.`;
     routeList.appendChild(hint);
   }
   paths.forEach((path, i) => {

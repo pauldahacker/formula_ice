@@ -74,10 +74,10 @@ export function createTrackTile(
   best.textContent = survival
     ? svBest && svBest.metres > 0
       ? `${svBest.metres} m`
-      : '—'
+      : '-'
     : record
       ? formatMs(record.timeMs)
-      : '—';
+      : '-';
   item.append(name, best);
   // Medal strip: targets from the authored ladder or the live board (medals.ts),
   // the earned state from the local PB. Hidden until data resolves / offline.

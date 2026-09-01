@@ -47,6 +47,14 @@ export const iconCancel = SVG(
   '<path d="M21,5V4h-1V3h-1V2H5v1H4v1H3v1H2v14h1v1h1v1h1v1h14v-1h1v-1h1v-1h1V5H21z M20,17h-3v-2h-2v-2h-2v-2h-2V9H9V7H7V4h10v1h1v1h1 v1h1V17z M6,19v-1H5v-1H4V7h1v2h2v2h2v2h2v2h2v2h2v2h2v1H7v-1H6z"/>'
 );
 
+// An x, for close buttons. Hand-drawn on the same 24 grid (no source asset):
+// two stepped diagonal bars. iconCancel's no-entry ring read as "forbidden"
+// where "close" was meant (Paul's call, 2026-08-31).
+export const iconClose = SVG(
+  '0 0 24 24',
+  '<path d="M3,3h4v4h-4z M5,5h4v4h-4z M7,7h4v4h-4z M9,9h4v4h-4z M11,11h4v4h-4z M13,13h4v4h-4z M15,15h4v4h-4z M17,17h4v4h-4z M17,3h4v4h-4z M15,5h4v4h-4z M13,7h4v4h-4z M11,9h4v4h-4z M9,11h4v4h-4z M7,13h4v4h-4z M5,15h4v4h-4z M3,17h4v4h-4z"/>'
+);
+
 // complete.svg - Tick. The sound-effects ON state.
 export const iconComplete = SVG(
   '0 0 24 24',

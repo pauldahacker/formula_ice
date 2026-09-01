@@ -1497,7 +1497,7 @@ body.is-paused .minimap {
 }
 
 /* The board on the result screen. Narrower than the pause one: this screen also
-   carries a heading, two score lines, a ladder and a rank above it.
+   carries a heading, a score, its comparison, a ladder and a chase line above it.
    overflow hidden because the climb moves rows past both edges. */
 .sv-result-board {
   position: static;
@@ -1512,6 +1512,11 @@ body.is-paused .minimap {
    Continue: the way out is as wide as the thing you were reading. */
 .sv-retry.pause-action {
   width: min(300px, 60vw);
+  /* .ice-btn's overflow:hidden zeroes the automatic minimum, so on a full
+     screen the result grid crushed THIS row to 22px (text clipped, measured at
+     844x390) while content-min rows kept their height. A floor, at the same
+     44px every touch target on this screen guarantees. */
+  min-height: 44px;
 }
 
 /* THE DOOR, under the button: the way back to the menu. Deliberately without
@@ -1588,21 +1593,13 @@ body.is-paused .minimap {
   display: none;
 }
 
-/* Where the run left them on the board. One line, under the ladder: the ladder
-   is what the track asks of you and this is what the field says about it. */
-.sv-rank {
+/* The verdict under the score: the badge, or the best it failed to move.
+   Spans the seam - it is one sentence about the line above it. */
+.sv-result-stats > p.sv-result-prev {
+  display: block;
+  grid-column: 1 / -1;
+  text-align: center;
   font-size: 13px;
-}
-
-/* The climb keeps its own three parts together inside the left cell. */
-.sv-rank .sv-l {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sv-rank.hidden {
-  display: none;
 }
 
 /* The named gap to the row above - the reason to press retry, so it reads as a
@@ -1620,19 +1617,18 @@ body.is-paused .minimap {
   display: none;
 }
 
-/* The ask: one field, one button, centred across the seam. The input reuses
-   .pause-name-input wholesale (it IS that field, on a second door), so only
-   the row's own layout lives here. */
-.sv-result-stats > p.sv-name-ask {
+/* The ask: one field, one button, UNDER the board (2026-08-31) - a form was
+   the loudest row in the stat stack, and down here it sits next to the row it
+   would rename. The input reuses .pause-name-input wholesale (it IS that
+   field, on a second door), so only the row's own layout lives here. */
+.sv-result > p.sv-name-ask {
   display: flex;
-  grid-column: 1 / -1;
   justify-content: center;
   align-items: stretch;
   gap: 8px;
-  margin-top: 2px;
 }
 
-.sv-result-stats > p.sv-name-ask.hidden {
+.sv-result > p.sv-name-ask.hidden {
   display: none;
 }
 
@@ -1645,21 +1641,6 @@ body.is-paused .minimap {
 .sv-name-ask .sv-name-save {
   font-size: 12px;
   padding: 6px 14px;
-}
-
-.sv-result .sv-rank-now {
-  font-weight: 400;
-  color: #fff;
-}
-
-/* The climb, as an arrow rather than the word "to": the medal screen's reel says
-   the same thing by moving, and this is its resting form. */
-.sv-climb-arrow {
-  width: 0;
-  height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-bottom: 7px solid #4ade6b;
 }
 
 /* Borrowing .medal-line purely for its four tier COLOURS - its own rule is a
@@ -2144,9 +2125,9 @@ body.photo-mode #loading {
 
 /* Smaller than the HUD icon buttons - it's a dismiss, not a primary action. */
 /* Matched to the audio toggles directly beneath it. It used to be a size of its
-   own - 36px against their 44px - which read as a stray element rather than the
-   top of the same column of controls, and now that it carries the same cancel
-   glyph as the sound-effects toggle the mismatch was doubly obvious. */
+   own - 36px against their 44px - which read as a stray element rather than
+   the top of the same column of controls. (It now carries the close X, not the
+   cancel glyph the sound-effects toggle kept.) */
 .settings-close {
   --bevel: 4px;
   min-width: 44px;
@@ -2236,11 +2217,23 @@ body.photo-mode #loading {
   opacity: 0.85;
 }
 
+.legal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .legal-close {
-  margin-top: 20px;
-  width: 140px;
-  font-size: 14px;
-  padding: 8px 16px;
+  --bevel: 4px;
+  min-width: 44px;
+  padding: 9px;
+  flex: none;
+}
+
+.legal-close svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* Home body: track tiles on the left, the reserved preview panel on the right. */
@@ -3311,8 +3304,12 @@ body.survival-mode .track-name > .tn-sv {
    max-height: 700px block that was overriding them.) */
 
 @media (pointer: coarse) {
+  /* :not(.sv-result-board): this hides the RACE HUD's board, and the melted
+     screen's board shares the .leaderboard class - unscoped, portrait phones
+     got a result screen with no board and an invisible climb (landscape only
+     survived via the re-show below). Found in the 390x844 sweep. */
   .minimap,
-  .leaderboard {
+  .leaderboard:not(.sv-result-board) {
     display: none;
   }
 
@@ -4993,8 +4990,17 @@ body:not(.pre-race) .sv-objective {
 
 /* ...and steps aside for the pause panel: a pause AT the start line kept it up,
    where it printed straight through the "Paused" title (verified at 880x500 and
-   1280x720). The panel restates nothing it needs. */
-body.is-paused .sv-objective {
+   1280x720). The panel restates nothing it needs.
+   The ice column, the chase callout, and the metres/lap corners stand down
+   with it (Paul, 2026-08-31): meters about driving you are not doing, and the
+   metres readout printed its "0" straight through the "Paused" title at
+   1000x620 and 880x500 (the sweep's one repeat offender). All return with the
+   run on resume - this is display, not state. */
+body.is-paused .sv-objective,
+body.is-paused .sv-ice,
+body.is-paused .sv-dist,
+body.is-paused .sv-lap,
+body.is-paused .chase-hint {
   display: none;
 }
 
@@ -5237,6 +5243,21 @@ body.survival-mode .timer {
   color: #ffa347;
 }
 
+/* Landscape phones: 6vw reads the WIDTH, so the short viewports got the 50px
+   title - the tallest thing on a 390px screen, spent on a word the player
+   already knows. Shrinking it (plus the stack's gap) is what keeps Try again
+   above the fold there, measured at 844x390 with the guest name ask visible. */
+@media (max-height: 480px) {
+  .sv-result h2 {
+    font-size: 26px;
+  }
+
+  .sv-result {
+    gap: 6px;
+    padding: 10px 12px;
+  }
+}
+
 .sv-result p {
   margin: 0;
   font-size: 16px;
@@ -5343,19 +5364,18 @@ body.survival-mode .timer {
   opacity: 0.55;
 }
 
-/* NOT the headline size it looks like it asks for: `.sv-result p` is one class
-   plus a type and beats a bare class, so the clamp below has never applied and
-   this line has always rendered at that rule's 16px - which is also why its badge
-   and the distance line's are the same size with no rule saying so. Left as
-   written rather than quietly made bigger; enabling it is a visible change to the
-   screen and its own decision. */
-.sv-result-lap {
-  font-size: clamp(20px, 4vw, 30px);
-  letter-spacing: 0.1em;
-  /* The rung you died on, in the world's warmth. Ice blue here was the last
-     piece of the time-trial palette left on a survival screen, and it read as a
-     stray element from the other mode; sunset gold keeps it survival's without
-     borrowing the danger red. */
+/* The one strong row: outranks `.sv-result p`'s 16px on specificity, which is
+   what gives the screen a hierarchy - everything under it is 13px and quiet. */
+.sv-result-stats > p.sv-result-score {
+  font-size: 20px;
+  letter-spacing: 0.04em;
+}
+
+/* The rung you died on, in the world's warmth. Ice blue here was the last
+   piece of the time-trial palette left on a survival screen, and it read as a
+   stray element from the other mode; sunset gold keeps it survival's without
+   borrowing the danger red. */
+.sv-run-lap {
   color: #ffb04a;
   text-shadow: 0 0 18px rgba(255, 150, 40, 0.45);
 }

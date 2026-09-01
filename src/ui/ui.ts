@@ -131,6 +131,11 @@ export type GameUI = {
   // per page load, and silent for anyone who already has a name.
   promptName(): void;
   flashChase(text: string, kind: 'rival' | 'own'): void;
+  /** The chase line, held until dismissChase answers it - for the one lesson
+   *  with a completable goal ("grab the snowflakes"): a timed flash was gone
+   *  before a first-timer had stopped learning to steer. */
+  stickyChase(text: string, kind: 'rival' | 'own'): void;
+  dismissChase(): void;
   // The way on to another track, in the pause panel. Named rather than "menu":
   // the board above it is what makes a player wonder where else they'd rank.
   setNextTrack(track: TrackDef, onGo: () => void): void;
@@ -231,7 +236,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
         return (
           `<div class="lb-row${r.isUser ? ' me' : ''}${r.isRival ? ' rival' : ''}${r.isTrainer ? ' trainer' : ''}` +
           `${canRace ? ' pickable' : ''}" data-i="${i}"${canRace ? ' title="Race this ghost"' : ''}>` +
-          `<span class="lb-rank">${r.rank ?? '—'}</span>` +
+          `<span class="lb-rank">${r.rank ?? '-'}</span>` +
           `<span class="lb-name">${escapeHtml(r.isUser ? playerName() : r.name)}</span>` +
           `<span class="lb-time${tier ? ` tier-${tier}` : ''}">` +
           `${r.timeMs === null ? (compact ? '--.---' : '--:--.---') : time(r.timeMs)}</span>` +
@@ -465,7 +470,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   let namePrompted = false;
 
 
-  // One-shot goal callout at race start ("catch the pink ghost — name"). Third in
+  // One-shot goal callout at race start ("catch the pink ghost: name"). Third in
   // the column, so it reads under the lap result it follows.
   const chaseEl = document.createElement('div');
   chaseEl.className = 'chase-hint';
@@ -1359,7 +1364,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
     },
     showResult(ms: number, isNewBest: boolean) {
       resultTime.textContent = isNewBest
-        ? `Finished in ${formatTime(ms)} — new best!`
+        ? `Finished in ${formatTime(ms)}, new best!`
         : `Finished in ${formatTime(ms)}`;
       resultEl.classList.remove('hidden');
     },
@@ -1859,6 +1864,26 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
       // Shorter on touch: it's second in a queue there, so its dwell is time the
       // name prompt behind it is still waiting to be seen.
       flashCallout(chaseEl, isTouch ? 2800 : 3500);
+    },
+    stickyChase(text: string, kind: 'rival' | 'own') {
+      // OUTSIDE the callout scheduler, deliberately. This line stays up until
+      // the player does the thing it asks (dismissChase fires on the first
+      // flake collected), and registering an open-ended dwell would jam the
+      // touch queue and hold calloutsBusy() true for minutes - blocking the
+      // drift lesson behind a sentence that is waiting on the player. Shown
+      // directly instead: the column stacks siblings, so the queued messages
+      // land under it rather than fighting it, and the scheduler never learns
+      // it exists. The one cost is that body.callout-up is not set, so the
+      // controls plate does not yield - acceptable, because the plate's own
+      // lesson is being read at the same moment and the line outlives it.
+      chaseEl.textContent = text;
+      chaseEl.className = `chase-hint ${kind} show`;
+    },
+    dismissChase() {
+      // Covers both lives of the element: dropCallout clears a queued or
+      // showing flash, the class strip clears a sticky one.
+      dropCallout(chaseEl);
+      chaseEl.classList.remove('show');
     },
     setSpeed(unitsPerSecond: number) {
       const frac = Math.min(Math.max(unitsPerSecond / MAX_SPEED, 0), 1);

@@ -43,10 +43,23 @@ import { PLAYER_SIZE } from '../core/constants';
 // three the flakes are the lap.
 const MELT_FULL_S = 20;
 // Multiplied into that rate per completed lap. Only lap one is flat, so the
-// heat is already on by lap two; it doubles by lap four, triples by lap six and
-// hits the ceiling at lap eight, which is where flakes stop being a comfort and
-// start being the only way through.
+// heat is already on by lap two, and it doubles by lap four.
 const MELT_LAP_RAMP = 1.28;
+// ...for this many rungs. Past them the ramp eases to MELT_LATE_RAMP, because
+// at 1.28 all the way up the late laps were not hard, they were closed:
+// measured with a pace-and-detour model (a player at P x his gap time plus ~1s
+// of detour per flake), the fastest pace that could earn ice was 0.91-0.98x
+// HIS OWN on three maps - faster than the trainer, i.e. impossible by
+// construction (Paul's report: the last lap before ice is basically
+// impossible, Bumpy Slide first). The flake count is fixed per map and the
+// layout can only be equalized, never enlarged (flakeFrames), so the melt is
+// the one dial that can keep a top rung humanly open - and starting the ease
+// at rung four keeps laps one to four, the funnel almost every player lives
+// in, exactly as tuned. 1.18 chosen by grid search with FLAKE_GAP_SAFETY:
+// every map's ice run lands at 1.12-1.34x pace headroom, medal walls still
+// strictly rise, and no lap comes out easier than the one before it.
+const MELT_RAMP_FULL_RUNGS = 3;
+const MELT_LATE_RAMP = 1.18;
 // What "as hot as the world gets" means, for the SKY - not a limit on the rate.
 // It used to clamp the rate, on the argument that at 4.5x a full cube is gone in
 // seven seconds so nobody could ride the ladder forever. It did not work and
@@ -58,7 +71,7 @@ const MELT_LAP_RAMP = 1.28;
 // rate keeps climbing past it - the gaps stop keeping pace and the budget falls
 // under them within a lap or two. This ceiling was the thing in the way of that,
 // because 20 / 4.5 = 4.44s still clears a 4.2s gap forever. It never bound before
-// ice anyway: the highest rung any shipped ladder reaches is 6, and 1.28^6 = 4.40.
+// ice anyway: the highest rung any shipped ladder reaches is 6, at rate 3.45.
 const MELT_RATE_MAX = 4.5;
 // The rate's own ceiling, a sanity bound rather than a difficulty decision. At
 // 10x a full cube is gone in two seconds, which no layout on any map can refill
@@ -76,12 +89,12 @@ const MELT_RATE_HARD_MAX = 10;
 // what keeps lap one survivable while the ramp starts this early.
 const MELT_FLAT_LAPS = 1;
 
-// THE RAMP STOPS AT THE LADDER'S TOP RUNG. Past ice there is nothing left for
-// the track to ask for, so a run that keeps getting harder past it is asking
-// for endurance rather than skill - and endurance on a mode whose runs last
-// half a minute is just a longer wait for the same ending. Held flat, the laps
-// beyond ice are a victory lap the player can actually drive, and the distance
-// score keeps separating them.
+// THE LAYOUT STOPS ADAPTING AT THE LADDER'S TOP RUNG. Past ice there is
+// nothing left for the track to ask for - so the flakes freeze where the ice
+// lap put them (with no split safety: see flakeFrames) while the melt keeps
+// climbing, and the run ends within a lap or two of the medal. That ending is
+// the design: a run must only ever get harder, and the distance score
+// separates the players who stretch the endgame from the ones who reach it.
 //
 // Per track, because the rung means different things on different maps: a lap
 // of Cold Cuts is 2.3x a lap of Try Not To Drift in melt charged, which is why
@@ -95,46 +108,30 @@ const MELT_FLAT_LAPS = 1;
 // THE WORLD KEEPS HEATING PAST THE CAP, and so does the melt - the cap freezes
 // only the LAYOUT (placeFlakes), which is what actually ends a run: the refills
 // stay put while the rate keeps climbing past them (see the block in step()).
-// `heat` follows the uncapped rung too and still reaches full at lap eight on
-// every map, so the sky and the melt read the ladder the same way.
+// `heat` follows the uncapped rung too and reaches full at lap nine on every
+// map (the late ramp bought it a lap), so the sky and the melt read the ladder
+// the same way.
 // The ramp itself, so the melt and the sky read it the same way and can only
-// differ in which rung they are handed.
+// differ in which rung they are handed. Two slopes - full strength through
+// MELT_RAMP_FULL_RUNGS, MELT_LATE_RAMP after - see the constants for why.
 function rampRate(rung: number): number {
-  return Math.min(MELT_RATE_HARD_MAX, Math.pow(MELT_LAP_RAMP, rung));
+  const late = Math.max(0, rung - MELT_RAMP_FULL_RUNGS);
+  return Math.min(
+    MELT_RATE_HARD_MAX,
+    Math.pow(MELT_LAP_RAMP, Math.min(rung, MELT_RAMP_FULL_RUNGS)) * Math.pow(MELT_LATE_RAMP, late)
+  );
 }
+
+// The real wall-clock budget on this lap: full cube to melted, no cap. What
+// feasibility is measured against (tests/run.mjs); maxGapS below is this times
+// the safety.
+export const meltBudgetS = (lap: number): number =>
+  MELT_FULL_S / rampRate(Math.max(0, lap - (MELT_FLAT_LAPS - 1)));
 
 // The longest gap a lap can afford, in HIS seconds - see FLAKE_GAP_SAFETY.
 export function maxGapS(lap: number, capRung: number): number {
   const rung = Math.min(capRung, Math.max(0, lap - (MELT_FLAT_LAPS - 1)));
   return (MELT_FULL_S / rampRate(rung)) * FLAKE_GAP_SAFETY;
-}
-
-// Cuts any gap that runs past what the lap can afford into the FEWEST equal parts
-// that fit. Indices into his recording, so a "gap" is his seconds and every cut
-// lands where he actually was - on the road, on his line, at the right height,
-// which is the whole reason flakes are placed off his lap at all.
-//
-// Fewest, not halved. Repeated halving turns a gap a tenth over the limit into
-// two at half the limit, so the fix for one unreachable refill was a lap full of
-// easy ones - and the overshoot landed hardest on late laps, where the limit is
-// tightest and the tripping is most likely. ceil(gap / max) inserts the minimum.
-export function splitLongGaps(idx: number[], frameCount: number, maxFrames: number): number[] {
-  const out: number[] = [];
-  // The lap is a loop: the last flake's gap runs to the line, not to the end of
-  // the recording, so the wrap is a gap like any other and gets the same rule.
-  const ends = [...idx, frameCount];
-  let from = 0;
-  for (let i = 0; i < ends.length; i++) {
-    const to = ends[i];
-    const parts = Math.max(1, Math.ceil((to - from) / maxFrames));
-    for (let k = 1; k < parts; k++) {
-      out.push(Math.min(frameCount - 1, Math.round(from + ((to - from) * k) / parts)));
-    }
-    // The wrap has no flake of its own at its end - that is the start line.
-    if (i < idx.length) out.push(to);
-    from = to;
-  }
-  return out;
 }
 
 function placeFlake(
@@ -226,34 +223,33 @@ export function flakeFrames(lap: number, n: number, frameCount: number, capRung:
         : Math.min(frameCount - 1, Math.floor((acc / total) * frameCount))
     );
   }
-  // ...then anywhere the ramp has made a gap undrivable, split it. Late laps
-  // therefore carry more refills than early ones, which is the point: the lap
-  // gets harder because the cube melts faster, not because the road stops
-  // offering a way through.
+  // ...then, where the ramp has made that draw undrivable, the lap is
+  // EQUALIZED instead: the SAME flakes, evenly spaced. NEVER ONE MORE. This
+  // replaced a splitter that inserted extra flakes into over-budget gaps, and
+  // every version of it read as the game getting generous exactly where it
+  // claims to get harder - Paul flagged it twice in one day: first the laps
+  // past ice carrying two flakes more than the climb, then the ice lap itself
+  // carrying three where the whole ladder below had two. A fixed count also
+  // has no split cliff: a gap a hair over the limit used to halve, handing the
+  // hardest lap the softest layout on the map. Equal spacing is the most a
+  // count can offer; when even that busts the limit, the answer is the map's
+  // ladder or the late melt (see MELT_LATE_RAMP), never a free refill.
   //
-  // THE FROZEN LAP IS BUDGETED ONE RUNG AHEAD. At the cap this layout is not one
-  // lap's - it is every lap from here on (see placeFlakes), while the melt keeps
-  // ramping underneath it. Budgeting it against its own rung means the last
-  // layout the mode ever lays out is the one with the least margin, and measured
-  // across the six maps that is exactly what happened - longest gap against the
-  // budget it had to be driven in:
-  //
-  //   Try Not To Drift    2.8s / 4.5s    38% spare
-  //   Try Not To Drift 2  2.8s / 4.5s    39%
-  //   Icy Corners         3.0s / 4.5s    35%
-  //   Snow Splits         6.7s / 7.5s    10%
-  //   Bumpy Slide         5.5s / 5.8s     5%
-  //   Cold Cuts           5.8s / 5.8s     0%
-  //
-  // Three maps froze on a layout only HIS pace could drive, and one on a layout
-  // that needed his pace exactly - so the endurance tail on those was not hard,
-  // it was closed, which is the one thing FLAKE_GAP_SAFETY exists to prevent.
-  // A rung ahead is the honest budget for a layout that has to survive the rung
-  // ahead; on the three comfortable maps it changes nothing, because 38% of spare
-  // absorbs it.
+  // THE FROZEN LAP GETS NO SAFETY. FLAKE_GAP_SAFETY exists to keep REQUIRED
+  // rungs humanly open; the frozen layout gates nothing - it is the run's
+  // designed ending, the melt overtaking a layout that has stopped adapting.
+  // Its limit is the full budget, so its first drive binds at or above every
+  // climb lap (81-100% measured across the six maps, same flake count), and
+  // every lap after is the same layout under a strictly faster melt. Tested.
   const frozen = lap >= capRung;
-  const budgetS = maxGapS(lap, capRung) / (frozen ? MELT_LAP_RAMP : 1);
-  return splitLongGaps(idx, frameCount, budgetS * 120);
+  const limit = (maxGapS(lap, capRung) / (frozen ? FLAKE_GAP_SAFETY : 1)) * 120;
+  const ends = [...idx, frameCount];
+  let worst = ends[0];
+  for (let i = 1; i < ends.length; i++) worst = Math.max(worst, ends[i] - ends[i - 1]);
+  if (worst <= limit) return idx;
+  return Array.from({ length: n }, (_, i) =>
+    Math.min(frameCount - 1, Math.floor(((i + 1) / (n + 1)) * frameCount))
+  );
 }
 
 export function rampCapRung(iceLap: number | null): number {
@@ -273,29 +269,27 @@ export function rampCapRung(iceLap: number | null): number {
 const FLAKE_GAP_S = 8;
 // ...but only while the lap can afford it. That 8 is measured against
 // MELT_FULL_S at the base rate, and the rate is the whole ramp: the budget is
-// 20s on lap one, 9.5s by lap four and 7.45s by lap five, so a gap authored at 8
+// 20s on lap one, 9.5s by lap four and 8.1s by lap five, so a gap authored at 8
 // of HIS seconds stops being drivable somewhere in between - and stays that way
 // for every lap after. Measured on track6, where both branches carry a ~500m gap
 // that is ~10 of his seconds: lap four clears it with room and lap five cannot be
 // driven at all, on either route, however cleanly.
 //
-// So the gap is capped against the budget per lap and any that runs over is split
-// (see splitLongGaps). The mode gets harder by melting faster, which is the ramp
-// doing its job; a refill placed out of reach is not difficulty, it is the route
-// being closed.
+// So the gap is capped against the budget per lap, and a lap whose jittered
+// draw runs over is EQUALIZED - same flakes, even spacing, see flakeFrames.
+// The mode gets harder by melting faster, which is the ramp doing its job; a
+// refill placed out of reach is not difficulty, it is the route being closed.
 //
-// ONE, not a comfort margin - and that is the whole design of this. The split
-// exists to keep a route POSSIBLE, never to keep it comfortable: at 1 a gap is
-// only cut when even a run at his own pace could not cover it, so the lap that is
-// meant to be hardest stays hard.
-//
-// It was 0.75, and that inverted the ladder. Icy Corners' natural gap is 4.2 of
-// his seconds against budgets of 5.82s on lap six and 4.55s on lap seven - so
-// nothing split at six, while seven fell under 0.75 x 4.55 = 3.41 and split to
-// SEVEN flakes at 2.1s apiece. The hardest lap on the map became the softest, and
-// the ice medal easier than the gold below it. Anything under 1 does that
-// eventually; it just picks a different lap on each track.
-const FLAKE_GAP_SAFETY = 1;
+// NOT 1, because 1 budgets the layout at HIS pace over HIS line - and a player
+// is neither. A gap ends at a flake that sits 4-9m off the line (offsetForLap),
+// so covering it costs the gap plus a detour, at whatever pace the player
+// actually has. Modelled as gap x pace + ~1s detour against the real budget,
+// safety 1 left three maps' ice runs needing pace FASTER than his (0.91-0.98x:
+// closed, not hard). At 0.81, with equalization and the late ramp, every map's
+// ice run allows 1.12-1.34x: the hardest lap still demands near-trainer driving
+// with every flake taken, which is a rung earned, not handed out. There is a
+// test holding the floor.
+const FLAKE_GAP_SAFETY = 0.81;
 // How much of a lap must actually be driven before crossing the line counts as
 // completing one. Past halfway is unreachable by nudging the gate, and well
 // under any real racing line's worst shortcut.
@@ -581,11 +575,10 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
     const out: Flake[] = [];
     // EVERY LAP PAST ICE IS THE ICE LAP AGAIN. Capping the melt rate was only a
     // third of it: the flakes also drift further off his line each lap
-    // (offsetForLap) and are allowed nearer the wall each lap (marginForLap), and
-    // the layout re-rolls its jitter every lap, so the split tripped on some and
-    // not others - measured, Try Not To Drift went 3 flakes at lap seven and 4 at
-    // eight, Cold Cuts 7 then 10. All of that is difficulty, and none of it was
-    // capped, so the ladder's top rung was not actually the top.
+    // (offsetForLap) and are allowed nearer the wall each lap (marginForLap),
+    // and the layout re-rolls its jitter every lap, handing out easier and
+    // harder laps with no pattern. All of that is difficulty, and none of it
+    // was capped, so the ladder's top rung was not actually the top.
     //
     // Clamped rather than frozen at construction because the ladder is per track
     // and this is the one place that needs to know: past `capLap` the layout, the

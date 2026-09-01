@@ -75,7 +75,7 @@ const { mapPaths } = await load('/src/sim/map.ts');
 const { decodeGhost, encodeGhost } = await load('/src/net/ghostcodec.ts');
 const { TRACKS } = await load('/src/data/tracks.ts');
 const { buildTracks } = await load('/src/sim/track.ts');
-const { createSurvival, buildLapDistance, maxGapS, splitLongGaps, rampCapRung, flakeFrames, flakesPerLapFor } =
+const { createSurvival, buildLapDistance, maxGapS, meltBudgetS, rampCapRung, flakeFrames, flakesPerLapFor } =
   await load('/src/sim/survival.ts');
 // MELT_FULL_S is private to the module; the budget arithmetic below only needs
 // its value, and a mismatch would surface as this test's own claim failing.
@@ -291,11 +291,11 @@ check('survival ladders ascend', () => {
   }
 });
 
-// Each rung must gate on a NEW, harder lap. The gap-split (splitLongGaps) makes
-// the lap after a split softer than the spike before it, so a medal placed past
-// the spike shares the spike as its gate with every medal above it - measured,
-// gold and ice paid out on the same breakthrough run on three tracks, and the
-// ladder emptied in a sitting. The wall for a medal is the worst refill gap (in
+// Each rung must gate on a NEW, harder lap. Equalization (flakeFrames) makes a
+// re-dealt lap softer than the jittered spike before it, so a medal placed past
+// the spike shares the spike as its gate with every medal above it - measured
+// (under the old splitter), gold and ice paid out on the same breakthrough run
+// on three tracks, and the ladder emptied in a sitting. The wall for a medal is the worst refill gap (in
 // trainer seconds, against that lap's real melt budget) across every lap the
 // medal requires; walls must strictly rise up the ladder. Layout arithmetic
 // mirrors createSurvival: layouts clamp at the ice rung, budgets do not.
@@ -328,6 +328,82 @@ check('survival medal walls rise with the ladder', () => {
         );
       }
       prev = { tier, wall };
+    }
+  }
+});
+
+check('survival ice runs stay drivable at human pace', () => {
+  // The regression behind "the last lap before ice is basically impossible"
+  // (2026-08-31, Bumpy Slide first): with FLAKE_GAP_SAFETY at 1, three maps'
+  // ice runs needed pace FASTER than the trainer's. Model: a player at PACE x
+  // his time over each gap, plus a second of detour to the off-line flake, must
+  // clear every lap the ice medal requires. The shipped balance achieves
+  // 1.12-1.34x on all six maps (Short Circuit's rung five binds tightest);
+  // 1.10 is the floor, under it a rung is closing.
+  const PACE = 1.1;
+  const DETOUR_S = 1.0;
+  for (const t of TRACKS) {
+    if (!t.survivalMedals?.ice) continue;
+    const slug = t.url.replace(/^maps\//, '').replace(/\.json$/, '');
+    const frames = pub(`tutors/${slug}_lap1.json`).frameCount;
+    const n = flakesPerLapFor(frames / 120);
+    const capRung = rampCapRung(t.survivalMedals.ice);
+    for (let lap = 0; lap <= t.survivalMedals.ice - 2; lap++) {
+      const idx = flakeFrames(Math.min(lap, capRung), n, frames, capRung);
+      const ends = [...idx, frames];
+      let worst = ends[0];
+      for (let i = 1; i < ends.length; i++) worst = Math.max(worst, ends[i] - ends[i - 1]);
+      const needS = (worst / 120) * PACE + DETOUR_S;
+      if (needS > meltBudgetS(lap)) {
+        throw new Error(
+          `${t.name}: lap ${lap + 1} worst gap ${(worst / 120).toFixed(1)}s needs ` +
+            `${needS.toFixed(1)}s at human pace against a ${meltBudgetS(lap).toFixed(1)}s budget`
+        );
+      }
+    }
+  }
+});
+
+check('survival never gets easier past ice', () => {
+  // Paul's rule (2026-08-31, from playing Bumpy Slide): a run must never get
+  // easier, on any map, at any point. The layout freezes at the ice rung while
+  // the melt keeps climbing, so past the freeze every lap is strictly harder by
+  // construction - the one place a dip can appear is the frozen layout's first
+  // drive. Budgeted too softly (it once got the split safety plus a rung-ahead
+  // cushion) it handed out MORE flakes than the climb and the laps just past
+  // ice were measurably softer than the lap that earned it. The frozen lap must
+  // bind at least as hard as every required lap, with no more flakes than the
+  // last of them.
+  for (const t of TRACKS) {
+    if (!t.survivalMedals?.ice) continue;
+    const slug = t.url.replace(/^maps\//, '').replace(/\.json$/, '');
+    const frames = pub(`tutors/${slug}_lap1.json`).frameCount;
+    const n = flakesPerLapFor(frames / 120);
+    const capRung = rampCapRung(t.survivalMedals.ice);
+    const layoutAt = (lap) => flakeFrames(Math.min(lap, capRung), n, frames, capRung);
+    const worstS = (idx) => {
+      const ends = [...idx, frames];
+      let worst = ends[0];
+      for (let i = 1; i < ends.length; i++) worst = Math.max(worst, ends[i] - ends[i - 1]);
+      return worst / 120;
+    };
+    let reqFrac = 0;
+    for (let lap = 0; lap < capRung; lap++) {
+      reqFrac = Math.max(reqFrac, worstS(layoutAt(lap)) / meltBudgetS(lap));
+    }
+    const frozen = layoutAt(capRung);
+    const frozenFrac = worstS(frozen) / meltBudgetS(capRung);
+    if (frozenFrac + 1e-9 < reqFrac) {
+      throw new Error(
+        `${t.name}: frozen layout binds ${(frozenFrac * 100).toFixed(0)}%, softer than ` +
+          `the climb's ${(reqFrac * 100).toFixed(0)}% - the laps past ice got easier`
+      );
+    }
+    if (frozen.length > layoutAt(capRung - 1).length) {
+      throw new Error(
+        `${t.name}: frozen layout has ${frozen.length} flakes against the last climb ` +
+          `lap's ${layoutAt(capRung - 1).length} - past ice reads as a reward`
+      );
     }
   }
 });
@@ -451,29 +527,31 @@ check('the flake gap shrinks as the melt speeds up', () => {
   if (Math.abs(atIce - past) > 1e-9) throw new Error(`gap kept shrinking past ice: ${atIce} -> ${past}`);
 });
 
-check('long gaps are split until every one is drivable', () => {
-  const FRAMES = 4000;
-  // One huge gap in the middle, and a long run home from the last flake.
-  const idx = [100, 3000];
-  const max = 400;
-  const out = splitLongGaps(idx, FRAMES, max);
-  let prev = 0;
-  for (const i of out) {
-    if (i - prev > max) throw new Error(`gap ${i - prev} still over ${max}`);
-    prev = i;
+check('an undrivable draw is equalized, never enlarged', () => {
+  // Paul's rule: a lap must NEVER gain a flake - extra refills read as the game
+  // getting generous exactly where it claims to get harder. When the jittered
+  // draw busts the gap budget, flakeFrames re-deals the SAME count at even
+  // spacing instead; the count is invariant across every lap of a run.
+  for (const t of TRACKS) {
+    if (!t.survivalMedals?.ice) continue;
+    const slug = t.url.replace(/^maps\//, '').replace(/\.json$/, '');
+    const frames = pub(`tutors/${slug}_lap1.json`).frameCount;
+    const n = flakesPerLapFor(frames / 120);
+    const capRung = rampCapRung(t.survivalMedals.ice);
+    for (let lap = 0; lap <= capRung; lap++) {
+      const idx = flakeFrames(Math.min(lap, capRung), n, frames, capRung);
+      if (idx.length !== n) {
+        throw new Error(`${t.name}: lap ${lap + 1} deals ${idx.length} flakes, base count is ${n}`);
+      }
+      for (let i = 1; i < idx.length; i++) {
+        if (idx[i] <= idx[i - 1]) throw new Error(`${t.name}: lap ${lap + 1} flakes not ascending`);
+      }
+    }
   }
-  if (FRAMES - prev > max) throw new Error(`run to the line is ${FRAMES - prev}, over ${max}`);
-  // Order preserved and nothing dropped - the originals must still be in there,
-  // or the split has moved a flake rather than added one.
-  for (const i of idx) if (!out.includes(i)) throw new Error(`original flake ${i} was lost`);
-  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) throw new Error('not ascending');
-  // MINIMAL. Halving a gap a hair over the limit used to yield two at half of it,
-  // which is how the hardest lap on a track ended up the softest - so the count
-  // has to be the fewest that fit, not merely enough.
-  const tight = splitLongGaps([0, 500], 1000, 300);
-  eq(tight.length, 4, 'a 500 gap and a 500 wrap at max 300 need one cut each');
-  // Nothing at all when every gap already fits.
-  eq(splitLongGaps([100, 200], 300, 150).length, 2, 'no cuts when nothing is over');
+  // The equalized shape itself: a lap whose every jittered gap is over budget
+  // comes back as n+1 equal stretches, not more flakes.
+  const eqIdx = flakeFrames(6, 2, 3000, 6); // rung 6: 5.8s budget vs 25s lap
+  eq(eqIdx, [1000, 2000], 'two flakes split a busted lap into equal thirds');
 });
 
 // PAST ICE, EVERY LAP IS THE ICE LAP. The rate was capped, but the flake layout,
@@ -520,24 +598,22 @@ for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {
   });
 }
 
-// THE LAYOUT THAT REPEATS FOREVER HAS TO HAVE MARGIN. Past the ice rung the melt
-// keeps ramping while the flake layout is frozen (see placeFlakes), so the frozen
-// one is the last the mode ever lays out - and budgeting it against its own rung
-// left three maps holding a layout only Professor Ice's own pace could drive:
-// Cold Cuts' longest gap was 5.80s against a 5.80s budget, Bumpy Slide 5.5 of
-// 5.8, Snow Splits 6.7 of 7.5, while the other three sat 35-39% clear. That is
-// not a hard endurance tail, it is a closed one, and it is silent: the run simply
-// ends at the same lap every time and reads as the ramp working.
-//
-// 1.28 is MELT_LAP_RAMP, private to the module like MELT_FULL_S above - a
-// mismatch would surface as this test's own claim failing.
-const MELT_LAP_RAMP_FOR_TEST = 1.28;
-
+// THE FROZEN LAYOUT IS THE RUN'S ENDING, AND IT HAS TO WORK AS ONE. Past the
+// ice rung the melt keeps ramping while the flake layout is frozen (see
+// placeFlakes), so two things must both hold. It must be drivable ONCE - at
+// the trainer's pace on its first lap - or the medal's victory lap is dead on
+// arrival; the full-budget split in flakeFrames guarantees that, and this
+// notices if the guarantee slips. And it must CLOSE within a few laps - the
+// melt has to overtake it - or a clean driver rides the hold forever. (This
+// test once asserted the opposite: a rung-ahead margin, so the tail stayed
+// comfortable. Paul's rule from playing Bumpy Slide reversed it: past ice the
+// run must only ever get harder, and the never-gets-easier check above owns
+// the transition.)
 for (const [mapFile, tutFile] of MAPS) {
   const track = TRACKS.find((t) => t.url === mapFile);
   const ice = track?.survivalMedals?.ice;
   if (!ice) continue;
-  check(`${mapFile}: the frozen lap can be driven by someone slower than the trainer`, () => {
+  check(`${mapFile}: the frozen tail is drivable once, then closes`, () => {
     const asset = pub(tutFile);
     const frameCount = decodeGhost(String(asset.blob)).frames.length;
     const cap = rampCapRung(ice);
@@ -551,12 +627,17 @@ for (const [mapFile, tutFile] of MAPS) {
       longest = Math.max(longest, end - from);
       from = end;
     }
-    const budget = maxGapS(cap, cap);
-    const need = budget / MELT_LAP_RAMP_FOR_TEST;
-    if (longest / 120 > need) {
+    const longestS = longest / 120;
+    if (longestS > meltBudgetS(cap)) {
       throw new Error(
-        `frozen lap's longest gap is ${(longest / 120).toFixed(2)}s against a ${budget.toFixed(2)}s budget - ` +
-          `it has to fit ${need.toFixed(2)}s, the rung this layout keeps being driven at`
+        `frozen lap's longest gap is ${longestS.toFixed(2)}s against its own ` +
+          `${meltBudgetS(cap).toFixed(2)}s budget - the lap that pays out ice cannot be driven at all`
+      );
+    }
+    if (longestS <= meltBudgetS(cap + 3)) {
+      throw new Error(
+        `frozen lap's longest gap ${longestS.toFixed(2)}s still fits the budget three laps past ` +
+          `ice (${meltBudgetS(cap + 3).toFixed(2)}s) - the endgame does not close`
       );
     }
   });

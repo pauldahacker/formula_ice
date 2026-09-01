@@ -37,26 +37,25 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
   const root = document.createElement('div');
   root.className = 'sv-result';
   root.innerHTML =
-    // Laps read as levels: lap first, distance under it as the tiebreak it is.
     `<h2>Melted</h2>` +
-    // The stat rows share one grid - .sv-l left, .sv-r right, one seam. See
+    // SLIMMED 2026-08-31: seven rows stood between "Melted" and the board, five
+    // of them same-size text, and on a landscape phone "Try again" fell below
+    // the fold. The score is now ONE line, the comparison one quiet line, and
+    // the rank line is gone - the board below highlights the player's own row,
+    // so "#121 of 128" said what the eye gets two centimetres lower.
+    // The rows share one grid - .sv-l left, .sv-r right, one seam. See
     // .sv-result-stats in style.css.
     `<div class="sv-result-stats">` +
-    `<p class="sv-result-lap"></p>` +
-    `<p class="sv-result-dist"></p>` +
+    `<p class="sv-result-score"><span class="sv-l sv-score"></span>` +
+    `<span class="sv-r sv-run-lap"></span></p>` +
+    `<p class="sv-result-prev"></p>` +
     // The ladder, and what the next rung costs. This is the line that makes a
     // retry a decision rather than a habit: a player two laps off gold has a
-    // reason to press it that a distance in metres never gave them. One row, not
-    // two - this screen has to fit a landscape phone above the fold.
+    // reason to press it that a distance in metres never gave them.
     `<p class="sv-result-ladder"><span class="sv-l sv-ladder"></span>` +
     `<span class="sv-r sv-to-next"></span></p>` +
-    // Where the run put them. Says what the time-trial reel says - "47th to 12th"
-    // - as a line rather than a reel, because this screen is read at rest while
-    // that one is a moment that has to perform.
-    `<p class="sv-rank hidden"></p>` +
-    // The player one place up, by name and by gap. The rank above says where
-    // you are; this says what the next run is FOR - and unlike the ladder,
-    // which empties, there is always another row to catch.
+    // The player one place up, by name and by gap: what the next run is FOR -
+    // and unlike the ladder, which empties, there is always another row to catch.
     `<p class="sv-chase hidden"></p>` +
     `</div>` +
     // THE PAUSE PANEL'S SHAPE: board in the middle, next track off its right, the
@@ -80,63 +79,48 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
     `</div>`;
   host.appendChild(root);
 
-  const resultLap = root.querySelector('.sv-result-lap') as HTMLElement;
-  const resultP = root.querySelector('.sv-result-dist') as HTMLElement;
+  const scoreEl = root.querySelector('.sv-score') as HTMLElement;
+  const runLapEl = root.querySelector('.sv-run-lap') as HTMLElement;
+  const prevEl = root.querySelector('.sv-result-prev') as HTMLElement;
   const ladderEl = root.querySelector('.sv-ladder') as HTMLElement;
   const toNextEl = root.querySelector('.sv-to-next') as HTMLElement;
   const ladderRow = root.querySelector('.sv-result-ladder') as HTMLElement;
-  const rankEl = root.querySelector('.sv-rank') as HTMLElement;
   const chaseEl = root.querySelector('.sv-chase') as HTMLElement;
   const boardEl = root.querySelector('.sv-result-board') as HTMLElement;
   const retryEl = root.querySelector('.sv-retry') as HTMLButtonElement;
   const doorsEl = root.querySelector('.sv-doors') as HTMLElement;
   const homeEl = root.querySelector('.sv-home') as HTMLButtonElement;
   const nextEl = root.querySelector('.sv-next') as HTMLElement;
-  // The nickname ask - its own module (survivalnameask.ts), mounted under the
-  // rank it is about.
+  // The nickname ask - its own module (survivalnameask.ts). UNDER the board,
+  // not in the stat stack: it only shows for auto-named guests, i.e. exactly
+  // the first-timers already reading everything else here for the first time,
+  // and a form mid-column was the single loudest row on the screen. Below the
+  // board it sits next to the row it would rename.
   const ask = createNameAsk();
-  (root.querySelector('.sv-result-stats') as HTMLElement).appendChild(ask.el);
+  root.insertBefore(ask.el, retryEl);
   // How this screen is dismissed - its own module, see survivalretry.ts.
   // All exempt from the any-tap restart - see survivalretry.ts.
   const retry = createRetryLatch(retryEl, [nextEl, doorsEl, ask.el]);
   // The rank line and the board - the network-fed half, its own module the way
   // the retry latch is. It needs to know when the panel is up: a climb landing
   // behind the medal celebration is held until show() - see survivalstanding.ts.
-  const standing = createSurvivalStanding(rankEl, chaseEl, boardEl, () => root.classList.contains('on'));
+  const standing = createSurvivalStanding(chaseEl, boardEl, () => root.classList.contains('on'));
 
   function show(s: SurvivalState, prev: SurvivalBest, isBest: boolean, onRetry: () => void, onHome: () => void) {
     homeEl.onclick = onHome;
-    // BOTH LINES ARE THE SAME SENTENCE: what this run did, then what stood before
-    // it - and the badge takes the second half's place when this run IS the new
-    // mark. The lap used to carry no comparison and the distance line carried
-    // both ("best lap 2, 900 m"), which put the lap record on the line about
-    // metres and left the line about laps saying nothing.
-    //
-    // Two spans, not one sentence: the score is the fact and the badge is the
-    // reaction, and only the badge should move: a whole line that pulses is a
-    // number you cannot read while it moves.
-    //
-    // STRICTLY further, for the lap badge. Distance decides the record, so a best
-    // distance is common; reaching a lap you have never reached is not, and a
-    // badge that fires on both lines every time stops meaning anything.
-    //
-    // A FIRST RUN IS A BEST LAP TOO, though. Leaving the lap bare with nothing
-    // stored reads well in isolation - a record over an empty slot is not a
-    // record - but the distance line calls that same run a new best from that
-    // same empty slot, so one line celebrated while the one above it did not.
+    // ONE SCORE LINE, one verdict line. Metres and lap share the seam - the
+    // score is the fact, and the line under it is either the badge or the mark
+    // it failed to move. One badge for either kind of best (metres decide the
+    // record, but a never-reached lap is rarer and earns it too); a first run
+    // is a best by definition, matching the empty-slot rule the two-line
+    // version settled on.
+    scoreEl.textContent = `${Math.round(s.metres)} metres`;
+    runLapEl.textContent = `Lap ${s.lap + 1}`;
     const hasPrev = prev.metres > 0;
-    const bestLapRun = !hasPrev || s.lap > prev.laps;
-    resultLap.innerHTML =
-      `<span class="sv-l">Lap ${s.lap + 1}</span>` +
-      (bestLapRun
-        ? `<b class="sv-r sv-best">New Best!</b>`
-        : `<span class="sv-r sv-prev">best ${prev.laps + 1}</span>`);
-    const metres = Math.round(s.metres);
-    resultP.innerHTML =
-      `<span class="sv-l sv-score">${metres} metres</span>` +
-      (isBest
-        ? `<b class="sv-r sv-best">New Best!</b>`
-        : `<span class="sv-r sv-prev">best ${prev.metres} m</span>`);
+    const newBest = isBest || !hasPrev || s.lap > prev.laps;
+    prevEl.innerHTML = newBest
+      ? `<b class="sv-best">New Best!</b>`
+      : `<span class="sv-prev">best: ${prev.metres} m, lap ${prev.laps + 1}</span>`;
     // The ladder reads the BEST, not this run: it is a standing record of where
     // the player is on the track, and a bad run should not empty it.
     const bestLap = Math.max(lapReached(s.lap), hasPrev ? lapReached(prev.laps) : 0);

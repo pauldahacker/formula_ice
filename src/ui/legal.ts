@@ -3,6 +3,8 @@
 // collects anything - we send a guest id, a display name, lap data and funnel
 // events to Supabase, and the CrazyGames SDK sees gameplay events on their site.
 
+import { iconClose } from './icons';
+
 const CONTACT = 'paul2mascarel@gmail.com';
 
 const UPDATED = 'August 2026';
@@ -65,10 +67,21 @@ function build(): HTMLDivElement {
   const panel = document.createElement('div');
   panel.className = 'legal-panel';
 
+  // Title and the close X on one row, the settings header's pattern - the
+  // panel scrolls, and a Close the reader had to scroll to was the only way
+  // out besides the backdrop.
+  const header = document.createElement('div');
+  header.className = 'legal-header';
   const title = document.createElement('h2');
   title.className = 'legal-title';
   title.textContent = 'Privacy Policy';
-  panel.appendChild(title);
+  const close = document.createElement('button');
+  close.className = 'ice-btn pause-btn legal-close';
+  close.innerHTML = iconClose;
+  close.setAttribute('aria-label', 'Close privacy policy');
+  close.addEventListener('click', hidePrivacy);
+  header.append(title, close);
+  panel.appendChild(header);
 
   const updated = document.createElement('p');
   updated.className = 'legal-updated';
@@ -87,12 +100,6 @@ function build(): HTMLDivElement {
       panel.appendChild(p);
     }
   }
-
-  const close = document.createElement('button');
-  close.className = 'ice-btn legal-close';
-  close.textContent = 'Close';
-  close.addEventListener('click', hidePrivacy);
-  panel.appendChild(close);
 
   // Click the backdrop (but not the panel) to dismiss.
   el.addEventListener('click', (e) => {

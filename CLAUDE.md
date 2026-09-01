@@ -151,6 +151,9 @@ There is no framework and no CI. In rough order of what catches what:
   first run flagged 31 functions, nearly all cohesive constructors nobody intends
   to split, and a linter that fails on 31 things nobody will fix gets disabled in
   a week. `lint-exempt:fn` waives the hard limit; two functions take it.
+- **Never use the em dash (—) in any player-visible text**: messages, banners,
+  labels, HUD callouts, placeholders. Paul's explicit rule. Use a comma, colon,
+  period, or plain hyphen instead ('-' for empty-value placeholders).
 
 Cohesive linear code — `stepPlayer`'s six numbered stages, a geometry builder
 filling one buffer — stays whole. Splitting it into helpers that pass state

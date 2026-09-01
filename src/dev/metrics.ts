@@ -775,7 +775,7 @@ async function render(since: string): Promise<string[]> {
     parts.push(
       section(
         'Tracks per player',
-        `${onePct}% ever finish a lap on only one track — with ${maxTracks} tracks built, that is the cheapest playtime ` +
+        `${onePct}% ever finish a lap on only one track. With ${maxTracks} tracks built, that is the cheapest playtime ` +
           `left on the table. Counts tracks with a COMPLETED LAP, not tracks opened: v_player_progress has no row until a ` +
           `lap lands, so someone who opens a second track and bounces off it still counts as one here.`,
         histogram(trackBuckets, 'var(--rival)')
@@ -800,7 +800,7 @@ async function render(since: string): Promise<string[]> {
         'The Professor Ice gate',
         'Everything competitive (leaderboard, rivals, pre-race board) is locked behind the trainer time. A median best slower than the trainer is marked red: the typical player never gets through. ' +
           (dated
-            ? `Cohorts since ${since} only — set Since to the day a trainer was re-recorded to read the gate under that trainer alone.`
+            ? `Cohorts since ${since} only. Set Since to the day a trainer was re-recorded to read the gate under that trainer alone.`
             : 'All-time: apply 0020 to make this follow the Since box.'),
         table(
           v2

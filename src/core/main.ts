@@ -495,6 +495,9 @@ async function init() {
   // Lap the goal callout was last shown for, so lap 1 and lap 2 each get one
   // (warm-up, then the stakes) and later laps get none.
   let hintedLap = -1;
+  // Whether a snowflake has ever been collected this page load - the sticky
+  // "grab the snowflakes" line shows at every race start until one is.
+  let flakeGrabbed = false;
   // True while the touch drift hint is up and hasn't been acted on yet.
   let driftHintUp = false;
   // Which lap each remaining lesson lands on. Laps, not a stopwatch: a lap is the
@@ -859,9 +862,13 @@ async function init() {
     // the one sentence explaining the mode - and the players it silenced are
     // exactly the experienced ones most likely to try it.
     if (survival) {
-      if (lapIndex > 0 || hintedLap === lapIndex) return;
-      hintedLap = lapIndex;
-      ui.flashChase('grab the snowflakes to refreeze', 'own');
+      // STICKY, not flashed, and re-shown every run until the first grab: a
+      // timed flash was gone while a first-timer was still learning to steer,
+      // and the flake is the one lesson with a completable goal - so the line
+      // stays until the goal completes (dismissChase in the pickup handler).
+      // Veterans grab on lap one and dismiss it in seconds.
+      if (flakeGrabbed) return;
+      ui.stickyChase('grab the snowflakes to refreeze', 'own');
       return;
     }
     if (hasBeatenTrainer()) return;
@@ -893,9 +900,9 @@ async function init() {
         : { text: 'Warm-up', kind: 'own' };
     }
     if (racingTrainer && trainer) {
-      return { text: `catch the pink ghost — ${trainer.name}`, kind: 'rival' };
+      return { text: `catch the pink ghost: ${trainer.name}`, kind: 'rival' };
     }
-    return { text: `catch the pink ghost — ${rivalName}`, kind: 'rival' };
+    return { text: `catch the pink ghost: ${rivalName}`, kind: 'rival' };
   }
 
   // In-race the HUD carries only two rows: you, and the one player ahead of you
@@ -1459,7 +1466,16 @@ async function init() {
             // The lap, in the callout column - see ui.setSurvivalLap. Driven from here
             // rather than from inside the HUD because the column is ui.ts's, and this
             // is the one line of survival that reaches into it.
-            ui.setSurvivalLap(`Lap ${lapReached(survival.state.lap)}`);
+            // "Refrozen!" rides the same banner from lap two on: crossing the
+            // line fully refills the cube, and this is the only place that rule
+            // is ever stated - it was pure discovery before. Every crossing,
+            // not just the first: every crossing IS a refreeze, and the banner
+            // fades in 2.2s either way.
+            ui.setSurvivalLap(
+              survival.state.lap === 0
+                ? 'Lap 1'
+                : `Refrozen! Lap ${lapReached(survival.state.lap)}`
+            );
             // The sky is the ladder, told in colour: the sun sets a little more
             // every lap, driven by the same number the melt rate comes from -
             // eased, so the crossing turns the light instead of switching it.
@@ -1470,6 +1486,9 @@ async function init() {
               // so it earns the freeze whoosh too, over its select tick.
               playSound('pickup');
               playSoundFor('freeze', FREEZE_SOUND_MS, FREEZE_SOUND_FADE_S);
+              // The goal the sticky lesson was waiting on: answered, for good.
+              flakeGrabbed = true;
+              ui.dismissChase();
             }
             if (survival.state.over) {
               freezeForWin();
@@ -1708,13 +1727,15 @@ async function init() {
             // the board for 80ms, and a first lap eleven seconds off the pace
             // would leave it parked over the road for the whole of the next one.
             // The floor is what makes it readable, the cap is what keeps it a
-            // result rather than furniture.
+            // result rather than furniture. Raised from 3s/8s (Paul, 2026-08-26:
+            // it was gone before the row had been found) - the floor is the felt
+            // change, since most laps land within a few seconds of the best.
             //
             // A first lap has no previous best to differ from, so it takes the
             // middle of the range: it is the lap most players stop after, and the
             // one where "there is a board and you are on it" is news.
             const delta = prevBest === null ? null : Math.abs(lapMs - prevBest);
-            ui.revealBoard(delta === null ? 5000 : Math.min(8000, Math.max(3000, delta)));
+            ui.revealBoard(delta === null ? 6500 : Math.min(10000, Math.max(4500, delta)));
             // TWO EVENTS, TWO SOUNDS. The gate is the same in both modes and on
             // every lap - crossing it is the thing that happened. What the lap
             // was WORTH is separate, and only time trial has an opinion: a lap
@@ -1961,12 +1982,12 @@ async function init() {
       return;
     }
     const x = (boostNdc.x * 0.5 + 0.5) * window.innerWidth;
-    // The bar spans exactly the cube as DRAWN: bottom stays planted (melt.ts
-    // keeps the underside on the road) and the top is the drawn size -
-    // footprint() is the silhouette's measured half-width, which IS the half
-    // height on an unmelted cube and tracks regrow animations frame-exactly.
-    // Projecting both ends makes the bar follow melt AND perspective.
-    const drawnH = 2 * (meltVisual?.footprint() ?? PLAYER_SIZE / 2);
+    // The bar spans the UNMELTED cube: bottom stays planted (melt.ts keeps the
+    // underside on the road), top is the full PLAYER_SIZE. Deliberately NOT the
+    // drawn (melted) silhouette - a bar that shrinks with the cube becomes an
+    // unreadable sliver exactly when the player is smallest and needs it most.
+    // Projecting both ends keeps perspective scaling only.
+    const drawnH = PLAYER_SIZE;
     const bottomY = player.position.y - PLAYER_SIZE / 2;
     boostNdc.set(player.position.x, bottomY, player.position.z).project(camera);
     boostTopNdc.set(player.position.x, bottomY + drawnH, player.position.z).project(camera);
