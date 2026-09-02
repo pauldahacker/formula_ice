@@ -4,17 +4,35 @@ import { buildRoadGeometry, buildBarrierGeometry } from './trackgeometry';
 import { buildJunctionFill } from './junctionfill';
 import type { BuiltTrack } from '../sim/track';
 import { createTerrain } from './terrain';
-import { ICE } from './palette';
+import { scatterProps, iglooSpots } from './scatter';
+import { ICE, EMBER } from './palette';
 import type { Palette } from './palette';
 
 // Half-cylinder ice-wall dimensions (world units).
 const WALL_HALF_WIDTH = 0.28; // half the rounded base's width
 const WALL_HEIGHT = 0.6; // how tall the rounded rail stands
 
-export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Palette = ICE) {
-  // Built first, because the road is painted with the landscape's own texture
-  // (below) and so cannot exist before the ground does.
-  const terrain = createTerrain(scene, track);
+export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Palette = ICE, decor = true) {
+  // The igloo sites are chosen BEFORE the ground exists, because the ground
+  // accommodates them: each site becomes a flat pad blended into the hills
+  // (createTerrain), and the igloo then stands on it. Which prop set is the
+  // palette's business - the ember world is survival's. `decor` is the dev
+  // A/B door (?props=0 in main.ts); menubg passes nothing and gets them,
+  // which puts the props behind the home menu too.
+  const survivalWorld = palette === EMBER;
+  const homes = decor && !survivalWorld ? iglooSpots(track) : [];
+  // The lava surface, exactly as main.ts places the lava mesh: props must
+  // never stand in it (scatter.ts refuses ground below this).
+  let lavaY = -Infinity;
+  if (palette.lavaLevel !== undefined) {
+    let minY = Infinity;
+    for (const smp of track.samples) minY = Math.min(minY, smp.y);
+    lavaY = minY - palette.lavaLevel;
+  }
+  // Built before the road, because the road is painted with the landscape's
+  // own texture (below) and so cannot exist before the ground does.
+  const terrain = createTerrain(scene, track, homes.map((h) => ({ x: h.x, z: h.z, r: 4.6 * h.scale })));
+  if (decor) scatterProps(scene, track, terrain, survivalWorld, homes, lavaY);
   // One ribbon and one pair of rails per path: a route is continuous along its
   // own path and ends at a junction, where the next one picks up.
   const views = pathViews(track);

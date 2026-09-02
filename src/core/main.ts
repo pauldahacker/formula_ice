@@ -206,7 +206,10 @@ async function init() {
   const palette = survival ? EMBER : ICE;
   applyPalette(palette);
 
-  const world = createWorld(scene, mapSystem.builtTrack, palette);
+  // ?props=0 is the decor A/B door: the same world bare, for screenshots and
+  // for proving a perf complaint is or is not the scatter.
+  const decor = new URLSearchParams(location.search).get('props') !== '0';
+  const world = createWorld(scene, mapSystem.builtTrack, palette, decor);
   // The cube's melting - shape, wetness and drips. Built once the cube exists,
   // below; the handle is declared here so applyMelt can close over it.
   let meltVisual: MeltVisual | null = null;
@@ -427,6 +430,11 @@ async function init() {
   if (!webglAvailable()) throw new Error('webgl-unavailable');
   const renderer = new THREE.WebGLRenderer();
   document.body.appendChild(renderer.domElement);
+  // Dev-only free camera seam: lets tooling photograph any spot in the built
+  // world (decor iteration) without driving there - render once, read pixels.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE };
+  }
 
   // Silver walls need something to reflect: bake the aurora sky and world into
   // an environment map once. `far` must reach past the sky dome (radius 500).

@@ -16,7 +16,10 @@ export const TERRAIN_STYLE = {
   worldSize: 600, // minimum world units per side; grows to fit the track
   margin: 80, // landscape kept past the farthest road edge
   gridSize: 256, // vertices per side (also the base texture resolution)
-  maxHeight: 18, // tallest hills, world units
+  // Tallest hills, world units. 18 -> 10 -> 7, both cuts Paul's: the first so
+  // an igloo stops reading as a pebble against a mountain, the second across
+  // both worlds for a gentler horizon all round.
+  maxHeight: 7,
   seed: 42, // same seed = same hills every run
   octaves: 3, // noise layers; more = more detail per hill
   baseScale: 16, // first layer's feature size (bigger = broader hills)

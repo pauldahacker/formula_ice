@@ -52,6 +52,13 @@ function storeTier(t: QualityTier): void {
   }
 }
 
+// The tier this device is KNOWN to be, before any measuring: what one-shot
+// boot decisions (prop density, render/scatter.ts) should read. Stored beats
+// prior, exactly as the monitor itself starts.
+export function deviceTier(): QualityTier {
+  return storedTier() ?? priorTier();
+}
+
 // First-ever session on this device: a cautious prior instead of measuring from
 // full quality. Only the clearly-weak combination steps down - a low-core or
 // low-memory TOUCH device - because a wrong guess of 1 costs a strong phone two

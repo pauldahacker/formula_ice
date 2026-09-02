@@ -254,8 +254,15 @@ export const EMBER: Palette = {
   // bake flattened them to one value. 0.88 keeps the hollows clearly sand, not
   // the mud the 0.7 ice floor made of them. The lower sun (y 0.65, from [1,1,1])
   // is the other half of the same read: longer shadows down the dune backs.
+  // Re-pinned to the CURRENT trial world's scale (Paul: both worlds the same
+  // height, mountains topping out equal). The table above was measured at
+  // 82/107 against the old 18-unit ice hills; the ice world has since been
+  // flattened to 7, so the desert follows: median ~8, natural crests ~26,
+  // matching trial - and the sparse mountains (terrain.ts) add the same
+  // 34-56 on top of comparable ground in both worlds. Hollows bottom out
+  // near -7, so lavaLevel 3 keeps pools without flooding the roads.
   terrain: {
-    maxHeight: 82, octaves: 2, baseScale: 34, drop: 107,
+    maxHeight: 24, octaves: 2, baseScale: 34, drop: 29,
     brightnessFloor: 0.88, heightContrast: 0.72, knee: 190, ceiling: 245,
     sunDirection: [1, 0.65, 0.7],
   },
@@ -282,7 +289,7 @@ export const EMBER: Palette = {
   // is the map having little low ground rather than the setting being wrong.
   // 4 still clears the road everywhere by definition: the surface can only ever
   // be 4 under the lowest piece of tarmac on the map.
-  lavaLevel: 4,
+  lavaLevel: 3,
   // THE SKY IS THE JOURNEY - base fields are the day station, and the journey
   // hands aurora.ts the whole day -> sunset -> scorched sweep. The scorched
   // keyframe above keeps the two lessons the old fixed ember dome learned the
