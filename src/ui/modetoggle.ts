@@ -18,9 +18,12 @@
 import { currentMode, setMode } from '../data/mode';
 import type { Mode } from '../data/mode';
 
+// Key order is render order, left to right. Survival sits LEFT (Paul): it is
+// the default mode, so the knob rests on the default and toggling right is the
+// step away from it, into Time Trial.
 const MODES: Record<Mode, { label: string; note: string }> = {
-  trial: { label: 'Time Trial', note: 'Set the fastest lap time.' },
   survival: { label: 'Survival', note: 'Go as far as you can without melting.' },
+  trial: { label: 'Time Trial', note: 'Set the fastest lap time.' },
 };
 
 const other = (mode: Mode): Mode => (mode === 'trial' ? 'survival' : 'trial');

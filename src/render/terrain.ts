@@ -15,7 +15,8 @@ export { TERRAIN_STYLE };
 // puts any other world-space mesh onto the same pixels. The road takes both, so
 // the tarmac is literally cut from the picture of the ground it runs over.
 export type TerrainSurface = {
-  texture: THREE.Texture;
+  texture: THREE.CanvasTexture;
+  world: { x0: number; z0: number; size: number }; // texture footprint (trails.ts draws into the bake)
   /** Carved ground height at a world point - what props stand on. */
   heightAt(x: number, z: number): number;
   /** The unlit ground material - its color multiplier is survival dusk's one way in. */
@@ -59,10 +60,9 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack, pads: Terra
     vertices[i * 3 + 1] = height * S.maxHeight - S.drop;
   }
 
-  // VERY TALL mountains (Paul, twice: sparse -> a whole range), grown into
-  // the field before the carve so the road always wins. Deterministic spots,
-  // kept clear of every road sample and of every pad, so no igloo spawns
-  // against a mountainside.
+  // VERY TALL mountains (Paul, twice: sparse -> a whole range), grown in
+  // before the carve so the road always wins; spots kept clear of every road
+  // sample and every pad, so no igloo spawns against a mountainside.
   {
     const h01 = (a: number) => {
       const v = Math.sin(a * 127.1 + 311.7) * 43758.5453;
@@ -108,23 +108,20 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack, pads: Terra
 
   carveTerrainAlongTrack(geometry, track);
 
-  // Flatten the pads AFTER the carve: the carve sculpts its corridor exactly
-  // where igloos live, and a pad cut first was simply re-buried by it
-  // (photographed - an igloo half-sunk in the corridor wall). Cutting second,
-  // at the POST-carve height, the pad wins the hillside; vertices hugging the
-  // road are left to the carve, so the road itself never deforms.
+  // Flatten the pads AFTER the carve: a pad cut first was simply re-buried by
+  // it (photographed - an igloo half-sunk in the corridor wall). Cutting
+  // second, the pad wins the hillside; near the road it fades out instead.
   const gMinX = (minX + maxX) / 2 - size / 2;
   const gMinZ = (minZ + maxZ) / 2 - size / 2;
   const step = size / (S.gridSize - 1);
-  const nearRoad = (x: number, z: number): boolean => {
+  const roadClear = (x: number, z: number): number => {
+    let best = Infinity;
     for (let k = 0; k < track.samples.length; k += 3) {
       const t = track.samples[k];
-      const dx = x - t.x;
-      const dz = z - t.z;
-      const keep = t.width / 2 + 2;
-      if (dx * dx + dz * dz < keep * keep) return true;
+      const d = Math.hypot(x - t.x, z - t.z) - t.width / 2;
+      if (d < best) best = d;
     }
-    return false;
+    return best;
   };
   for (const pad of pads) {
     const ci = Math.round((pad.x - gMinX) / step);
@@ -137,9 +134,12 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack, pads: Terra
         const wx = gMinX + i * step;
         const wz = gMinZ + j * step;
         const d = Math.hypot(wx - pad.x, wz - pad.z);
-        if (d > reach || nearRoad(wx, wz)) continue;
+        const rc = roadClear(wx, wz);
+        if (d > reach || rc < 2) continue;
         const t = d < pad.r ? 1 : 1 - (d - pad.r) / (reach - pad.r);
-        const k = t * t * (3 - 2 * t); // smoothstep falloff into the hills
+        // Fade over 2-10m road clearance: a hard cutoff left a lip (Paul).
+        const f = Math.min(1, (rc - 2) / 8);
+        const k = t * t * (3 - 2 * t) * f * f * (3 - 2 * f);
         const idx = (j * S.gridSize + i) * 3 + 1;
         vertices[idx] = vertices[idx] * (1 - k) + flat * k;
       }
@@ -153,8 +153,7 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack, pads: Terra
 
   const texture = bakeTerrainTexture(heights);
   // Ground height at any world point, bilinear over the CARVED grid - what
-  // trackside props stand on (render/scatter.ts). Row 0 sits at minimum z:
-  // rotateX(-90deg) maps plane rows straight onto +z (see projectUv's flip).
+  // trackside props stand on (render/scatter.ts). Row 0 sits at minimum z.
   const originX = (minX + maxX) / 2 - size / 2;
   const originZ = (minZ + maxZ) / 2 - size / 2;
   const cell = size / (S.gridSize - 1);
@@ -183,6 +182,7 @@ export function createTerrain(scene: THREE.Scene, track: BuiltTrack, pads: Terra
   const centerZ = (minZ + maxZ) / 2;
   return {
     texture,
+    world: { x0: originX, z0: originZ, size },
     material,
     heightAt,
     projectUv(target: THREE.BufferGeometry) {

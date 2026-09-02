@@ -109,6 +109,7 @@ async function init() {
     { createMeltVisual },
     { createSnowflakes },
     { createLava },
+    { createWeather },
   ] = await Promise.all([
     import('three'),
     import('../sim/player'),
@@ -134,6 +135,7 @@ async function init() {
     import('../render/melt'),
     import('../render/snowflake'),
     import('../render/lava'),
+    import('../render/weather'),
   ]);
 
   // The start screen carries only the controls; timer, board and gauges appear
@@ -353,6 +355,9 @@ async function init() {
   // The boost made visible: contrails shed from the cube's top edges, hanging
   // in the world along the path it drove. Reads PlayerState.boost, writes nothing.
   const contrail = createContrail(scene);
+  // Snowfall / rising embers around the cube. Behind the decor A/B door too,
+  // so ?props=0 still means "the bare world".
+  const weather = decor ? createWeather(scene, !!survival) : null;
   // How much cube is left to cast a wake, driven by applyMelt below. 1 in time
   // trial, where nothing ever melts.
   let cubeLeft = 1;
@@ -433,7 +438,7 @@ async function init() {
   // Dev-only free camera seam: lets tooling photograph any spot in the built
   // world (decor iteration) without driving there - render once, read pixels.
   if (import.meta.env.DEV) {
-    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE };
+    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples };
   }
 
   // Silver walls need something to reflect: bake the aurora sky and world into
@@ -1907,6 +1912,7 @@ async function init() {
     sfx.update(playerState);
     spray.update(player, playerState, paused ? 0 : delta);
     contrail.update(player, playerState.boost, playerState.isSliding, cubeLeft, paused ? 0 : delta);
+    weather?.update(player.position.x, player.position.y, player.position.z, paused ? 0 : delta);
     // The boost whoosh, keyed to the SAME gate the contrail is: mist and sound
     // both start when the slide hooks up (boost banked but still sideways shows
     // nothing yet). Sized to the boost left to spend plus the puff fade tail, and

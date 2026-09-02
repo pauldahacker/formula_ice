@@ -15,7 +15,10 @@ function noise3(x: number, y: number, z: number): number {
 // Bake a two-tone ramp + crystal relief into a geometry: color runs low->high
 // with height, vertices get nudged along their normal by the noise so flat
 // shading shows uneven facets instead of machine-perfect primitives.
-function bake(geo: THREE.BufferGeometry, low: number, high: number, jitter: number): void {
+// `curve` bends the height ramp: >1 keeps the low colour dominant and pushes
+// the high colour up into a cap (a rock is stone with snow ON TOP, not a
+// snowball - the linear ramp painted the whole boulder white, photographed).
+function bake(geo: THREE.BufferGeometry, low: number, high: number, jitter: number, curve = 1): void {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   geo.computeBoundingBox();
   const { min, max } = geo.boundingBox!;
@@ -33,7 +36,7 @@ function bake(geo: THREE.BufferGeometry, low: number, high: number, jitter: numb
     n.fromBufferAttribute(normal, i).multiplyScalar(bump * jitter);
     pos.setXYZ(i, v.x + n.x, v.y + n.y, v.z + n.z);
     // Height carries the ramp, noise breaks it up so faces vary either side.
-    const t = Math.min(1, Math.max(0, (v.y - min.y) / span + bump * 0.18));
+    const t = Math.pow(Math.min(1, Math.max(0, (v.y - min.y) / span + bump * 0.18)), curve);
     c.copy(lowC).lerp(highC, t);
     colors[i * 3] = c.r;
     colors[i * 3 + 1] = c.g;
@@ -79,6 +82,33 @@ export function buildCactus(): THREE.Mesh {
   // ember world's sunset light rather than read as lawn green.
   bake(geo, 0x2e5c38, 0x8fae62, 0.05);
   return new THREE.Mesh(geo, propMaterial(0.85, 0.4));
+}
+
+// A boulder cluster: one big faceted chunk shouldered by two smaller ones,
+// partially buried. The same shapes serve both worlds - dark blue-grey stone
+// ramping to a snowy white cap in trial, sun-baked red-brown rock in ember -
+// because the ground plane needs WEIGHT, not more thin vertical props.
+export function buildRock(snowy: boolean): THREE.Mesh {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const [r, x, z, sy, sx, rot] of [
+    [1.6, 0, 0, 0.7, 1.25, 0],
+    [0.9, 1.9, 0.5, 0.85, 1, 2.1],
+    [0.6, -1.4, 0.8, 0.9, 1.1, 4.4],
+  ] as const) {
+    const g = new THREE.DodecahedronGeometry(r, 0).toNonIndexed();
+    g.scale(sx, sy, 1);
+    g.rotateZ(0.16); // tilted strata - a level top read as a squashed box
+    g.rotateY(rot);
+    g.translate(x, r * sy * 0.5, z);
+    parts.push(g);
+  }
+  const geo = mergeGeometries(parts);
+  // Deep-dark stone (the ice world's bright sun lifts everything two stops -
+  // a mid-navy rendered light grey) with a dusting on the crown, curve 4.5.
+  if (snowy) bake(geo, 0x161f30, 0xb9c8d8, 0.3, 4.5);
+  else bake(geo, 0x2a1a15, 0x8a5940, 0.3, 2);
+  // env 0 like the trees: any sky-bake reflection washes dark stone pale.
+  return new THREE.Mesh(geo, propMaterial(0.95, 0));
 }
 
 // A dried-up dead tree for the ember world: bare tapered trunk with a few

@@ -4900,7 +4900,9 @@ body.survival-mode .track-name > .tn-sv {
   transition: transform 200ms ease-out;
 }
 
-.mode-switch.survival .mode-knob {
+/* Survival is the LEFT half and the resting position (it is the default mode);
+   the knob travels right for Time Trial. */
+.mode-switch:not(.survival) .mode-knob {
   transform: translateX(100%);
 }
 
