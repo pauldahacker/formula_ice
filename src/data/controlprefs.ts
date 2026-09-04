@@ -19,25 +19,25 @@ function write(key: string, on: boolean): void {
 
 export const autoAccelPref = { get: () => read(AUTO_ACCEL_KEY), set: (on: boolean) => write(AUTO_ACCEL_KEY, on) };
 
-// Whether this player has ever drifted, on any track, in any session. The hint
-// is for someone who has not found the control; once they have, replaying it is
-// noise over the road. Persisted, so Monday's lesson is not repeated on Tuesday.
+// Trial restart spot (settings toggle): the line (default) or rolling start.
+const ROLLING_START_KEY = 'webcube.rollingStart';
+export const rollingStartPref = { get: () => read(ROLLING_START_KEY), set: (on: boolean) => write(ROLLING_START_KEY, on) };
+
+// Whether this player has ever drifted, anywhere. The hint is for someone who
+// has not found the control; persisted, so Monday's lesson skips Tuesday.
 const DRIFTED_KEY = 'webcube.hasDrifted';
 
 export const hasDriftedPref = { get: () => read(DRIFTED_KEY), set: (on: boolean) => write(DRIFTED_KEY, on) };
 
-// ...and once more for survival, a different lesson. In time trial drift makes
-// you faster and a player who never finds it still finishes laps; in survival it
-// is how you reach a flake parked against the wall, so not finding it is how a
-// run ends. Separate, so a veteran is still told once on their first survival
-// run - and never again.
+// ...and once more for survival, a different lesson: there drift is how you
+// reach a flake parked against the wall, so not finding it is how a run ends.
+// Separate, so a veteran is still told once on their first survival run.
 const DRIFTED_SURVIVAL_KEY = 'webcube.hasDriftedSurvival';
 
 export const hasDriftedSurvivalPref = { get: () => read(DRIFTED_SURVIVAL_KEY), set: (on: boolean) => write(DRIFTED_SURVIVAL_KEY, on) };
 
-// Same discipline for pause, where the full board, the rival picker and the way
-// to another track all live - a player who never finds it finds none of them.
-// A convenience rather than a mechanic, so it waits, then never asks twice.
+// Same discipline for pause, where the board, rival picker and track switch
+// live - a convenience rather than a mechanic, so it waits, never asks twice.
 const PAUSED_KEY = 'webcube.hasPaused';
 
 export const hasPausedPref = { get: () => read(PAUSED_KEY), set: (on: boolean) => write(PAUSED_KEY, on) };

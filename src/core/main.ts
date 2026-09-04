@@ -19,7 +19,7 @@ import type { MeltVisual } from '../render/melt';
 import { hideLoading, showLoadFailure, webglAvailable } from './loading';
 import '../style.css';
 import { moveInput, resetAutoDrive } from '../input/input';
-import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, medalShownPref, visitHintsFired } from '../data/controlprefs';
+import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, keyBindingsPref, medalShownPref, rollingStartPref, visitHintsFired } from '../data/controlprefs';
 import type { GhostRecording } from '../render/ghost';
 import { loadRecord, saveRecord } from '../data/records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from '../net/leaderboard';
@@ -344,7 +344,6 @@ async function init() {
   const settings = createSettings({ onMusicMuted: applyMute, onSfxMuted: applyMute });
   const topBar = createTopBar({
     onPause: () => togglePause(),
-    onRestart: () => restartRace(),
     onSettings: () => settings.open(),
     onHome: () => {
       cgGameplayStop();
@@ -438,7 +437,7 @@ async function init() {
   // Dev-only free camera seam: lets tooling photograph any spot in the built
   // world (decor iteration) without driving there - render once, read pixels.
   if (import.meta.env.DEV) {
-    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples };
+    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples, moveInput, playerState };
   }
 
   // Silver walls need something to reflect: bake the aurora sky and world into
@@ -548,7 +547,41 @@ async function init() {
   // nothing on the retry path goes through togglePause to undo that. Without
   // the restart below, CrazyGames (and our own active_ms) measured only the
   // first run of every session, and engine SFX stayed dead from run two on.
+  // How far behind the line a rolling restart drops the cube: enough road to
+  // be at FULL speed and settled well before the gate. Grown twice on Paul's
+  // call (50 then 120 were both too short for a best start).
+  const ROLLBACK_M = 180;
+  // True from a rolling restart's first input until the cube crosses the line:
+  // the run-up. The clock, ghosts and recorder all wait for the crossing.
+  let rollingPending = false;
+
+  // The spawn ~ROLLBACK_M before the gate, facing along the road. Walked back
+  // through the samples of the path that ARRIVES at the start node - on forked
+  // maps the samples array is not spatially contiguous across paths, so a
+  // plain index walk from the gate could jump to an unrelated branch.
+  function rollingSpawn(): { x: number; z: number; rotation: number } {
+    const track = mapSystem.builtTrack;
+    const samples = track.samples;
+    const startNode = track.paths[0].from;
+    const incoming = track.paths.find((p) => p.to === startNode);
+    let i = incoming ? incoming.end : samples.length - 1;
+    const stop = incoming ? incoming.start : 0;
+    let travelled = 0;
+    while (i > stop && travelled < ROLLBACK_M) {
+      travelled += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].z - samples[i - 1].z);
+      i--;
+    }
+    const s = samples[i];
+    // Facing along the tangent: player forward is (-sin h, -cos h), so the
+    // heading that drives INTO the tangent is atan2 of its negation.
+    return { x: s.x, z: s.z, rotation: Math.atan2(-s.tangent.x, -s.tangent.z) };
+  }
+
   function restartRace() {
+    // Where the restart puts the cube is the player's stored choice (the
+    // settings "Restart from" toggle), never a per-press question. Survival
+    // always stands: melt runs from the gun, and a run-up is ice thrown away.
+    const rolling = !survival && rollingStartPref.get();
     survival?.reset();
     // A new run has earned nothing yet - and the medal it wins is what the end
     // screen celebrates, so a stale one here would replay the last run's cube.
@@ -570,7 +603,11 @@ async function init() {
     applyMelt(0);
     snowflakes?.reset();
     survivalHud?.hide();
-    resetPlayer(player, playerState, mapData.start, camera);
+    // A rolling restart parks the cube ~ROLLBACK_M before the line instead:
+    // the run-up builds speed, and the clock starts at the crossing (the
+    // gateCross branch in the loop). Trial only - callers guard it.
+    rollingPending = rolling;
+    resetPlayer(player, playerState, rolling ? rollingSpawn() : mapData.start, camera);
     mapSystem.reset();
     settleCube();
     effects.reset();
@@ -609,15 +646,12 @@ async function init() {
     showPreRaceBoard();
   }
 
-  const ui = createUI(restartRace, () => togglePause(false), () => {
-    // Same pair as the top bar's home icon: play has stopped before the
-    // navigation takes the page.
-    cgGameplayStop();
-    goHome();
-  });
+  const ui = createUI(restartRace, () => togglePause(false));
   // Dev-only handle on the UI, so callout and hint timing can be driven from the
   // console without completing a lap. Tree-shaken out of the published build.
   if (import.meta.env.DEV) (window as unknown as { __ui?: typeof ui }).__ui = ui;
+  // The pause panel names the map it is about - survival's names differ.
+  ui.setPauseTrack(survival ? track.survivalName ?? track.name : track.name);
 
   // The pause panel's way on to the next track. Tagged with where it goes, so
   // "did the nudge work?" is a query rather than a guess.
@@ -1313,13 +1347,22 @@ async function init() {
       const owed = unshownMedal();
       if (owed) {
         markMedalShown(owed);
-        // Skippable from the first frame here, unlike the in-race win. The player
-        // pressed pause: they have asked for the panel, and holding it back while
-        // an animation finishes is the game ignoring an explicit request. In-race
-        // the delay earns its keep - a thumb still resting on the screen from the
-        // lap just finished would otherwise cut the celebration before it read.
-        ui.celebrateTrainerWin(owed, sessionClimb(), { skipAfterMs: 0 }, () => openPauseForWin());
-        return;
+        // SURVIVAL ONLY. In time trial every medal above bronze belongs to a
+        // player who has already beaten Professor Ice - the win itself has its
+        // own immediate celebration at the unlock - and replaying the full
+        // animation at them on pause was a forced screen a graduate never asked
+        // for (Paul's call). The panel below still paints the new tier on the
+        // medal row, which is acknowledgment enough the second time around.
+        if (survival) {
+          // Skippable from the first frame here, unlike the in-race win. The
+          // player pressed pause: they have asked for the panel, and holding it
+          // back while an animation finishes is the game ignoring an explicit
+          // request. In-race the delay earns its keep - a thumb still resting
+          // on the screen from the lap just finished would otherwise cut the
+          // celebration before it read.
+          ui.celebrateTrainerWin(owed, sessionClimb(), { skipAfterMs: 0 }, () => openPauseForWin());
+          return;
+        }
       }
       ui.showPause();
       paintPauseMedals();
@@ -1361,6 +1404,18 @@ async function init() {
     if (e.code === 'KeyP' && !e.repeat) {
       e.preventDefault();
       togglePause();
+    }
+    // R restarts, mid-lap included (Paul): a botched lap ends at the keyboard,
+    // not through the pause panel. Skipped while settings is open (a key over
+    // a panel must not restart the race behind it) and when the player has
+    // rebound R as a driving key - steering must never also be restarting.
+    // The rebind capture itself never reaches here (capture + stopPropagation).
+    if (
+      e.code === 'KeyR' && !e.repeat && !settings.isOpen() &&
+      !Object.values(keyBindingsPref.get()).includes('KeyR')
+    ) {
+      e.preventDefault();
+      restartRace();
     }
     if (e.code === 'Space') e.preventDefault();
     // Debug: press L to log where the cube is, in both world and track terms.
@@ -1669,7 +1724,26 @@ async function init() {
           // One ghost frame per physics step, including the finishing one -
           // playback indexed by lapStep stays locked to the lap clock.
           ghostRecorder.capture(playerState);
-          lapStep++;
+          // Held at zero through a rolling run-up, so the ghosts wait AT the
+          // line rather than racing a player who has not reached it yet.
+          if (!rollingPending) lapStep++;
+          // Rolling restart's run-up: the cube starts ~ROLLBACK_M behind the
+          // line, and the clock, the ghosts and the recorder all start at the
+          // LINE, not at the throttle. The crossing is read raw (gateCross) -
+          // lapFinish stays silent here by design, since no sectors have been
+          // driven, which is also what stops the run-up booking a phantom lap.
+          if (rollingPending) {
+            const t = mapSystem.gateCross(
+              playerState.prevX, playerState.prevY, playerState.prevZ,
+              playerState.x, playerState.y, playerState.z
+            );
+            if (t !== null) {
+              rollingPending = false;
+              elapsedMs = (1 - t) * PHYSICS_TIMESTEP * 1000;
+              ghostRecorder.reset();
+              world.flashStartLine(true);
+            }
+          }
           const crossed =
             playerState.lastTrackQuery === null
               ? null
@@ -1899,8 +1973,9 @@ async function init() {
           }
         }
         // Survival's readout is distance and lives in its own HUD; the lap clock
-        // is hidden by CSS in that mode rather than being repurposed.
-        if (!survival) ui.setTime(elapsedMs);
+        // is hidden by CSS in that mode rather than being repurposed. A rolling
+        // run-up reads zero: the clock starts at the line.
+        if (!survival) ui.setTime(rollingPending ? 0 : elapsedMs);
       }
       ui.setSpeed(Math.hypot(playerState.vx, playerState.vz));
     }

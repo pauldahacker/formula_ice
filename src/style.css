@@ -1228,6 +1228,16 @@ body.is-paused .pause {
   margin: 0;
 }
 
+/* The map's name, quietly above the big state word - which track this pause
+   (and its board) is about. Tucked toward the heading against the column gap. */
+.pause .pause-track {
+  font-family: 'Rubik Dirt', system-ui, sans-serif;
+  font-size: clamp(14px, 2.6vh, 18px);
+  letter-spacing: 1px;
+  color: rgba(255, 255, 255, 0.75);
+  margin: 0 0 -10px;
+}
+
 .result button {
   font-size: 18px;
   padding: 10px 24px;
@@ -1443,23 +1453,15 @@ body.is-paused .minimap {
   display: grid;
   /* THREE columns for two things. The middle one holds the strip and the board;
      the third holds the tile; the first is empty and exists only to be the same
-     width as the third.
-     Without that mirror the grid centres board-plus-tile as one block, which
-     pushes the board off the panel's centre line - measured, 90px left of it -
-     while the name field and the Continue button stay centred on the screen. The
-     panel then has two axes and reads as though the pieces belong to different
-     layouts. The empty column buys the symmetry back: the board sits on the same
-     centre as everything above and below it, and the tile hangs off its side.
-     minmax lets the mirror collapse first on a window too narrow to afford it,
-     which degrades to a slightly off-centre board rather than an overflow. */
+     width as the third - without the mirror the grid centres board-plus-tile as
+     one block and shoves the board off the panel's centre line. minmax lets the
+     mirror collapse first on a window too narrow to afford it. */
   grid-template-columns: minmax(0, var(--pause-tile-w)) auto var(--pause-tile-w);
   grid-template-rows: auto auto;
   justify-content: center;
   align-items: center;
-  /* Rows stay tight - that gap is the strip sitting on its board. The columns get
-     room to breathe: at 12px the tile looked stuck to the board's frame, like a
-     panel of it rather than the separate offer it is. The mirror column matches
-     whatever this is, so widening it costs symmetry nothing. */
+  /* Rows stay tight - that gap is the strip sitting on its board. The columns
+     breathe: at 12px the tile read as a panel of the board's frame. */
   row-gap: 12px;
   column-gap: 32px;
 }
@@ -1530,9 +1532,8 @@ body.is-paused .minimap {
   gap: 10px;
 }
 
-/* Same quiet family as the pause panel's exit (.pause-home below): square
-   corners, 3px border, pixel face, transparent. Sized by its label rather than
-   its 340px. Still a full 44px touch target: quiet, not fiddly. */
+/* Quiet exit family: square corners, 3px border, pixel face, transparent.
+   Sized by its label. Still a full 44px touch target: quiet, not fiddly. */
 .sv-home {
   min-width: 0;
   box-sizing: border-box;
@@ -1548,30 +1549,10 @@ body.is-paused .minimap {
   cursor: pointer;
 }
 
-/* The pause panel's exit. Continue's footprint - same width, square corners,
-   3px border, pixel font - so the pair reads as one button family, but with a
-   transparent face: home stays the quiet option under the loud action. */
-.pause-home {
-  display: block;
-  margin: 0 auto;
-  width: min(340px, 86vw);
-  box-sizing: border-box;
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 3px solid rgba(255, 255, 255, 0.22);
-  border-radius: 0;
-  background: transparent;
-  color: var(--dim, #9fb6cc);
-  font-family: 'Stalinist One', system-ui, sans-serif;
-  font-size: 13px;
-  image-rendering: pixelated;
-  cursor: pointer;
-}
+
 
 .sv-home:hover,
-.sv-home:focus-visible,
-.pause-home:hover,
-.pause-home:focus-visible {
+.sv-home:focus-visible {
   color: #fff;
   border-color: rgba(255, 255, 255, 0.45);
 }
@@ -1670,19 +1651,13 @@ body.is-paused .minimap {
    them to recognise a name they have never seen was never going to move that.
    The tile draws the circuit, so the offer shows what you would be driving. */
 .pause-next-track {
-  /* Third column, board's row: the row is what centres it on the standings rather
-     than on the strip-and-standings block, which sits ~20px higher. */
+  /* Third column, board's row: the row is what centres it on the standings
+     rather than on the strip-and-standings block, which sits ~20px higher. */
   grid-column: 3;
   grid-row: 2;
-  /* Fixed rather than flexible: the tile is square, so any width the grid talked
-     it into would be a height too, and height is the scarce thing in this panel.
-     Close to the width a landing-page tile gets at three columns, which is the
-     size the thumbnail and the medal strip inside it were drawn for. */
+  /* Fixed rather than flexible: the tile is square, so any width the grid
+     talked it into would be a height too, and height is the scarce thing here. */
   width: var(--pause-tile-w);
-  /* Caption above the tile. 6px read as the label being part of the tile's frame
-     rather than a heading for it - measured, it sat closer to the tile than the
-     tile's own border is thick. The landscape block below puts it back to 6, where
-     height is scarce enough that 4px is worth more than the distinction. */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1690,13 +1665,8 @@ body.is-paused .minimap {
 }
 
 /* Says what the tile is for. Plain white text, deliberately not an ice-button
-   label or a plate: it is a heading for the thing underneath, and anything with
-   a frame would read as a second control stacked on the first. */
+   label: anything with a frame would read as a second control on the first. */
 .pause-next-label {
-  /* Scaled rather than fixed, and by the smaller of the two axes: it captions a
-     tile whose own width follows the viewport, so a fixed size read as a footnote
-     on a desktop and crowded the tile on a phone. Floored at 13px, which is the
-     smallest this face stays legible over a moving background. */
   font-size: clamp(13px, min(2vh, 3.6vw), 18px);
   letter-spacing: 0.06em;
   color: #fff;
@@ -1748,18 +1718,13 @@ body.is-paused .minimap {
   .pause-next-track {
     grid-column: 1;
     grid-row: 3;
-    /* The column is as wide as the board, and the tile is a fixed width, so
-       without this it sits against the board's left edge instead of under it. */
+    /* The column is as wide as the board and the tile a fixed width - centre
+       it under the board rather than against its left edge. */
     justify-self: center;
-    /* Stacked, the tile inherits the 12px row-gap that was written for the strip
-       sitting ON its board - deliberately tight, and wrong for this, which is a
-       separate offer rather than a header. Measured at 375x812 it left 10px
-       between the tile and Continue while 212px of panel went unused below them,
-       so the crowding was never a shortage of room. Margin rather than a bigger
-       row-gap: the gap is shared with the strip, which should stay tight. */
     margin: 10px 0 4px;
   }
 }
+
 
 .pause-name-input:focus {
   outline: none;
@@ -4047,13 +4012,6 @@ body.survival-mode .track-name > .tn-sv {
     gap: 6px;
   }
 
-  /* The two places the tile was given room to breathe are both portrait-and-up
-     decisions. Here every pixel of height is one the Continue button needs to
-     stay above the fold, which is the fault this layout was rebuilt to fix. */
-  .pause-next-track {
-    gap: 6px;
-    margin: 0;
-  }
 
   /* The touch layout reserves 56pt at the top so the column clears the four
      top-bar buttons. In landscape it does not have to: those buttons are a

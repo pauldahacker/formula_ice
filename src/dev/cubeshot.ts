@@ -290,20 +290,99 @@ export function renderCubeShot(params: URLSearchParams): void {
   scene.add(light);
 
   const cube = createPlayerObject();
+  // Back onto layer 0: cube.ts moves the player onto CUBE_LAYER for its own
+  // lighting rig, and a camera that never enables it photographs no cube.
+  cube.traverse((o) => o.layers.set(0));
   const body = cube.userData.body as THREE.Mesh;
   body.rotation.set((pitch * Math.PI) / 180, (yaw * Math.PI) / 180, (roll * Math.PI) / 180);
-  // Cover-only ice look: glassier and shinier than in-game (cubeO 0..1).
+  // Cover-only ice look, the original: frosted matte shell that earns its
+  // contrast from a darker background (cubeO/cubeR/cubeE/cubeC as before).
   const shell = body.material as THREE.MeshStandardMaterial;
   shell.opacity = Number(params.get('cubeO') ?? 0.9);
-  // Frost, not chrome. A low roughness gives a hard specular edge that wins any
-  // contrast fight and looks like polished plastic - ice scatters light, so it
-  // stays matte and earns its contrast from a DARKER BACKGROUND instead.
-  //   cubeR=0.95  frosted (in-game value) .. 0.4 glassy
-  //   cubeE=2.2   how much of the aurora it reflects
-  //   cubeC=      tint hex, no '#'; the baked crystal blues multiply through it
   shell.roughness = Number(params.get('cubeR') ?? 0.9);
   shell.envMapIntensity = Number(params.get('cubeE') ?? 2.2);
   if (params.get('cubeC')) shell.color = new THREE.Color(`#${params.get('cubeC')}`);
+  // frozen=1 (default) lays a FROST SKIN over that same cube: a procedural
+  // rime texture on a shell a hair larger than the body. SURFACE frost only -
+  // internal cracks/bubbles/glints and a glassy shell were tried and vetoed
+  // (Paul: revert to the previous cube, frost the surface instead).
+  //   frostA=0.85  overall frost strength
+  if (params.get('frozen') !== '0') {
+    let seed = 41;
+    const rand = () => {
+      seed = (seed ^ (seed << 13)) >>> 0;
+      seed = (seed ^ (seed >>> 17)) >>> 0;
+      seed = (seed ^ (seed << 5)) >>> 0;
+      return seed / 4294967296;
+    };
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const fx = c.getContext('2d')!;
+    fx.fillStyle = '#000';
+    fx.fillRect(0, 0, 512, 512);
+    // Rime creeping in from the face edges (the canvas border), heaviest at
+    // the corners and clearing toward the middle - how frost takes a surface.
+    for (let i = 0; i < 150; i++) {
+      const edge = Math.floor(rand() * 4);
+      const along = rand() * 512;
+      const depth = Math.pow(rand(), 2.2) * 185; // hugs the border
+      const [x, y] = edge === 0 ? [along, depth] : edge === 1 ? [along, 512 - depth]
+        : edge === 2 ? [depth, along] : [512 - depth, along];
+      const r = 18 + rand() * 60;
+      const g = fx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.35 + rand() * 0.42})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      fx.fillStyle = g;
+      fx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    // Loose mid-face patches, thinner than the rime - frost is never tidy.
+    for (let i = 0; i < 45; i++) {
+      const x = rand() * 512, y = rand() * 512;
+      const r = 20 + rand() * 50;
+      const g = fx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.12 + rand() * 0.2})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      fx.fillStyle = g;
+      fx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    // Feathery crystal streaks growing inward off the rime.
+    fx.lineCap = 'round';
+    for (let i = 0; i < 90; i++) {
+      const x = rand() * 512, y = rand() * 512;
+      const toC = Math.atan2(256 - y, 256 - x) + (rand() - 0.5) * 1.2;
+      const len = 18 + rand() * 55;
+      const grad = fx.createLinearGradient(x, y, x + Math.cos(toC) * len, y + Math.sin(toC) * len);
+      grad.addColorStop(0, `rgba(255,255,255,${0.16 + rand() * 0.24})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      fx.strokeStyle = grad;
+      fx.lineWidth = 1 + rand() * 2.2;
+      fx.beginPath();
+      fx.moveTo(x, y);
+      fx.lineTo(x + Math.cos(toC) * len, y + Math.sin(toC) * len);
+      fx.stroke();
+    }
+    // Ice-dust speckle, everywhere but thin - the sparkle in low sun.
+    for (let i = 0; i < 500; i++) {
+      fx.fillStyle = `rgba(255,255,255,${0.15 + rand() * 0.5})`;
+      const s2 = rand() < 0.85 ? 1 : 2;
+      fx.fillRect(rand() * 512, rand() * 512, s2, s2);
+    }
+    const frost = new THREE.Mesh(
+      body.geometry,
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        alphaMap: new THREE.CanvasTexture(c),
+        transparent: true,
+        opacity: Number(params.get('frostA') ?? 0.95),
+        roughness: 1,
+        metalness: 0,
+        envMapIntensity: 0.5,
+        depthWrite: false,
+      })
+    );
+    frost.scale.setScalar(1.006); // a skin ON the ice, never z-fighting it
+    body.add(frost);
+  }
   scene.add(cube);
 
   // Frame the cube to fill the shorter side of the image.
@@ -589,7 +668,7 @@ export function renderCubeShot(params: URLSearchParams): void {
   drawComposite();
   // The display font loads async - redraw once it's ready.
   if (titleText) {
-    const fontUrl = new URL('./assets/fonts/rubik-maps-latin.woff2', import.meta.url).href;
+    const fontUrl = new URL('../assets/fonts/rubik-maps-latin.woff2', import.meta.url).href;
     const face = new FontFace('Rubik Maps', `url(${fontUrl})`);
     face
       .load()

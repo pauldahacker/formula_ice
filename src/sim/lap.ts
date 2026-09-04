@@ -55,6 +55,11 @@ export type LapValidator = {
     y: number,
     z: number
   ): number | null;
+  // The same plane test WITHOUT the armed/sector gate: did this step cross the
+  // start line forward, valid lap or not. A rolling start spawns behind the
+  // line, and the clock has to start at this crossing - which check() cannot
+  // report, because no sectors have been driven yet.
+  gateCross(px: number, py: number, pz: number, x: number, y: number, z: number): number | null;
   reset(): void;
   // The sample the gate plane stands on - the shared origin for anything that
   // measures distance around the lap.
@@ -179,6 +184,9 @@ export function createLapValidator(
       if (t === null) return null;
       armed = !closedLoop;
       return t;
+    },
+    gateCross(px, py, pz, x, y, z) {
+      return crossingFraction(px, py, pz, x, y, z);
     },
     reset() {
       nextCheckpoint = 1;

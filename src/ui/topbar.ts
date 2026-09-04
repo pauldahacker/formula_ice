@@ -1,15 +1,15 @@
-// The in-game corner controls: pause always visible, with restart, settings and
-// home sliding out only while paused.
-import { iconPause, iconRestart, iconHome, iconSettings } from './icons';
+// The in-game corner controls: pause always visible, settings and home
+// sliding out only while paused.
+import { iconPause, iconSettings, iconHome } from './icons';
 
-// In-game top-left controls. While driving only the pause button is up; pausing
-// slides out the rest (restart, settings, home) so a lap is never framed by a
-// row of icons. The mutes live in the settings panel now - paused, the choice is
-// between three actions, not five toggles. Returns a handle so the pause KEYS
-// (Esc / P) can keep the icon in sync.
+// In-game top-left controls. While driving only the pause button is up;
+// pausing slides out settings and home. The restart icon stays GONE - the
+// panel's labelled Restart owns that job - but home came BACK after a spell
+// as a panel tile: flanking Continue with square tiles read worse than the
+// plain corner glyph (Paul, tried and reverted). Returns a handle so the
+// pause KEYS (Esc / P) can keep the icon in sync.
 export type TopBarHandlers = {
   onPause: () => void;
-  onRestart: () => void;
   onSettings: () => void;
   onHome: () => void;
 };
@@ -41,13 +41,11 @@ export function createTopBar(h: TopBarHandlers): TopBar {
   // wrapper so the whole set slides as a single object rather than four.
   const extra = document.createElement('div');
   extra.className = 'top-bar-extra';
-  const restartBtn = makeButton('ice-btn pause-btn', iconRestart, h.onRestart);
-  restartBtn.setAttribute('aria-label', 'Restart');
   const settingsBtn = makeButton('ice-btn pause-btn', iconSettings, h.onSettings);
   settingsBtn.setAttribute('aria-label', 'Settings');
   const homeBtn = makeButton('ice-btn pause-btn', iconHome, h.onHome);
   homeBtn.setAttribute('aria-label', 'Back to track select');
-  extra.append(restartBtn, settingsBtn, homeBtn);
+  extra.append(settingsBtn, homeBtn);
   extra.inert = true; // starts collapsed, so keep it out of the tab order
   bar.append(pauseBtn, extra);
   document.body.appendChild(bar);

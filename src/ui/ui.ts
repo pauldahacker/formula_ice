@@ -10,8 +10,8 @@ import { submitName } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from '../net/identity';
 import { playSound, playSoundFor } from '../audio/oneshots';
+import { iconArrowRight, iconArrowUp, iconPlay, iconRestart } from './icons';
 import { createTrackTile } from './menu';
-import { iconArrowRight, iconArrowUp, iconPlay } from './icons';
 import { createRowWindow, VISIBLE_ROWS } from './rowwindow';
 import type { RowWindow } from './rowwindow';
 import type { TrackDef } from '../data/tracks';
@@ -75,6 +75,8 @@ export type GameUI = {
   // Nothing else in the panel changes - see the note on the implementation.
   spotlightBoard(on: boolean): void;
   showPause(): void;
+  /** Names the map above the Paused heading - mode-aware, from main. */
+  setPauseTrack(name: string): void;
   hidePause(): void;
   // `locked` greys the field the same way the pre-race board does, for a player
   // who hasn't finished a lap yet.
@@ -168,7 +170,8 @@ export type GameUI = {
 // lint-exempt:fn One closure over 106 locals; the pause panel alone reads 69 of
 // them. See the block at the top of this file for the measurement and for the
 // seam to cut on first if it is ever redesigned.
-export function createUI(onRestart: () => void, onTogglePause: () => void, onHome: () => void): GameUI {
+// No onHome: leaving lives on the top bar's slide-out, not in this panel.
+export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
 
@@ -575,8 +578,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   }
 
   // Is a lap's own message on screen, or about to be? Touch has the queue to ask;
-  // desktop overlaps rows, so it asks the clear-time instead.
+  // desktop overlaps rows, so it asks the clear-time instead. The sticky chase
+  // line counts on both: it lives outside the scheduler, and a lesson that could
+  // not see it printed the drift plate straight over "grab the snowflakes to
+  // refreeze" (Paul). armHint re-checks, so the lesson lands after the grab.
   function calloutsBusy(): boolean {
+    if (stickyUp) return true;
     return isTouch ? calloutShowing !== null || calloutQueue.length > 0 : calloutsClearAt > Date.now();
   }
 
@@ -753,7 +760,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   const restartBtn = document.createElement('button');
   restartBtn.className = 'ice-btn';
   restartBtn.textContent = 'Restart';
-  restartBtn.addEventListener('click', onRestart);
+  restartBtn.addEventListener('click', () => onRestart()); // no click-event leaking into the rolling flag
   resultEl.appendChild(restartBtn);
 
   root.appendChild(resultEl);
@@ -801,6 +808,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   const pauseEl = document.createElement('div');
   pauseEl.className = 'pause hidden';
 
+  // Which track this pause belongs to, above the state word (Paul): the panel
+  // is where players compare times and pick rivals, and none of that means
+  // anything without knowing which map it is about. Filled by setPauseTrack.
+  const pauseTrackEl = document.createElement('p');
+  pauseTrackEl.className = 'pause-track hidden';
+  pauseEl.appendChild(pauseTrackEl);
   const pauseText = document.createElement('p');
   pauseText.textContent = 'Paused';
   pauseEl.appendChild(pauseText);
@@ -1033,6 +1046,21 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   // does the job the controls plate can't, since the plate is long gone by the
   // time anyone first pauses. No key named on touch: there is no P there, and
   // the top bar carries the button.
+  // Restart over Continue, plain stacked buttons. Flanking them with square
+  // home/next-track tiles was tried and reverted (Paul): home went back to
+  // the corner slide-out and the next-track tile back beside the board.
+  // Mid-run retry, both modes: a botched lap should cost seconds, not a trip
+  // to the menu. Whether it restarts at the line or rolling is the settings
+  // toggle; survival always stands.
+  const pauseRestartBtn = document.createElement('button');
+  pauseRestartBtn.className = 'ice-btn pause-continue';
+  // Names its key like Continue names P; touch has no R to name.
+  pauseRestartBtn.innerHTML = `${iconRestart}<span>${isTouch ? 'Restart' : 'Restart (R)'}</span>`;
+  pauseRestartBtn.addEventListener('click', () => {
+    pauseRestartBtn.blur();
+    onRestart();
+  });
+  pauseEl.appendChild(pauseRestartBtn);
   const continueBtn = document.createElement('button');
   continueBtn.className = 'ice-btn pause-continue';
   // The play glyph in front of the label, matching the top bar's resume button -
@@ -1047,21 +1075,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   });
   pauseEl.appendChild(continueBtn);
 
-  // The way out entirely, under the way back in. The top bar's slide-out already
-  // carries a home icon, but it is a 52px glyph back in the corner - the same
-  // reason the panel grew its own Continue applies to leaving. Same footprint as
-  // Continue but a transparent face (.pause-home): the loud action on this panel
-  // is Continue, and home must not compete with it.
-  const homeBtn = document.createElement('button');
-  homeBtn.className = 'pause-home';
-  homeBtn.textContent = 'Back to menu';
-  homeBtn.addEventListener('click', onHome);
-  pauseEl.appendChild(homeBtn);
-
-  // Filled by setNextTrack with a real track tile - the same one the landing page
-  // builds (createTrackTile), so the map, the name, your best and the medals all
-  // read exactly as they do there. Held in a slot of its own so the tile can be
-  // swapped without disturbing the board it sits beside.
+  // Filled by setNextTrack with a real track tile - the same one the landing
+  // page builds (createTrackTile), so the map, name, best and medals all read
+  // exactly as they do there. Beside the board (a spell on the actions row was
+  // reverted), in a slot of its own so the tile can be swapped freely.
   const nextTrackSlot = document.createElement('div');
   nextTrackSlot.className = 'pause-next-track hidden';
   pauseMiddle.appendChild(nextTrackSlot);
@@ -1188,6 +1205,9 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
   // the same question with calloutShowing/calloutQueue.
   let calloutsClearAt = 0;
   let calloutUpTimer = 0;
+  // The open-ended chase line ("grab the snowflakes...") is up. Its own flag
+  // because it has no clear-time: it clears when the player grabs a flake.
+  let stickyUp = false;
 
   // Desktop has no queue to hang the "a message is up" flag off, so it is derived
   // from the latest clear-time instead. The plate reads this to get out of the way.
@@ -1196,7 +1216,9 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
     calloutsTookOver();
     clearTimeout(calloutUpTimer);
     calloutUpTimer = window.setTimeout(
-      () => document.body.classList.remove('callout-up'),
+      // The sticky line holds the class past any flash's clear-time: it is
+      // still on screen, and the plate yielding to it is the whole point.
+      () => { if (!stickyUp) document.body.classList.remove('callout-up'); },
       Math.max(0, calloutsClearAt - Date.now())
     );
   }
@@ -1526,6 +1548,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
       // Placed after a frame: the panel has only just been shown, and a row's
       // position is not real until it has been laid out.
       pointerTimer = window.setTimeout(() => aimPointer(), 60);
+    },
+    setPauseTrack(name: string) {
+      pauseTrackEl.textContent = name;
+      pauseTrackEl.classList.toggle('hidden', name === '');
     },
     showPause() {
       pauseEl.classList.remove('hidden');
@@ -1866,24 +1892,28 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
       flashCallout(chaseEl, isTouch ? 2800 : 3500);
     },
     stickyChase(text: string, kind: 'rival' | 'own') {
-      // OUTSIDE the callout scheduler, deliberately. This line stays up until
-      // the player does the thing it asks (dismissChase fires on the first
-      // flake collected), and registering an open-ended dwell would jam the
-      // touch queue and hold calloutsBusy() true for minutes - blocking the
-      // drift lesson behind a sentence that is waiting on the player. Shown
-      // directly instead: the column stacks siblings, so the queued messages
-      // land under it rather than fighting it, and the scheduler never learns
-      // it exists. The one cost is that body.callout-up is not set, so the
-      // controls plate does not yield - acceptable, because the plate's own
-      // lesson is being read at the same moment and the line outlives it.
+      // OUTSIDE the callout scheduler, deliberately: an open-ended dwell would
+      // jam the touch queue. Shown directly - the column stacks siblings, so
+      // queued messages land under it. But it is NOT invisible to the hint
+      // machine any more: letting lessons coexist with it was tried and the
+      // drift plate printed straight over this line (Paul). stickyUp makes
+      // calloutsBusy() hold every lesson until the grab dismisses this, and
+      // callout-up makes the plate yield meanwhile; calloutsTookOver pulls a
+      // lesson already up (touch arms drift at delay 0) and re-queues it.
       chaseEl.textContent = text;
       chaseEl.className = `chase-hint ${kind} show`;
+      stickyUp = true;
+      document.body.classList.add('callout-up');
+      calloutsTookOver();
     },
     dismissChase() {
       // Covers both lives of the element: dropCallout clears a queued or
       // showing flash, the class strip clears a sticky one.
       dropCallout(chaseEl);
       chaseEl.classList.remove('show');
+      stickyUp = false;
+      // The class stays if a flash callout still owns the window.
+      if (calloutsClearAt <= Date.now()) document.body.classList.remove('callout-up');
     },
     setSpeed(unitsPerSecond: number) {
       const frac = Math.min(Math.max(unitsPerSecond / MAX_SPEED, 0), 1);
@@ -1891,15 +1921,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void, onHom
       speedValue.textContent = `${Math.round(unitsPerSecond)}`;
     },
     setNextTrack(track: TrackDef, onGo: () => void) {
-      // The landing page's own tile, not a button with the track's name on it: it
-      // draws the circuit, so the offer shows what you would be driving instead of
-      // asking you to recognise a name. onGo rather than the tile's default
-      // navigation - main.ts logs the switch and stops gameplay first.
-      //
-      // Captioned, because the tile alone does not say what it is FOR. It carries
-      // a map, a name and a medal row exactly like the six on the landing page, so
-      // beside a leaderboard it reads as another piece of information about this
-      // track rather than as the way to a different one.
+      // The landing page's own tile, not a button with the track's name on it:
+      // it draws the circuit, so the offer shows what you would be driving
+      // instead of asking you to recognise a name. onGo rather than the tile's
+      // default navigation - main.ts logs the switch and stops gameplay first.
+      // Captioned, because the tile alone does not say what it is FOR: beside
+      // a leaderboard it reads as information about THIS track otherwise.
       const caption = document.createElement('span');
       caption.className = 'pause-next-label';
       caption.textContent = 'Next track';

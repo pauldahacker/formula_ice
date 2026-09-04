@@ -1,4 +1,5 @@
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
+import { rollingStartPref } from '../data/controlprefs';
 import { setSfxMuted } from '../audio/sfx';
 import { iconCancel, iconClose, iconComplete, iconSoundOff, iconSoundOn } from './icons';
 import { buildControlsSection } from './keybind';
@@ -120,6 +121,27 @@ export function createSettings(hooks: SettingsHooks): Settings {
     sfxMutedPref,
     hooks.onSfxMuted ?? setSfxMuted
   );
+
+  // Race section, every device: where a time-trial restart puts the cube.
+  // A labelled toggle, not two restart buttons - the pause panel keeps one
+  // Restart and this decides what it does (Paul). Survival ignores the pref.
+  {
+    const race = addSection('Race');
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const label = document.createElement('span');
+    label.textContent = 'Restart from';
+    const btn = document.createElement('button');
+    btn.className = 'ice-btn pause-btn key-btn';
+    const paint = () => (btn.textContent = rollingStartPref.get() ? 'Rolling start' : 'Start line');
+    btn.addEventListener('click', () => {
+      rollingStartPref.set(!rollingStartPref.get());
+      paint();
+    });
+    paint();
+    row.append(label, btn);
+    race.appendChild(row);
+  }
 
   // True while a key button is waiting for its next keypress, so Escape cancels
   // the binding instead of closing the whole panel.

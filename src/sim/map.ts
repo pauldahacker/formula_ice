@@ -65,6 +65,9 @@ export type MapSystem = {
     y: number,
     z: number
   ): number | null;
+  // Raw forward crossing of the start line, ungated by lap validity - the
+  // rolling-restart clock starts on this (see lap.ts gateCross).
+  gateCross(px: number, py: number, pz: number, x: number, y: number, z: number): number | null;
   reset(): void;
 };
 
@@ -122,6 +125,7 @@ export function createMapSystem(map: MapData): MapSystem {
     query,
     reattach,
     lapFinish: (q, px, py, pz, x, y, z) => lap.check(q.index, px, py, pz, x, y, z),
+    gateCross: (px, py, pz, x, y, z) => lap.gateCross(px, py, pz, x, y, z),
     reset() {
       hintIndex = 0;
       lap.reset();
