@@ -84,11 +84,23 @@ export const cgLoadingStart = () => call('loadingStart');
 export const cgLoadingStop = () => call('loadingStop');
 // Wrapped rather than called separately, so our own playtime clock can never
 // drift from the start/stop pairs CrazyGames is measuring.
+//
+// Balanced by construction: the SDK only ever hears TRANSITIONS. Several exits
+// stack a stop on a state that is already stopped - home or next-track from a
+// pause panel, or from the melted screen after freezeForWin - and a repeated
+// gameplayStop is a warning in the SDK console and a mark in their QA. Here it
+// is a no-op, and the first start of a page is the one CrazyGames' loader waits
+// for (main.ts), so nothing is lost by swallowing the duplicates.
+let gameplayOn = false;
 export const cgGameplayStart = () => {
+  if (gameplayOn) return;
+  gameplayOn = true;
   setGameplay(true);
   call('gameplayStart');
 };
 export const cgGameplayStop = () => {
+  if (!gameplayOn) return;
+  gameplayOn = false;
   setGameplay(false);
   call('gameplayStop');
 };
