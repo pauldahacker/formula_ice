@@ -14,10 +14,35 @@ export type MusicPlayer = {
 // Dev-only: drop audio files onto the page to audition them against gameplay.
 const ALLOW_AUDITION = false;
 
-export function createMusicPlayer(volume = 2.5): MusicPlayer {
+// The race track. Both modes play telio1 for now: a survival loop of its own
+// was tried (2026-09-07) and pulled before shipping because it sampled a
+// commercial recording. The plumbing stays for a licensed or original track:
+// a MusicTrack is a ready URL (a mode's mp3-only file cannot go through
+// audioUrl's opus/mp3 pair) plus an optional `gain` - a trim to the level the
+// chain below was tuned for, telio1's -21.3 dBFS RMS. Measure a new file with
+// a Web Audio RMS pass before setting it; the last candidate needed x0.60.
+export type MusicTrack = { name: string; url: string; gain?: number };
+export const TRIAL_TRACK: MusicTrack = { name: 'telio1', url: audioUrl('music/telio1') };
+
+// First and last instants of a buffer with any channel above the floor (0.003
+// is about -50 dBFS). Falls back to the whole buffer if it is somehow silent.
+function audibleSpan(buffer: AudioBuffer): [number, number] {
+  const FLOOR = 0.003;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+  const loud = (i: number) => channels.some((d) => Math.abs(d[i]) > FLOOR);
+  let start = 0;
+  let end = buffer.length;
+  while (start < end && !loud(start)) start++;
+  while (end > start && !loud(end - 1)) end--;
+  if (end - start < buffer.sampleRate) return [0, buffer.duration];
+  return [start / buffer.sampleRate, end / buffer.sampleRate];
+}
+
+export function createMusicPlayer(track: MusicTrack = TRIAL_TRACK, volume = 2.5): MusicPlayer {
   const ctx = new AudioContext();
+  const level = volume * (track.gain ?? 1);
   const gain = ctx.createGain();
-  gain.gain.value = volume;
+  gain.gain.value = level;
   gain.connect(ctx.destination);
 
   // The track peaks at -0.13 dBFS but averages -21 dBFS, so raw gain clipped the
@@ -68,6 +93,15 @@ export function createMusicPlayer(volume = 2.5): MusicPlayer {
     source.buffer = buffer;
     // A lone track loops on itself (gapless); a real playlist advances instead.
     source.loop = playlist.length === 1;
+    // Loop the AUDIBLE span, not the file: mp3 encoders pad both ends with
+    // silence (icetango decodes with a silent tail), and looping file-end to
+    // file-start puts that padding into every pass as a dropout at the seam.
+    // Trim to the first and last samples above a -50 dBFS floor.
+    if (source.loop) {
+      const [loopStart, loopEnd] = audibleSpan(buffer);
+      source.loopStart = loopStart;
+      source.loopEnd = loopEnd;
+    }
     source.connect(comp);
     source.onended = () => playIndex(current + 1);
     if (ctx.state === 'suspended') await ctx.resume();
@@ -98,7 +132,7 @@ export function createMusicPlayer(volume = 2.5): MusicPlayer {
   }
 
   // Built-in default track: queued but not played until the race starts.
-  playlist.push({ name: 'telio1', load: () => fetch(audioUrl('music/telio1')).then((r) => r.arrayBuffer()) });
+  playlist.push({ name: track.name, load: () => fetch(track.url).then((r) => r.arrayBuffer()) });
   current = 0;
 
   return {
@@ -114,7 +148,7 @@ export function createMusicPlayer(volume = 2.5): MusicPlayer {
     // Mute silences via the gain node so the track keeps playing underneath and
     // unmuting picks up in place (independent of pause).
     setMuted(m: boolean) {
-      gain.gain.value = m ? 0 : volume;
+      gain.gain.value = m ? 0 : level;
     },
   };
 }

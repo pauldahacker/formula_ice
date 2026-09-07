@@ -6,7 +6,14 @@ import { fileURLToPath } from 'node:url';
 // reject a competitor's SDK outright (Y8: "game using CG SDK. please use Y8
 // SDK"). `NO_CG_SDK=1` ships the game with that one script tag gone. Nothing
 // else has to change - src/net/crazygames.ts no-ops when the SDK is absent.
-const noCgSdk = process.env.NO_CG_SDK === '1';
+// Y8 goes one step further: their QA verifies THEIR SDK is initialised, so the
+// Y8 build (`Y8_SDK=1`, which implies no CG SDK) injects the y8 loader and an
+// init with the game's App ID into <head>. No adConfig - the game ships ad-free
+// (Paul) and Y8 lists ads as recommended, not required. The App ID is a public
+// client identifier that is visible in the page source on y8.com anyway.
+const y8Sdk = process.env.Y8_SDK === '1';
+const noCgSdk = process.env.NO_CG_SDK === '1' || y8Sdk;
+const Y8_APP_ID = '6a9eac7b38fed6db2f261fc8';
 
 function dropCrazyGamesSdk(): Plugin {
   return {
@@ -18,6 +25,45 @@ function dropCrazyGamesSdk(): Plugin {
       return html
         .replace(/^[ \t]*<!--(?:(?!-->)[^])*?CrazyGames SDK(?:(?!-->)[^])*?-->\n/m, '')
         .replace(/^[ \t]*<script[^>]*crazygames-sdk[^>]*><\/script>\n/m, '');
+    },
+  };
+}
+
+// The Y8 SDK, loaded from their CDN (their integration notes forbid bundling a
+// copy) and initialised on its ready event - the snippet from the Y8 developer
+// page, minus adConfig. `autoLogin` lets y8.com sign its users in; the game's
+// own identity stays guest-based and reads nothing from it, so this is purely
+// the handshake their QA looks for.
+//
+// END OF BODY, not head: the SDK's auto-login appends a hidden iframe to
+// document.body the moment it is initialised, and from <head> the async CDN
+// script can win the race against the parser - body was still null, and their
+// code threw (photographed on localhost:8000). Off y8.com the login then
+// resolves anonymous with a logged "states do not match", which is their
+// documented off-platform behaviour, not a fault in the integration.
+function injectY8Sdk(): Plugin {
+  return {
+    name: 'inject-y8-sdk',
+    transformIndexHtml(html) {
+      return {
+        html,
+        tags: [
+          {
+            tag: 'script',
+            injectTo: 'body',
+            attrs: { src: 'https://cdn.y8.com/minimal-sdk/2-0/y8.min.js', async: true },
+          },
+          {
+            tag: 'script',
+            injectTo: 'body',
+            children:
+              `window.addEventListener("y8sdk.ready",function(){` +
+              `try{var s=y8.sdk();s.init({appId:${JSON.stringify(Y8_APP_ID)},autoLogin:true});` +
+              `s.onAuth(function(){})}catch(e){}},{once:true});` +
+              `if(window.y8&&window.y8.emitReadyEvent){window.y8.emitReadyEvent()}`,
+          },
+        ],
+      };
     },
   };
 }
@@ -91,14 +137,18 @@ export default defineConfig({
   // Relative asset URLs: CrazyGames serves the game from a subpath, so absolute
   // "/asset" paths would 404. Their docs require relative paths.
   base: './',
-  plugins: noCgSdk ? [dropCrazyGamesSdk(), preloadTrackBoot()] : [preloadTrackBoot()],
+  plugins: [
+    ...(noCgSdk ? [dropCrazyGamesSdk()] : []),
+    ...(y8Sdk ? [injectY8Sdk()] : []),
+    preloadTrackBoot(),
+  ],
   // Folded into the bundle so the SDK lookup in src/net/crazygames.ts drops out
   // of the Y8 build along with the script tag above.
   define: { __CG_SDK__: String(!noCgSdk) },
   build: {
     // Its own folder, so the two uploads can never be confused for each other -
     // and so a portal build doesn't quietly overwrite the CrazyGames one.
-    outDir: noCgSdk ? 'dist-nosdk' : 'dist',
+    outDir: y8Sdk ? 'dist-y8' : noCgSdk ? 'dist-nosdk' : 'dist',
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),

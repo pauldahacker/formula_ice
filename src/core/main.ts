@@ -22,7 +22,7 @@ import { moveInput, resetAutoDrive } from '../input/input';
 import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, keyBindingsPref, medalShownPref, rollingStartPref, visitHintsFired } from '../data/controlprefs';
 import type { GhostRecording } from '../render/ghost';
 import { loadRecord, saveRecord } from '../data/records';
-import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, trackSlug } from '../net/leaderboard';
+import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, fetchFieldSize, trackSlug } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { trackEvent } from '../net/analytics';
 import {
@@ -98,7 +98,7 @@ async function init() {
     { createMinimap },
     { createQualityMonitor, MAX_TIER },
     { createUI },
-    { createMusicPlayer },
+    { createMusicPlayer, TRIAL_TRACK },
     { createSpray },
     { EffectComposer },
     { RenderPass },
@@ -323,7 +323,7 @@ async function init() {
     shownHeat = target < shownHeat ? target : Math.min(target, shownHeat + HEAT_FADE_PER_S * dt);
     applyHeat(shownHeat);
   }
-  const music = createMusicPlayer();
+  const music = createMusicPlayer(TRIAL_TRACK);
   const sfx = createSfx();
   // Same idea for the sky: __heat(0.6) in the console instead of surviving to
   // lap five to find out what lap five looks like. Drives the whole atmosphere
@@ -437,7 +437,7 @@ async function init() {
   // Dev-only free camera seam: lets tooling photograph any spot in the built
   // world (decor iteration) without driving there - render once, read pixels.
   if (import.meta.env.DEV) {
-    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples, moveInput, playerState };
+    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples, moveInput, playerState, survival };
   }
 
   // Silver walls need something to reflect: bake the aurora sky and world into
@@ -1033,6 +1033,17 @@ async function init() {
   // their real rank is exactly what happened, not a rank invented for the count.
   let fieldSize = 0;
 
+  // The whole field's size, for the corner rank badge ("57/6023"). One count
+  // per page load: it moves by a few players an hour, and the badge's rank
+  // half is what actually changes lap to lap. Trial only.
+  let fieldTotal: number | null = null;
+  if (!survival) {
+    void fetchFieldSize(MAP_URL, TRACK_VERSION).then((n) => {
+      fieldTotal = n;
+      ui.setRank(myRank, fieldTotal);
+    });
+  }
+
   function refreshLeaderboard(): Promise<number | null> {
     // The in-race corner board, and the one that was still showing in survival
     // after the pre-race and pause boards were silenced. Same reason: the mode
@@ -1048,6 +1059,7 @@ async function init() {
       ui.setLeaderboard(compact ? marked.filter((r) => r.isUser || r.isRival) : marked, boardLocked());
       myRank = rows.find((r) => r.isUser)?.rank ?? null;
       if (myRank !== null) noteStartRank(myRank);
+      ui.setRank(myRank, fieldTotal);
       // Only while unranked: once we hold a rank the window is centred on us and
       // its largest rank is whoever sits just below, not the size of the field.
       if (myRank === null) {
@@ -1346,23 +1358,20 @@ async function init() {
       // this exists instead of.
       const owed = unshownMedal();
       if (owed) {
+        // ONCE PER TIER PER MAP, and only here. The medal is marked shown the
+        // moment it is celebrated, and unshownMedal() only answers with a tier
+        // ABOVE the one already shown - so a player who holds gold on this map
+        // never sees the gold reel twice, and a bronze regained after a gold is
+        // nothing new. Both modes: in time trial this is now the ONLY place a
+        // medal is celebrated (the trainer win no longer freezes the run), so a
+        // player who beats Professor Ice and pauses two laps later gets the
+        // moment then, on their own terms (Paul's call).
         markMedalShown(owed);
-        // SURVIVAL ONLY. In time trial every medal above bronze belongs to a
-        // player who has already beaten Professor Ice - the win itself has its
-        // own immediate celebration at the unlock - and replaying the full
-        // animation at them on pause was a forced screen a graduate never asked
-        // for (Paul's call). The panel below still paints the new tier on the
-        // medal row, which is acknowledgment enough the second time around.
-        if (survival) {
-          // Skippable from the first frame here, unlike the in-race win. The
-          // player pressed pause: they have asked for the panel, and holding it
-          // back while an animation finishes is the game ignoring an explicit
-          // request. In-race the delay earns its keep - a thumb still resting
-          // on the screen from the lap just finished would otherwise cut the
-          // celebration before it read.
-          ui.celebrateTrainerWin(owed, sessionClimb(), { skipAfterMs: 0 }, () => openPauseForWin());
-          return;
-        }
+        // Skippable from the first frame: the player pressed pause, so they have
+        // asked for the panel, and holding it back while an animation finishes
+        // is the game ignoring an explicit request.
+        ui.celebrateTrainerWin(owed, sessionClimb(), { skipAfterMs: 0 }, () => openPauseForWin());
+        return;
       }
       ui.showPause();
       paintPauseMedals();
@@ -1778,12 +1787,6 @@ async function init() {
             // whether this lap is the one that crossed the line - not whether the
             // player is past it now, which they will be for the rest of the game.
             const wasLocked = boardLocked();
-            // Set by the medal hand-off further down, read by the board fetch
-            // that resolves during it. Crossing-local on purpose: the question
-            // is whether THIS lap opened the celebration, and the fetch's
-            // callback cannot run before this whole crossing has, so the flag
-            // is always settled by the time it is read.
-            let medalHandoff = false;
             // Advance before the PB handling below: a board redrawn here must
             // already show the flying trainer time, not lap 1's standing one.
             lapIndex++;
@@ -1872,12 +1875,6 @@ async function init() {
               rankAfterP = refreshLeaderboard();
               void rankAfterP.then((rankAfter) => {
                 if (rankAfter === null) return;
-                // A medal lap says both of these things somewhere better: the
-                // win screen carries the climb reel, and the pause panel it
-                // opens holds the nickname field with the pointer on the board.
-                // The ask is not spent - namePrompted stays unset, so a later
-                // celebration-less board entry still gets the prompt.
-                if (medalHandoff) return;
                 if (rankBefore !== null && rankAfter < rankBefore) ui.flashRankGain(rankBefore, rankAfter);
                 else if (isFirstLap) ui.flashRankGain(null, rankAfter);
                 // Immediately behind the rank line, because that line is what makes
@@ -1943,31 +1940,17 @@ async function init() {
               // track whose ladder is derived and whose fetch has not landed, and
               // guessing a tier there would be worse than naming none.
               if (won) {
-                medalHandoff = true;
                 trackEvent('trainer_beaten', trackSlug(MAP_URL), lapMs);
                 // The single biggest win in time trial - the board just opened.
                 cgHappytime();
-                // Recorded as shown, so the pause-time replay below does not
-                // celebrate this same medal a second time thirty seconds later.
-                markMedalShown(won);
-                // Freeze immediately: the celebration is a still moment, and the
-                // cube coasting on underneath it would undercut that. Not
-                // togglePause - this is not the player asking, so it must not
-                // count as a pause_open or teach hasPausedPref.
-                freezeForWin();
-                // The climb resolves off the crossing's own rank fetch:
-                // sessionClimb() read synchronously here was empty for exactly
-                // the player the reel is most for - a first-timer, whose new
-                // rank has not landed yet and whose start (fieldSize + 1, i.e.
-                // last place) is noted by refreshLeaderboard while unranked.
-                // The trainer-beating lap is always a new best, so rankAfterP
-                // is always set here; the fallback is for safety, not a path.
-                ui.celebrateTrainerWin(won, (rankAfterP ?? Promise.resolve(null)).then(() => sessionClimb()), {}, () => {
-                  // Straight into the panel, which is where the offer lives: the
-                  // board is unlocked and clickable now, Continue is under it and
-                  // the next track beside it.
-                  openPauseForWin();
-                });
+                // NO forced celebration and NO forced pause (Paul, 2026-09-07):
+                // the win used to freeze the world, play the spinning-cube reel
+                // and open the pause panel over a player who was still driving.
+                // The crossing's own banner names the medal (newMedal above),
+                // the rank climb and the name ask follow on the fetch like any
+                // other lap, and the board simply unlocks. The medal is NOT
+                // marked shown here: the reel plays on the player's next pause,
+                // once, from the owed-medal check in togglePause.
               }
             }
           }
@@ -1991,9 +1974,10 @@ async function init() {
     // The boost whoosh, keyed to the SAME gate the contrail is: mist and sound
     // both start when the slide hooks up (boost banked but still sideways shows
     // nothing yet). Sized to the boost left to spend plus the puff fade tail, and
-    // faded at the cut - boost.mp3 is 2.7s and the surge is under one. Survival
-    // only, so time trial's long-settled audio is untouched.
-    const boostFlowing = !!survival && playerState.boost > 0 && !playerState.isSliding;
+    // faded at the cut - boost.mp3 is 2.7s and the surge is under one. Both
+    // modes: it was survival-only from before the boost bar reached time trial,
+    // which left trial's boost a silent surge (Paul).
+    const boostFlowing = playerState.boost > 0 && !playerState.isSliding;
     if (boostFlowing && !boostSounded) {
       playSoundFor('boost', (playerState.boost + BOOST_SOUND_TAIL_S) * 1000, BOOST_SOUND_FADE_S);
       boostSounded = true;

@@ -81,6 +81,9 @@ export type GameUI = {
   // `locked` greys the field the same way the pre-race board does, for a player
   // who hasn't finished a lap yet.
   setLeaderboard(rows: LeaderboardRow[], locked?: boolean): void;
+  /** The corner badge's numbers: the player's rank and the field size. Either
+   *  null hides it. Trial only - survival never calls it. */
+  setRank(rank: number | null, total: number | null): void;
   // Bring the corner board up for `ms`, then hide it again. The lap result is
   // what it is for; main.ts sizes the window from the delta it just showed.
   revealBoard(ms: number): void;
@@ -196,6 +199,23 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
 
 
   // Standings under the timer: the players just above you plus your own row.
+  // The rank badge: "57/6023" big in the top-right corner while driving, in
+  // the board's own dirt face, half-transparent, its three pieces stepping
+  // diagonally down like a hand-written fraction (Paul). It stands in for the
+  // board, which hides itself mid-lap: the one number a racer wants without
+  // reading a table is where they stand, and this puts it in the corner the
+  // eye already knows the standings live in. Hidden whenever the board itself
+  // is up, so the two never share the corner.
+  const rankBadgeEl = document.createElement('div');
+  rankBadgeEl.className = 'rank-badge hidden';
+  rankBadgeEl.innerHTML =
+    `<span class="rb-label">world ranking</span>` +
+    `<span class="rb-nums"><span class="rb-rank"></span><span class="rb-slash">/</span><span class="rb-total"></span></span>`;
+  root.appendChild(rankBadgeEl);
+  const rbRankEl = rankBadgeEl.querySelector('.rb-rank') as HTMLElement;
+  const rbTotalEl = rankBadgeEl.querySelector('.rb-total') as HTMLElement;
+  let badgeRank: number | null = null;
+  let badgeTotal: number | null = null;
   const leaderboardEl = document.createElement('div');
   leaderboardEl.className = 'leaderboard hidden';
   root.appendChild(leaderboardEl);
@@ -316,7 +336,25 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // pre-race mode below turns it into the full clickable field.
   let racing = false;
 
+  // The badge shows exactly when the board does not: driving, board away, and
+  // a rank to show. Repainted from every board decision so the corner always
+  // holds one of the two.
+  function paintRankBadge() {
+    const boardUp = !leaderboardEl.classList.contains('hidden');
+    const show = racing && !preRaceMode && !boardUp && badgeRank !== null && badgeTotal !== null;
+    if (show) {
+      rbRankEl.textContent = `#${badgeRank}`; // a position, not a count
+      rbTotalEl.textContent = String(Math.max(badgeTotal!, badgeRank!));
+    }
+    rankBadgeEl.classList.toggle('hidden', !show);
+  }
+
   function renderLeaderboard() {
+    renderLeaderboardRows();
+    paintRankBadge();
+  }
+
+  function renderLeaderboardRows() {
     if (lastRows.length === 0) {
       leaderboardEl.classList.add('hidden');
       return;
@@ -1060,7 +1098,6 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     pauseRestartBtn.blur();
     onRestart();
   });
-  pauseEl.appendChild(pauseRestartBtn);
   const continueBtn = document.createElement('button');
   continueBtn.className = 'ice-btn pause-continue';
   // The play glyph in front of the label, matching the top bar's resume button -
@@ -1073,7 +1110,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     continueBtn.blur();
     onTogglePause(); // we're paused, so this resumes
   });
+  // Continue first, Restart under it (Paul): the way back in is the loud
+  // default, the retry sits beneath it.
   pauseEl.appendChild(continueBtn);
+  pauseEl.appendChild(pauseRestartBtn);
 
   // Filled by setNextTrack with a real track tile - the same one the landing
   // page builds (createTrackTile), so the map, name, best and medals all read
@@ -1591,6 +1631,11 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       clearTimeout(boardHideTimer);
       boardHoldUntil = 0;
       renderLeaderboard();
+    },
+    setRank(rank: number | null, total: number | null) {
+      badgeRank = rank;
+      badgeTotal = total;
+      paintRankBadge();
     },
     setLeaderboard(rows: LeaderboardRow[], locked = false) {
       lastRows = rows;

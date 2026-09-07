@@ -37,12 +37,11 @@ export function createSurvivalStanding(
   let pendingClimb: { from: number | null; to: number } | null = null;
 
   return {
-    setStanding(rank, _total, _from, chase) {
-      // textContent, deliberately: the name is another player's and unescaped.
-      if (chase && chase.gapM > 0) {
-        chaseEl.textContent = `${chase.gapM} m to catch ${chase.name}`;
-        chaseEl.classList.remove('hidden');
-      } else if (rank === 1) {
+    setStanding(rank, _total, _from, _chase) {
+      // The "N m to catch X" line is gone (Paul: the screen read as too much
+      // text) - the board's highlighted row already shows who is just above.
+      // Only the one line worth its space survives: leading the board.
+      if (rank === 1) {
         chaseEl.textContent = 'You lead the board';
         chaseEl.classList.remove('hidden');
       } else {

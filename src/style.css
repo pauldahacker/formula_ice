@@ -1444,6 +1444,80 @@ body.is-paused .minimap {
   white-space: nowrap;
 }
 
+/* The corner rank badge (ui.ts rankBadgeEl): "57/6023" in the board's dirt
+   face, half-transparent, the three pieces stepping diagonally - rank high and
+   large, the slash on the line, the field low and smaller - like a fraction
+   scrawled by hand. Same corner as the board, and only ever up while the board
+   is away (mid-lap), so the corner holds one thing at a time. Desktop only: the
+   touch layout's top band is full. */
+.rank-badge {
+  position: absolute;
+  top: 22px; /* off the very edge - stuck to the top it read as cropped (Paul) */
+  right: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.62);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* A whisper of a caption over the numbers, so "#57/6023" is never mistaken for
+   anything but where you stand in the world (Paul). */
+.rb-label {
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin-right: 4px;
+  /* Room for the rank's upward step: .rb-rank lifts itself 0.3em (~14px) out of
+     its row, and with no gap the big number climbed straight into this label. */
+  margin-bottom: 20px;
+}
+
+.rb-nums {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rank-badge.hidden {
+  display: none;
+}
+
+.rb-rank {
+  font-size: 46px;
+  line-height: 1;
+  transform: translateY(-0.3em);
+}
+
+.rb-slash {
+  font-size: 40px;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+.rb-total {
+  font-size: 28px;
+  line-height: 1;
+  transform: translateY(0.36em);
+  opacity: 0.85;
+}
+
+body.is-paused .rank-badge,
+body.survival-mode .rank-badge {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .rank-badge {
+    display: none;
+  }
+}
+
 /* Board and next-map tile, side by side. `center` is what puts the tile level
    with the middle of the standings however many rows they run to. `stretch`
    would have been the lazier read of "beside the board" and is wrong: the tile
@@ -5392,7 +5466,49 @@ body.survival-mode .timer {
   left: 0;
   bottom: 0;
   width: 100%;
+  height: var(--ice-left, 100%);
   background: linear-gradient(to top, #7ec8ff, #d8f2ff);
+}
+
+/* DESKTOP: a horizontal bar at the bottom centre instead of the column up the
+   left edge. The column sat outside the driver's field of view - eyes are on
+   the cube and the road ahead - and players melted with a resource they never
+   looked at (Paul). Bottom centre is the one strip nothing else claims: under
+   the cube, between the minimap (left) and the speed dial (right), and far from
+   the callouts and readouts at the top. Touch keeps the column - its bottom
+   band belongs to the thumbs. */
+@media (pointer: fine) {
+  .sv-ice {
+    left: 50%;
+    top: auto;
+    bottom: 22px;
+    transform: translateX(-50%);
+    flex-direction: row;
+    gap: 12px;
+  }
+
+  .sv-ice-track {
+    width: min(38vw, 520px);
+    height: 16px;
+  }
+
+  /* Drains from the right toward the label: what is left settles at the start. */
+  .sv-ice-fill {
+    top: 0;
+    height: 100%;
+    width: var(--ice-left, 100%);
+    background: linear-gradient(to right, #7ec8ff, #d8f2ff);
+  }
+
+  .sv-ice-name {
+    font-size: 12px;
+  }
+
+  .sv-rate {
+    font-size: 13px;
+    min-width: 3.2em;
+    text-align: left;
+  }
 }
 
 /* The only state left on the bar: past two thirds gone it breathes. */

@@ -134,7 +134,7 @@ export function createSurvivalHud(targets: SurvivalTargets | null): SurvivalHud 
     update(s) {
       distEl.textContent = String(Math.round(s.metres));
       const left = (1 - s.melt) * 100;
-      iceFill.style.height = left.toFixed(1) + '%';
+      iceFill.style.setProperty('--ice-left', left.toFixed(1) + '%'); // CSS picks the axis (column vs bar)
       // Curved, so the first sliver of melt does not already look alarming -
       // the warmth should arrive as the column shortens, not the moment it
       // leaves full.

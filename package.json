@@ -8,6 +8,8 @@
     "build": "tsc && vite build",
     "build:nosdk": "tsc && NO_CG_SDK=1 vite build",
     "zip:nosdk": "npm run build:nosdk && rm -f formula-ice-nosdk.zip && cd dist-nosdk && zip -rq ../formula-ice-nosdk.zip .",
+    "build:y8": "tsc && Y8_SDK=1 vite build",
+    "zip:y8": "npm run build:y8 && rm -f formula-ice-y8.zip && cd dist-y8 && zip -rq ../formula-ice-y8.zip .",
     "preview": "vite preview",
     "preview:nosdk": "vite preview --outDir dist-nosdk",
     "test": "node tests/run.mjs",
