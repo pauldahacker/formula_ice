@@ -3682,6 +3682,22 @@ body.survival-mode .track-name > .tn-sv {
   }
 }
 
+/* ...but only on PHONE-height landscapes. The top band above exists to dodge
+   the drift thumb; on a tablet or touch laptop (720px tall at 1280 wide) the
+   bottom-right corner is open air, and a gauge parked beside the pause button
+   with that much room below it read as misplaced (Paul). Back to the corner
+   whenever there is height to spare. */
+@media (pointer: coarse) and (orientation: landscape) and (min-height: 481px) {
+  .speed {
+    top: auto;
+    left: auto;
+    bottom: 16px;
+    right: calc(16px + var(--safe-r));
+    width: 140px;
+    height: 140px;
+  }
+}
+
 /* Big desktop: 240px at 13px is lost on a 1080p screen. The board is two rows
    now, so it can afford to be read at a glance without dominating the corner. */
 @media (pointer: fine) and (min-width: 1400px) {

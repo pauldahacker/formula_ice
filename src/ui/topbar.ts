@@ -1,6 +1,7 @@
 // The in-game corner controls: pause always visible, settings and home
 // sliding out only while paused.
 import { iconPause, iconSettings, iconHome } from './icons';
+import { currentMode } from '../data/mode';
 
 // In-game top-left controls. While driving only the pause button is up;
 // pausing slides out settings and home. The restart icon stays GONE - the
@@ -69,7 +70,10 @@ export function createTopBar(h: TopBarHandlers): TopBar {
   };
 }
 
-// Navigate back to the home/landing page (track select).
+// Navigate back to the home/landing page (track select). The mode rides along
+// (same rule as openTrack): the game page reads ?mode= first, so a trial
+// opened by link or by the first-visit drop left storage saying survival, and
+// the menu came back with its toggle on the wrong mode (Paul).
 export function goHome(): void {
-  location.href = location.pathname;
+  location.href = location.pathname + '?mode=' + currentMode();
 }
