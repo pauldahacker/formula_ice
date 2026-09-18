@@ -17,6 +17,14 @@ import { defaultTrack } from '../data/trackselect';
 import type { TrackDef } from '../data/tracks';
 import { createTrackTile } from './tracktile';
 import { createTrackPreview } from './trackpreview';
+import { displayName } from '../data/tracks';
+import { unlockedCount, nextToMedal } from '../data/unlocks';
+import { currentMode } from '../data/mode';
+import { raceOpenCount } from '../data/racemode';
+import { rankChipHtml } from './ratingpanel';
+import { TIERS, rankOf } from '../sim/raceladder';
+import { loadLadder } from '../data/racemode';
+import { adoptSeed } from '../net/gpboard';
 
 export function renderHome(tracks: TrackDef[]): void {
   // input.ts appends the touch controls to <body> at import time, BEFORE this
@@ -74,9 +82,19 @@ export function renderHome(tracks: TrackDef[]): void {
   // which beats a button opening one of them with less information, and the name
   // lives in the pause menu. Worth revisiting now first-time visitors land here:
   // to them every tile reads the same, no PB to tell them apart, no ranks yet.
+  // The progression, said once: how much of the world is open. It doubles as
+  // the place a locked tile answers when clicked (below) - the condition shows
+  // here for a few seconds, then the count comes back.
   const subtitle = document.createElement('p');
   subtitle.className = 'home-subtitle';
   home.appendChild(subtitle);
+  let hintTimer = 0;
+  const paintProgress = () => {
+    const n = currentMode() === 'survival' ? raceOpenCount() : unlockedCount();
+    subtitle.textContent = n >= tracks.length ? 'every track unlocked' : `${n} of ${tracks.length} tracks unlocked`;
+    subtitle.classList.remove('hint');
+  };
+  paintProgress();
 
   // Switching mode re-shows whatever is hovered: the flythrough becomes the
   // other world on the spot, and the board appears or clears with it.
@@ -88,9 +106,18 @@ export function renderHome(tracks: TrackDef[]): void {
   // a survival tile, metres on a time-trial one.
   home.append(...createModeToggle(() => {
     if (pendingBgTrack) showBgTrack(pendingBgTrack);
+    paintProgress(); // the two modes unlock on different chains
     buildTiles();
     preview.repaint();
   }));
+  // Grand Prix rank on menus too small for the panel (CSS decides when it shows).
+  const chip = document.createElement('div');
+  const paintChip = () => {
+    chip.className = `gp-rank-chip tier-${TIERS[rankOf(loadLadder())].name.toLowerCase()}`;
+    chip.innerHTML = rankChipHtml();
+  };
+  paintChip();
+  home.appendChild(chip);
 
   // Where they left off, so the eye lands on it without a redundant shortcut.
   const lastPlayed = defaultTrack();
@@ -103,6 +130,28 @@ export function renderHome(tracks: TrackDef[]): void {
 
   const list = document.createElement('div');
   list.className = 'track-list';
+  list.addEventListener('track-locked', (e) => {
+    const { track, away, race } = (
+      e as CustomEvent<{ track: TrackDef; gate: TrackDef; away: number; race: { races: number; away: number } | null }>
+    ).detail;
+    if (race) {
+      subtitle.textContent = `Finish ${race.away} more race${race.away === 1 ? '' : 's'} to unlock ${displayName(track)}`;
+      subtitle.classList.add('hint');
+      clearTimeout(hintTimer);
+      hintTimer = window.setTimeout(paintProgress, 3500);
+      return;
+    }
+    // One medal away names the gate; further away names where the chain starts,
+    // which is the same track the gate would be for the next map along.
+    const first = displayName(nextToMedal());
+    subtitle.textContent =
+      away <= 1
+        ? `Win a medal on ${first} to unlock ${displayName(track)}`
+        : `${displayName(track)} is ${away} medals away: win one on ${first} first`;
+    subtitle.classList.add('hint');
+    clearTimeout(hintTimer);
+    hintTimer = window.setTimeout(paintProgress, 3500);
+  });
   // Torn down and rebuilt rather than repainted in place: a tile is a closure
   // over its mode's record and ladder, and there is no seam to hand it new ones
   // through. Six tiles is nothing to rebuild, and the thumbnails come from a
@@ -118,6 +167,16 @@ export function renderHome(tracks: TrackDef[]): void {
     );
   }
   buildTiles();
+  // A time-trial veteran's first visit: Grand Prix starts them at the rank their pace
+  // earned (net/gpboard.ts adoptSeed), and everything here that reads the ladder - the
+  // chip, which tracks are open, the rank panel - is painted again with it.
+  void adoptSeed().then((adopted) => {
+    if (!adopted) return;
+    paintChip();
+    paintProgress();
+    buildTiles();
+    preview.repaint();
+  });
   // Tiles on the left, the reserved preview panel on the right.
   const content = document.createElement('div');
   content.className = 'home-content';

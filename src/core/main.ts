@@ -20,7 +20,7 @@ import { hideLoading, showLoadFailure, webglAvailable } from './loading';
 import '../style.css';
 import { moveInput, resetAutoDrive } from '../input/input';
 import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, keyBindingsPref, medalShownPref, rollingStartPref, visitHintsFired } from '../data/controlprefs';
-import type { GhostRecording } from '../render/ghost';
+import type { Ghost, GhostRecording } from '../render/ghost';
 import { loadRecord, saveRecord } from '../data/records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, fetchFieldSize, trackSlug } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
@@ -35,6 +35,17 @@ import {
   watchCrazyGamesAudio,
 } from '../net/crazygames';
 import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
+import { goalLine } from '../ui/format';
+import { y8Break } from '../net/y8ads';
+import { meltRaceField, meltScale, meltScaleNow, isDrifting, createProgress, raceResult, RACE_COLORS } from '../sim/meltrace';
+import type { FieldEntry } from '../sim/meltrace';
+import { buildRaceRecording, roadFollower } from '../sim/racelap';
+import { createRaceBot } from '../sim/racebot';
+import { createFinishBanner } from '../render/finishbanner';
+import { createFinishCam } from '../render/finishcam';
+import { layoutRows, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
+import { stepPackMelt, freshRacer, doomOrder } from '../sim/packmelt';
+import { followTrackIndex } from '../sim/track';
 import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { loadTrainer, exportTrainer } from '../data/trainer';
@@ -104,7 +115,7 @@ async function init() {
     { RenderPass },
     { UnrealBloomPass },
     { OutputPass },
-    { createSurvival },
+    { createSurvival, buildLapDistance, MELT_FULL_S },
     { ICE, EMBER, applyPalette },
     { createMeltVisual },
     { createSnowflakes },
@@ -175,11 +186,96 @@ async function init() {
   const survival =
     currentMode() === 'survival' && trainer
       ? // The ramp stops at the ladder's top rung - see createSurvival.
-        createSurvival(mapSystem.builtTrack, trainer, track.survivalMedals?.ice ?? null)
+        createSurvival(
+          mapSystem.builtTrack,
+          trainer,
+          track.survivalMedals?.ice ?? null,
+          // The melt race: no per-lap ramp, and a pickup you have to aim for.
+          meltRaceField() ? { flatMelt: true, reach: RACE_REACH_M } : {}
+        )
       : null;
   // Authored per track (tracks.ts), so it is here from the first frame - no
   // fetch, no null window, nothing to redraw when data lands.
   const survivalTargets = track.survivalMedals ?? null;
+  // MELT RACE PROTOTYPE (race.html, dev). A field of real players' laps runs
+  // alongside and the melt is scaled by position - sim/meltrace.ts has the
+  // rule. Null for every player of the shipped game, so all of this is inert.
+  const meltRace = survival && trainer ? meltRaceField() : null;
+  const raceLapDistance = meltRace && trainer ? buildLapDistance(mapSystem.builtTrack, trainer) : null;
+  const raceLapMetres = raceLapDistance ? Math.max(...raceLapDistance) : 0;
+  // Each ghost's whole race is one continuous recording - standing lap, then
+  // flying laps, seams blended (sim/racelap.ts) - played by the race step.
+  // A staggered two-wide grid beside and behind the player, dealt out at random.
+  // SEATED PER RACE, not per page: the pack changes with the rating, and a reload
+  // to change it put a loading screen after every finish (2.8s of pack fetch
+  // alone at Snowflake, measured) - right where the player decides to go again.
+  // The cubes are kept and handed new recordings; only the laps are new.
+  const ghostPool: Ghost[] = [];
+  function seatPack(entries: FieldEntry[]) {
+    const slots = entries.map((_, i) => ({ lat: i % 2 ? 2.4 : -2.4, back: i * 3.5 }));
+    for (let i = slots.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [slots[i], slots[j]] = [slots[j], slots[i]];
+    }
+    for (const g of ghostPool) g.hide();
+    // Who is set to melt out this race, if anyone (sim/packmelt.ts).
+    const doom = doomOrder(entries.map((e) => e.timeMs), meltRace?.meltOuts ?? 0);
+    return entries.map((entry, i) => {
+      // Near-solid, not a hint: these are the cubes you are racing (Paul could not
+      // pick them out of the desert at time trial's 0.45).
+      const color = RACE_COLORS[i % RACE_COLORS.length];
+      const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 0.85 }));
+      const race = buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying);
+      g.show(race.recording);
+      // `pack`: this ghost's own melt (sim/packmelt.ts). `goneAt`: the step a melted
+      // ghost leaves the track, a second after it stops.
+      return { entry, ghost: g, race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1 };
+    });
+  }
+  let seatedEntries = meltRace?.entries ?? [];
+  let raceGhosts = seatPack(seatedEntries);
+  // Rows of three across the road, back a few seconds after they are taken
+  // (sim/raceflakes.ts). They replace survival's scatter on every lap.
+  const raceFlakes = meltRace && raceLapDistance ? layoutRows(mapSystem.builtTrack, raceLapDistance, raceLapMetres) : null;
+  const raceRespawn = createRespawner();
+  function applyRaceFlakes() {
+    if (!survival || !raceFlakes) return;
+    for (const f of raceFlakes) f.taken = false;
+    raceRespawn.reset();
+    survival.state.flakes = raceFlakes;
+    survival.state.flakesLeft = raceFlakes.length;
+  }
+  applyRaceFlakes();
+  const raceTagNdc = new THREE.Vector3();
+  const raceColorCss = RACE_COLORS.map((c) => `#${c.toString(16).padStart(6, '0')}`);
+  const RACE_TAG_RANGE_M = 70; // far enough to name the cube up the road, not just the one beside you
+  // Said once per player, at the first race start: a rule nobody is told about
+  // is a rule nobody plays around.
+  const DRIFT_HINT_KEY = 'webcube.driftMeltHint';
+  const driftHintSeen = () => {
+    try {
+      return localStorage.getItem(DRIFT_HINT_KEY) === '1';
+    } catch {
+      return true; // storage blocked: say nothing rather than every race
+    }
+  };
+  const markDriftHint = () => {
+    try {
+      localStorage.setItem(DRIFT_HINT_KEY, '1');
+    } catch {
+      /* nothing to remember it with */
+    }
+  };
+  let raceStep = 0; // physics steps since the race began - every ghost's playback head
+  let raceMeltScale = 1;
+  let raceFinished = false; // crossed the last line or melted out: input no longer starts a lap
+  // After the last line the cube drives on by itself (sim/racebot.ts) while the
+  // result comes up; the chequered gate shows only on the final lap.
+  const raceBot = meltRace && trainer ? createRaceBot(trainer.recording.frames) : null;
+  let botDriving = false;
+  const finishBanner = meltRace ? createFinishBanner(scene, mapSystem.builtTrack) : null;
+  const finishCam = meltRace ? createFinishCam() : null;
+  if (meltRace) meltRace.restart = () => restartRace();
   // How long after the gate chime the buzzer lands on a lap that missed the
   // best. Long enough to be heard as a second thing (the gate sample is 0.54s,
   // so this overlaps its tail), short enough to still belong to the crossing.
@@ -437,7 +533,7 @@ async function init() {
   // Dev-only free camera seam: lets tooling photograph any spot in the built
   // world (decor iteration) without driving there - render once, read pixels.
   if (import.meta.env.DEV) {
-    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples, moveInput, playerState, survival };
+    (window as unknown as { __viz?: object }).__viz = { scene, renderer, THREE, samples: mapSystem.builtTrack.samples, moveInput, playerState, survival, get ui() { return ui; } };
   }
 
   // Silver walls need something to reflect: bake the aurora sky and world into
@@ -618,6 +714,28 @@ async function init() {
     ghost.hide();
     rivalGhost.hide();
     lapStep = 0;
+    raceStep = 0;
+    raceMeltScale = 1;
+    raceFinished = false;
+    botDriving = false;
+    raceBot?.reset();
+    finishCam?.stop(camera);
+    finishBanner?.hide();
+    // A new pack was handed over for this race (race.ts, after the rating moved).
+    if (meltRace && meltRace.entries !== seatedEntries) {
+      seatedEntries = meltRace.entries;
+      raceGhosts = seatPack(seatedEntries);
+    }
+    for (const r of raceGhosts) {
+      r.progress = 0;
+      r.idx = 0;
+      r.pack = freshRacer(r.pack.doomAt); // the same race again: the same cubes are set to go
+      r.goneAt = -1;
+      r.tracker.reset();
+      r.ghost.show(r.race.recording); // resets its trail, or it streaks from the finish to the grid
+    }
+    meltRace?.onReset?.();
+    applyRaceFlakes(); // after survival.reset() above laid its own
     lapIndex = 0; // restart means a standing start again
     raceState = 'idle';
     resetAutoDrive(); // restart waits for fresh input, not last lap's throttle
@@ -646,7 +764,8 @@ async function init() {
     showPreRaceBoard();
   }
 
-  const ui = createUI(restartRace, () => togglePause(false));
+  // Restart BUTTONS take a Y8 ad break first (net/y8ads.ts); the R key does not.
+  const ui = createUI(() => void y8Break('next', 'retry').then(restartRace), () => togglePause(false));
   // Dev-only handle on the UI, so callout and hint timing can be driven from the
   // console without completing a lap. Tree-shaken out of the published build.
   if (import.meta.env.DEV) (window as unknown as { __ui?: typeof ui }).__ui = ui;
@@ -666,10 +785,9 @@ async function init() {
   //
   // nextTrack wraps (tracks.ts), so the last map's next is the first.
   const upNext = nextTrack(track);
-  let nextTrackOffered = false;
+  // Called again after every saved record: the offer is what shows the next map
+  // going from locked to open (unlocks.ts), and both surfaces re-render in place.
   function offerNextTrack() {
-    if (nextTrackOffered) return;
-    nextTrackOffered = true;
     const go = () => {
       trackEvent('next_track', trackSlug(upNext.url));
       cgGameplayStop();
@@ -1456,13 +1574,23 @@ async function init() {
     const delta = Math.min(timer.getDelta(), MAX_FRAME_DELTA);
 
     if (!paused) {
-      if (raceState === 'idle' && (moveInput.forward !== 0 || moveInput.turn !== 0)) {
+      if (raceState === 'idle' && !raceFinished && (moveInput.forward !== 0 || moveInput.turn !== 0)) {
         raceState = 'running';
+        // EVERY LAP IS SAID, in the banner "Last lap!" uses (Paul): survival's own lap
+        // banner is hidden on the race page, so laps one and two passed unannounced
+        // and the final one arrived out of nowhere. The very first race says the
+        // drift rule here instead, once - a rule nobody is told is a rule nobody
+        // plays around - and that race's lap 1 goes without saying.
+        if (meltRace && !driftHintSeen()) {
+          markDriftHint();
+          ui.flashLapText('Drifting melts you faster');
+        } else if (meltRace) ui.flashLapText(meltRace.laps === 1 ? 'Last lap!' : `Lap ${lapReached(0)}`);
         // The board is a lap result from here on: away for the lap, back at the
         // crossing (ui.revealBoard below).
         ui.hideBoardForLap();
         music.start();
         lapStep = 0;
+        raceStep = 0;
         ghostRecorder.reset();
         // Green across the gate ahead on the first input - the same pop a faster
         // lap gets, read here as the lights going out.
@@ -1506,10 +1634,124 @@ async function init() {
         accumulator += delta;
         while (accumulator >= PHYSICS_TIMESTEP) {
           accumulator -= PHYSICS_TIMESTEP;
-          stepPlayer(playerState, mapSystem, moveInput, PHYSICS_TIMESTEP);
-          if (survival && !survival.state.over) {
+          stepPlayer(playerState, mapSystem, botDriving && raceBot ? raceBot.drive(playerState) : moveInput, PHYSICS_TIMESTEP);
+          // The cool-down: the pack keeps running, the melt and the verdict stop.
+          // The cube still drives, so it still collects - a flake it drives
+          // through on the victory lap should go into it (Paul). Scale 0: the
+          // step's pickups, laps and refreezes all run, none of it melts.
+          if (botDriving && meltRace && raceLapDistance) {
+            raceStep++;
+            for (const r of raceGhosts) if (!r.pack.out) r.idx = Math.min(raceStep, r.race.recording.frames.length - 1);
+            if (survival && !survival.state.over) {
+              survival.step(playerState, PHYSICS_TIMESTEP, 0);
+              raceRespawn.step(survival.state.flakes, survival.state.elapsedMs / 1000);
+              if (survival.takeCollected()) {
+                playSound('pickup');
+                playSoundFor('freeze', FREEZE_SOUND_MS, FREEZE_SOUND_FADE_S);
+              }
+              survivalHud?.update(survival.state);
+            }
+          }
+          if (survival && !survival.state.over && !botDriving) {
             const lapBefore = survival.state.lap;
-            survival.step(playerState, PHYSICS_TIMESTEP);
+            if (meltRace && raceLapDistance) {
+              raceStep++;
+              for (const r of raceGhosts) {
+                // A melted ghost stays where it melted, then leaves the track.
+                if (r.pack.out) {
+                  if (r.goneAt >= 0 && raceStep >= r.goneAt) {
+                    r.ghost.hide();
+                    r.goneAt = -1;
+                  }
+                  continue;
+                }
+                // Past the line it drives a cool-down lap (sim/racelap.ts), then is gone.
+                const frames = r.race.recording.frames;
+                r.idx = Math.min(raceStep, frames.length - 1);
+                const f = frames[r.idx];
+                r.hint = followTrackIndex(mapSystem.builtTrack, f.x, f.z, r.hint);
+                r.progress = r.tracker.update(raceLapDistance[r.hint] ?? 0);
+              }
+              raceRespawn.step(survival.state.flakes, survival.state.elapsedMs / 1000);
+              // The pack melts under the same rule, takes flakes off the rows, and
+              // can run dry - before the player's own step, so a flake one of them
+              // took this step is gone for you too.
+              stepPackMelt(
+                raceGhosts.map((r) => r.pack),
+                raceGhosts.map((r) => {
+                  const frames = r.race.recording.frames;
+                  const f = frames[r.idx];
+                  return {
+                    x: f.x,
+                    z: f.z,
+                    progress: r.progress,
+                    finished: raceStep >= r.race.finishStep,
+                    frac: Math.min(1, r.idx / Math.max(1, r.race.finishStep)), // of its RACE, not of the recording
+                  };
+                }),
+                survival.state.metres,
+                survival.state.flakes,
+                meltRace.rule,
+                raceLapMetres,
+                MELT_FULL_S,
+                RACE_REACH_M * RACE_REACH_M,
+                PHYSICS_TIMESTEP
+              );
+              for (const r of raceGhosts) if (r.pack.out && r.goneAt === -1 && r.ghost.anchor()) r.goneAt = raceStep + 120;
+              const v = meltScale(
+                survival.state.metres,
+                raceGhosts.filter((r) => !r.pack.out).map((r) => r.progress), // a melted ghost is nobody's rival
+                meltRace.rule
+              );
+              raceMeltScale = v.scale;
+              meltRace.onVerdict?.(
+                v,
+                raceGhosts.map((r) => ({
+                  name: r.entry.name,
+                  progress: r.pack.out ? r.pack.outProgress : r.progress,
+                  finishedMs: !r.pack.out && raceStep >= r.race.finishStep ? r.race.finishMs : null,
+                  melted: r.pack.out,
+                })),
+                { lap: survival.state.lap, laps: meltRace.laps, elapsedMs: survival.state.elapsedMs, progress: survival.state.metres }
+              );
+            }
+            // Sliding melts you faster (sim/meltrace.ts): the same scale the
+            // position rule sets, times what the player is doing with the corner.
+            survival.step(playerState, PHYSICS_TIMESTEP, meltScaleNow(raceMeltScale, meltRace !== null && isDrifting(playerState), meltRace?.rule.rate ?? 1));
+
+            // THE FINISH: the last line, or the melt. Either ends the race here
+            // and nothing of survival's own ending runs (the guard below) - a
+            // race must never reach the survival board.
+            if (meltRace && (survival.state.lap >= meltRace.laps || survival.state.over)) {
+              raceFinished = true;
+              const done = survival.state.lap >= meltRace.laps;
+              // Finished: the bot takes the wheel. Melted: the cube stays where it died.
+              if (done) {
+                botDriving = true;
+                finishCam?.start(camera, player, playerState.vx, playerState.vz);
+              } else raceState = 'idle';
+              meltRace.onFinish?.(
+                raceResult(
+                  done ? Math.round(survival.state.elapsedMs) : null,
+                  raceGhosts.map((r) => ({
+                    name: r.entry.name,
+                    timeMs: r.entry.timeMs,
+                    totalMs: r.race.finishMs,
+                    dnf: r.pack.out,
+                    progress: r.pack.out ? r.pack.outProgress : r.progress,
+                  })),
+                  meltRace.laps,
+                  survival.state.metres
+                )
+              );
+            }
+            // A new lap re-lays survival's scatter; the race puts its rows back.
+            if (meltRace && survival.state.lap > lapBefore) applyRaceFlakes();
+            // The final lap: said on screen at the crossing; the chequered gate
+            // itself goes up once it is out of sight (render/finishbanner.ts).
+            if (meltRace && survival.state.lap > lapBefore && survival.state.lap < meltRace.laps) {
+              ui.flashLapText(survival.state.lap === meltRace.laps - 1 ? 'Last lap!' : `Lap ${lapReached(survival.state.lap)}`);
+            }
             // A MEDAL THE MOMENT THE LAP IS CROSSED, the way time trial marks a
             // lap that earned one - the same banner, in the same column, so the
             // two modes say it the same way. It stacks UNDER the lap readout
@@ -1519,7 +1761,9 @@ async function init() {
             // Only the ones not already held, and marked shown immediately -
             // otherwise every later lap of the run would re-announce the same
             // tier, and so would the end screen behind it.
-            if (survival.state.lap > lapBefore) {
+            // Survival's own medals and their analytics are survival's: a race
+            // counts laps through the same state but earns neither.
+            if (!meltRace && survival.state.lap > lapBefore) {
               const won = unshownLapMedal(survival.state.lap);
               if (won) {
                 markMedalShown(won);
@@ -1534,11 +1778,11 @@ async function init() {
                 cgHappytime();
                 ui.flashLapDelta(null, won);
               }
-              // THE GATE, not the medal. A medal is always won ON a crossing, so
-              // playing one sound for each fired the same file twice in the same
-              // frame - which is not emphasis, it is a flam.
-              playSound('gate');
             }
+            // THE GATE, not the medal, and in both modes. A medal is always won ON
+            // a crossing, so playing one sound for each fired the same file twice
+            // in the same frame - which is not emphasis, it is a flam.
+            if (survival.state.lap > lapBefore) playSound('gate');
             survivalHud?.update(survival.state);
             // The lap, in the callout column - see ui.setSurvivalLap. Driven from here
             // rather than from inside the HUD because the column is ui.ts's, and this
@@ -1567,7 +1811,7 @@ async function init() {
               flakeGrabbed = true;
               ui.dismissChase();
             }
-            if (survival.state.over) {
+            if (survival.state.over && !meltRace) {
               freezeForWin();
               survivalHud?.endRun();
               const metres = Math.round(survival.state.metres);
@@ -1575,6 +1819,7 @@ async function init() {
               // what stood when the run started, and saving overwrites it.
               const prevBest = loadSurvivalBest(MAP_URL);
               const isBest = saveSurvivalBest(MAP_URL, { metres, laps: survival.state.lap });
+              offerNextTrack(); // a medal lap opens the next map (unlocks.ts)
               // POSTED ONLY ON A LOCAL BEST. The function re-checks against what
               // it holds - it has to, since local storage is not evidence - but
               // sending every dead run would be one request per half-minute of
@@ -1678,7 +1923,7 @@ async function init() {
                 // sounding the melt where the run ended would put it under the
                 // cube animation instead of under the word.
                 playSound('melted');
-                survivalHud?.showResult(survival.state, prevBest, isBest, () => restartRace(), () => {
+                survivalHud?.showResult(survival.state, prevBest, isBest, () => void y8Break('next', 'retry').then(restartRace), () => {
                   // Same pair the top bar's home button uses: tell CrazyGames the
                   // play has stopped before the navigation takes the page.
                   cgGameplayStop();
@@ -1809,7 +2054,10 @@ async function init() {
               if (after && (before === null || MEDAL_ORDER.indexOf(after) > MEDAL_ORDER.indexOf(before)))
                 newMedal = after;
             }
-            ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest, newMedal);
+            // The next rung and the gap to it, on the banner with the delta: the
+            // one thing a lap result did not say was what to do with the next lap.
+            const bestAfter = isNewBest ? lapMs : prevBest!;
+            ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest, newMedal, medalTargets ? goalLine(bestAfter, medalTargets) : null);
             // The board comes back for as long as the lap was worth. The dwell IS
             // the time difference, per the design - a big swing earns a longer
             // look at where it put you - but clamped at both ends, because the
@@ -1845,6 +2093,7 @@ async function init() {
               bestMs = lapMs;
               bestRecording = ghostRecorder.takeRecording();
               saveRecord(MAP_URL, { timeMs: bestMs, ghost: bestRecording });
+              offerNextTrack(); // a medal on this record may have just opened the next map
               // Publish the run, then re-target the (now harder) rival above
               // and redraw the standings with the improved rank.
               void submitRun(MAP_URL, TRACK_VERSION, bestMs, bestRecording);
@@ -1984,6 +2233,34 @@ async function init() {
     }
     if (playerState.boost <= 0) boostSounded = false;
     ghost.sync(mapSystem, lapStep, alpha, delta);
+    // Each opponent at the size its own melt says (sim/packmelt.ts): the pack has
+    // always melted, but full-size cubes that vanished read as only you melting (Paul).
+    for (const r of raceGhosts) {
+      r.ghost.setMelt(r.pack.melt);
+      // Off the end of its recording, sync() hides the cube: the cool-down is over,
+      // and a cube parked on the line is what this replaced. A melted one stays
+      // where it stopped (r.idx) until goneAt takes it.
+      r.ghost.sync(mapSystem, r.pack.out ? r.idx : Math.min(raceStep, r.race.recording.frames.length), alpha, delta);
+    }
+    // Name tags over the pack, for the cubes near enough to matter.
+    if (meltRace?.onTags) {
+      meltRace.onTags(
+        raceGhosts.map((r) => {
+          const a = r.ghost.anchor();
+          if (!a) return { name: r.entry.name, x: 0, y: 0, on: false, dist: Infinity };
+          raceTagNdc.copy(a).project(camera);
+          const dist = a.distanceTo(player.position);
+          const on = dist < RACE_TAG_RANGE_M && raceTagNdc.z < 1 && Math.abs(raceTagNdc.x) < 1.05 && Math.abs(raceTagNdc.y) < 1.05;
+          return {
+            name: r.entry.name,
+            x: (raceTagNdc.x * 0.5 + 0.5) * window.innerWidth,
+            y: (-raceTagNdc.y * 0.5 + 0.5) * window.innerHeight,
+            on,
+            dist,
+          };
+        })
+      );
+    }
     // Survival has no ghosts to sync - there is nobody to race. All that is left of
     // the lap event is the line going green and the cube snapping back to full - the
     // refreeze, which gets freeze.mp3 sized to the regrow (the gate above is the lap
@@ -2005,7 +2282,15 @@ async function init() {
       player.position.z,
       ownA ? { x: ownA.x, z: ownA.z } : null,
       rivalA ? { x: rivalA.x, z: rivalA.z } : null,
-      survival?.state.flakes
+      survival?.state.flakes,
+      // The melt race's pack, each dot in its cube's colour. Anchors come from
+      // sync() above, so a dot is exactly where its cube is drawn this frame.
+      raceGhosts.length
+        ? raceGhosts.flatMap((r, i) => {
+            const a = r.ghost.anchor();
+            return a ? [{ x: a.x, z: a.z, color: raceColorCss[i % raceColorCss.length] }] : [];
+          })
+        : undefined
     );
     lava?.update((timestamp ?? 0) / 1000);
     // The melt is constant now, so the drips are too - they stop only in the
@@ -2022,7 +2307,19 @@ async function init() {
     if (survival && snowflakes) {
       snowflakes.update(survival.state.flakes, player.position, paused ? 0 : delta);
     }
+    // The bar runs warm whenever the melt is running above normal: out in front,
+    // or mid-slide. Once a frame, not once a step.
+    if (meltRace) {
+      // Two states, not one: leading runs the bar warm, sliding sets it alight.
+      document.body.classList.toggle('ice-fast', raceMeltScale > 1);
+      // The same test the melt is billed on (sim/meltrace.ts isDrifting): read off
+      // isSliding alone, the bar went orange on a wall scrape that cost nothing (Paul).
+      document.body.classList.toggle('ice-drift', isDrifting(playerState));
+    }
     updateCamera(camera, player, delta, Math.hypot(playerState.vx, playerState.vz));
+    finishBanner?.update(!!meltRace && !!survival && survival.state.lap >= meltRace.laps - 1, camera);
+    // The finish shot overrides the chase camera for the cool-down lap.
+    if (finishCam?.active()) finishCam.update(camera, player, playerState.vx, playerState.vz, paused ? 0 : delta);
     // Tags are placed AFTER the camera moves, against freshly inverted camera
     // matrices - project() reads matrixWorldInverse, which the renderer only
     // refreshes as it draws. Placing them before the camera update projected

@@ -8,13 +8,21 @@ import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
 import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { currentMode } from '../data/mode';
-import { fetchFieldSize, fetchTimeDistribution, fetchMyStanding } from '../net/leaderboard';
-import { fetchSurvivalStanding, fetchSurvivalFieldSize } from '../net/survivalboard';
+import { unlockGate, medalsAway } from '../data/unlocks';
+import { raceGate, raceMedal, openRace } from '../data/racemode';
+import { RACE_MEDALS } from '../sim/raceladder';
+
+const SURVIVAL_STRIP: boolean = false;
+import { iconLock } from './icons';
+import { fetchTimeDistribution } from '../net/leaderboard';
 import { afterLoad } from '../core/afterload';
+import { appendRankRow } from './trackrank';
 import { getPreview, drawPreview } from './trackthumb';
 import { formatMs } from './format';
+import { displayName } from '../data/tracks';
 import type { TrackDef } from '../data/tracks';
 import { openTrack } from '../data/trackselect';
+import { y8Break } from '../net/y8ads';
 
 // One track tile: the circuit's own shape, its name, your best time and rank on
 // it, and the medal ladder. Lives here rather than inside renderHome because the
@@ -36,13 +44,33 @@ export function createTrackTile(
   const survival = currentMode() === 'survival';
   const record = loadRecord(track.url);
   const svBest = survival ? loadSurvivalBest(track.url) : null;
+  // The track that has to be cleared first, or null (unlocks.ts). A locked tile
+  // keeps its shape and its medal slots - it is a promise of what is there - but
+  // dims the drawing, wears a padlock and does not navigate.
+  // In Grand Prix the chain is the race's (three top-3 finishes open the next
+  // map, data/racemode.ts), not the medal chain.
+  const raceLock = survival ? raceGate(track) : null;
+  const gate = survival ? (raceLock ? track : null) : unlockGate(track);
   const item = document.createElement('button');
-  item.className = opts.current ? 'ice-btn track-item current' : 'ice-btn track-item';
+  item.className = (opts.current ? 'ice-btn track-item current' : 'ice-btn track-item') + (gate ? ' locked' : '');
   // The circuit itself is the tile's icon: the maps read as clearly different
   // shapes at this size, which a text label never manages.
   const mapEl = document.createElement('div');
   mapEl.className = 'track-thumb';
   item.appendChild(mapEl);
+  if (gate) {
+    const lock = document.createElement('span');
+    lock.className = 'track-lock';
+    lock.innerHTML = iconLock; // trusted inline SVG from icons.ts
+    mapEl.appendChild(lock); // inside the drawing, so it is clipped with it (trackthumb.ts)
+    // What it takes, shown over the padlock while the tile is hovered.
+    const hint = document.createElement('span');
+    hint.className = 'track-lock-hint';
+    hint.textContent = raceLock
+      ? `Finish ${raceLock.away} more race${raceLock.away === 1 ? '' : 's'}`
+      : `Win a medal on ${displayName(gate)}`;
+    mapEl.appendChild(hint); // inside the drawing, centred where the padlock is
+  }
   // After load, like the background: the thumbnail is what pulls three.js in,
   // and a tile is clickable by its name long before its shape is drawn.
   void afterLoad()
@@ -71,10 +99,14 @@ export function createTrackTile(
   }
   const best = document.createElement('span');
   best.className = 'track-best';
-  best.textContent = survival
-    ? svBest && svBest.metres > 0
-      ? `${svBest.metres} m`
-      : '-'
+  // A locked tile prints its price: the medals still to win before it opens.
+  const away = raceLock ? raceLock.away : gate ? medalsAway(track) : 0;
+  best.textContent = raceLock
+    ? 'locked'
+    : gate
+    ? `${away} medal${away === 1 ? '' : 's'} away`
+    : survival
+    ? '' // Grand Prix says it with the medal strip below
     : record
       ? formatMs(record.timeMs)
       : '-';
@@ -105,7 +137,16 @@ export function createTrackTile(
   // Survival's ladder is authored (tracks.ts) and its record is local, so the
   // strip draws in the same frame as the tile with no network at all - which is
   // the whole reason the ladder is laps and not a distribution.
-  const svTargets = survival ? (track.survivalMedals ?? null) : null;
+  // Grand Prix's own medals - 3rd, 2nd, 1st on this track - in time trial's strip.
+  // Survival's lap strip stays off while its menu slot is Grand Prix.
+  if (survival) {
+    paintMedals(
+      RACE_MEDALS.map((m) => m.tier),
+      raceMedal(track.url),
+      (t) => `${t}: finish ${RACE_MEDALS.find((m) => m.tier === t)!.place}`
+    );
+  }
+  const svTargets = SURVIVAL_STRIP && survival ? (track.survivalMedals ?? null) : null;
   if (svTargets) {
     paintMedals(
       MEDAL_ORDER.filter((t) => svTargets[t] !== undefined),
@@ -116,83 +157,31 @@ export function createTrackTile(
   // One tile per track, so the board fetch that computeTargets would discard is
   // paid five times over on the landing page - and it pages now. An authored
   // ladder needs no network at all, so it draws in the same frame as the tile.
-  if (survival) {
-    // Nothing else below applies - no time-trial ladder - but the rank row now
-    // mirrors the time-trial one exactly: your standing on the survival board,
-    // or the size of the field when you have no run to rank. It used to carry
-    // "lap X", which the medal strip already says; where the distance PUTS you
-    // is the one thing on this tile nothing else answered. Row always appended,
-    // same reason as below - every tile spends the same height on labels.
-    const svRank = document.createElement('span');
-    svRank.className = 'track-rank';
-    best.append(svRank);
-    if (svBest && svBest.metres > 0) {
-      void fetchSurvivalStanding(track.url, track.version ?? 1, svBest.metres).then((s) => {
-        if (s) svRank.textContent = `#${s.rank} / ${s.total}`;
-      });
-    } else {
-      // Deferred like the time-trial field size below, and for its rationale.
-      void afterLoad()
-        .then(() => fetchSurvivalFieldSize(track.url, track.version ?? 1))
-        .then((n) => {
-          if (!n) return;
-          const count = n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
-          svRank.textContent = `${count} player${n === 1 ? '' : 's'}`;
-        })
-        .catch(() => {});
-    }
-  } else if (track.medals) {
+  if (!survival && track.medals) {
     drawMedals(computeTargets([], track.authorTimeMs, track.medals));
-  } else {
+  } else if (!survival) {
     void fetchTimeDistribution(track.url, track.version ?? 1).then((times) =>
       drawMedals(computeTargets(times, track.authorTimeMs, track.medals))
     );
   }
-  // Rank out of the field, for a track the player has a time on. The row is
-  // always present, even empty: tiles must be the same height whether or not
-  // they carry a rank, or the ones that do push their medals off the tile.
-  // Time trial only - survival's two lines are already set above, and neither a
-  // standing nor a field size on this board means anything to a survival run.
-  if (!survival) {
-    const rank = document.createElement('span');
-    rank.className = 'track-rank';
-    best.append(rank);
-    if (record) {
-      void fetchMyStanding(track.url, track.version ?? 1, record.timeMs).then((s) => {
-        if (s) rank.textContent = `#${s.rank} / ${s.total}`;
-      });
-    } else {
-      // No time, so no rank - but the row above is reserved either way, and blank is
-      // a waste of the one line on the tile that could say something about the track
-      // rather than about the player. The em dash says they are not on the board; it
-      // does not say that 5,229 other people are, which is the part that makes an
-      // unraced track look worth racing.
-      //
-      // The same number the rank line carries as its denominator once they do have a
-      // time, so the row keeps meaning the same thing across a first lap - it just
-      // stops being about the crowd and starts being about them. Reusing that row
-      // rather than adding one is not only tidier: a fourth line on a 105px tile
-      // (three columns on a 375px phone) comes straight out of .track-thumb, and
-      // measured, it took the drawing from 20px to 5px.
-      //
-      // Deferred like the thumbnail and the medals - one count query per tile, none
-      // of it racing the paint.
-      void afterLoad()
-        .then(() => fetchFieldSize(track.url, track.version ?? 1))
-        .then((n) => {
-          // Blank rather than "0 players" on an empty or unreachable board: an empty
-          // board is not a selling point, and offline is not a fact about the track.
-          if (!n) return;
-          // Compact above a thousand - the full "5,229 players" wraps inside a 105px
-          // tile, and a wrap here costs the drawing exactly as a fourth line would.
-          const count = n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
-          rank.textContent = `${count} player${n === 1 ? '' : 's'}`;
-        })
-        .catch(() => {});
-    }
-  }
+  // Standing or field size - the tile's only other network (trackrank.ts).
+  // Grand Prix has no board of its own to rank on yet: the row is reserved, empty.
+  appendRankRow(best, track, { survival, locked: gate !== null || survival, record, svBest });
 
-  item.addEventListener('click', () => (opts.onPick ? opts.onPick() : openTrack(track.url)));
+  item.addEventListener('click', () => {
+    // A locked tile answers with the condition instead of a navigation. The
+    // event bubbles so whichever page holds the tile can say it in its own place
+    // (the landing page puts it under the title; the pause panel's caption
+    // already states it).
+    if (gate) {
+      item.dispatchEvent(new CustomEvent('track-locked', { bubbles: true, detail: { track, gate, away, race: raceLock } }));
+      return;
+    }
+    // An ad break first on the Y8 build (net/y8ads.ts): the menu's tiles are
+    // Play, the tile offered after a run is Next.
+    if (opts.onPick) void y8Break('next', 'next-track').then(opts.onPick);
+    else void y8Break('start', 'play').then(() => (survival ? openRace(track.url) : openTrack(track.url)));
+  });
   if (opts.onHover) item.addEventListener('mouseenter', opts.onHover);
   return item;
 }

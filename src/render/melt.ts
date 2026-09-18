@@ -20,7 +20,7 @@
 // worse would spiral, and those melting can least afford it.
 import * as THREE from 'three';
 import { PLAYER_SIZE } from '../core/constants';
-import { roundedVertex, slumpedVertex } from './meltshape';
+import { roundedVertex, slumpedVertex, MELT_SHRINK } from './meltshape';
 import { createDrips } from './drips';
 import { createMould } from './mould';
 
@@ -132,7 +132,7 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
     // losing its height to the slump and keeping its footprint, which is what
     // made the last seconds read as a cube pressed flat rather than one running
     // out. Ending at 0.55 of full size is what puts "shrinking" back in front.
-    const shrink = 0.45;
+    const shrink = MELT_SHRINK;
     body.scale.setScalar(1 - m * shrink);
     // The silhouette this frame: the measured widths blended by the very
     // influences three.js is blending the vertices with, at the same scale.

@@ -7,6 +7,7 @@
 // the landing page free of a ~150 kB parse that a player looking at six tiles
 // should never pay for.
 import { initCrazyGames } from '../net/crazygames';
+import '../net/y8ads'; // first: on the Y8 build it tracks AudioContexts from the start
 import { trackEvent } from '../net/analytics';
 import { hasDriftedPref, hasPausedPref, liftHintSeenPref, visitHintsFired, autoAccelPref } from '../data/controlprefs';
 import { sfxMutedPref } from '../audio/audioprefs';
@@ -16,13 +17,22 @@ import { setKeyAutoAccel } from '../input/input';
 import { renderHome } from '../ui/menu';
 import { TRACKS } from '../data/tracks';
 import { selectedTrack, firstVisitTrack } from '../data/trackselect';
+import { isUnlocked } from '../data/unlocks';
 import type { TrackDef } from '../data/tracks';
 import { hideLoading } from './loading';
 
 // The track to build the 3D game for, or null when this page is finished with -
 // the home page, or one of the dev capture modes, both of which return having
 // already rendered whatever they were going to render.
+// Replaced at build time (vite.config.ts): 'crazygames', 'y8' or 'itch'.
+// Missing under `vite dev`, which defines nothing - hence the typeof guard.
+declare const __BUILD_FLAVOR__: string;
+
 export async function bootPage(): Promise<TrackDef | null> {
+  // One line, so which portal's zip a page came from is never a guess: the
+  // three builds differ only in which SDK they carry, and from the outside
+  // they look identical.
+  console.info(`[formula ice] build: ${typeof __BUILD_FLAVOR__ === 'string' ? __BUILD_FLAVOR__ : 'dev'}`);
   const params = new URLSearchParams(location.search);
   void initCrazyGames(); // never awaited: a slow SDK must not delay the game
 
@@ -67,7 +77,11 @@ export async function bootPage(): Promise<TrackDef | null> {
   // opening a track, and gameplay conversion is scored on reaching gameplay - see
   // firstVisitTrack for the measurements and for why the menu no longer has to be
   // the front door.
-  const track = selectedTrack() ?? firstVisitTrack();
+  // A ?track= link to a map the player has not unlocked opens the menu instead,
+  // where the tile says what it costs (unlocks.ts). Links from before the locks
+  // existed still work for anyone who holds a medal on the map.
+  const picked = selectedTrack();
+  const track = (picked && isUnlocked(picked) ? picked : null) ?? firstVisitTrack();
   if (!track) {
     // Returning visitors only now. They have already been sold the game; picking
     // where to race is what they opened it for.

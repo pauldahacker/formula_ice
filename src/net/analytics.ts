@@ -4,6 +4,7 @@
 // silently no-ops until the 0004_events migration is applied.
 import { currentUserId, guestId, uuid } from './identity';
 import { activeMs, visibleMs } from './playtime';
+import { currentMode } from '../data/mode';
 
 const BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -36,7 +37,14 @@ const deviceKind = (): string =>
 // Elsewhere the same clock is just session age, which would make the column lie.
 const TIMED = new Set(['view_home', 'view_track', 'ready']);
 
-export function trackEvent(event: string, trackSlug?: string, timeMs?: number): void {
+/** A Grand Prix result, on race_finish / race_quit (0046). `icicles` is the rating after it, or null when unrated. */
+export type RaceFields = { position: number; field: number; icicles: number | null };
+
+// Grand Prix runs on its own page but is 'survival' to data/mode.ts (its code is
+// survival's), so the page, not the mode, says which it is.
+const eventMode = () => (location.pathname.endsWith('race.html') ? 'grandprix' : currentMode());
+
+export function trackEvent(event: string, trackSlug?: string, timeMs?: number, race?: RaceFields): void {
   if (!BASE || !KEY) return;
   try {
     void fetch(`${BASE}/rest/v1/events`, {
@@ -64,6 +72,12 @@ export function trackEvent(event: string, trackSlug?: string, timeMs?: number): 
         // No user agent on purpose: input kind and window size are what the game
         // adapts to, and they say what a UA string would without fingerprinting.
         device: deviceKind(),
+        // Which mode this row belongs to (0046). Read per event, not once: the
+        // menu toggle changes it without a page load. Before this every event but
+        // the two endings was mode-blind, so "who plays survival" was a guess.
+        mode: eventMode(),
+        // Only on Grand Prix results, so every other event's body is unchanged.
+        ...(race ? { race_position: race.position, race_field: race.field, race_icicles: race.icicles } : {}),
         // Gameplay-only, hidden-page-excluded clock: the one number comparable
         // to the playtime CrazyGames reports. Cumulative, so max() per visit wins.
         active_ms: activeMs(),

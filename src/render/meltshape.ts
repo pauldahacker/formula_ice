@@ -17,6 +17,11 @@ const R = PLAYER_SIZE / 2;
 // Deterministic lumpiness from a direction, layered sines like the frost jitter
 // in cube.ts: coincident vertices get identical offsets, so the mesh stays
 // watertight, and every run melts into the same lopsided shape.
+// How much of its size a fully melted cube has lost. Shared by the player's cube
+// (melt.ts) and the race's opponents (ghost.ts), so a rival at half melt is the
+// size you are at half melt.
+export const MELT_SHRINK = 0.45;
+
 export function lump(x: number, y: number, z: number): number {
   return (Math.sin(x * 4.1 + y * 2.7 + 1.3) + Math.sin(z * 3.3 - y * 1.9) * 0.6) / 1.6;
 }

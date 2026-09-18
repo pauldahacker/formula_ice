@@ -5,8 +5,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Formula Ice
 
 A browser ice-cube racing game with two modes off one codebase: **Time Trial**
-(laps against the clock, ghosts, medals) and **Survival** (melt management, a
-distance score, its own leaderboard). Three.js + TypeScript + Vite, no framework,
+(laps against the clock, ghosts, medals) and **Grand Prix** (three-lap races
+against real players' recorded laps, where your cube melts, with a rank ladder).
+Grand Prix is what the menu shows where Survival used to be; **Survival** (melt
+management, a distance score, its own leaderboard) is still in the code and is
+what Grand Prix is built on, but no menu leads to it any more. Three.js + TypeScript + Vite, no framework,
 no UI library. Ships to CrazyGames (with their SDK) and to itch/Y8 (without it).
 Leaderboards, ghosts and metrics run on Supabase.
 
@@ -38,7 +41,7 @@ decision rather than a side effect of merging.
 | `audio/` | music, sfx, and their prefs |
 | `data/` | the track registry, records, preferences, the trainer asset loader |
 | `net/` | Supabase: analytics, leaderboard, identity, playtime, the CrazyGames SDK seam |
-| `dev/` | **not shipped.** Track editor, metrics dashboard, store-cover renderer |
+| `dev/` | tooling, **not shipped - except Grand Prix's page** (`race.ts`, `raceladderui.ts`), which still lives here from its prototype days and IS a build input |
 
 ## Two modes, one entry point
 
@@ -68,10 +71,73 @@ never at build time.
 - `render/melt.ts` + `meltshape.ts`, `lava.ts`, `contrail.ts`, `aurora.ts` are the
   survival visuals and are **strictly cosmetic** — they never feed back into physics.
 
+## Grand Prix
+
+`race.html` -> `dev/race.ts` is a second page. It fetches a pack of opponents,
+hands it to the game through a seam, and then imports `core/main.ts` **in survival
+mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
+`'survival'`; analytics says `'grandprix'` by looking at the page
+(`net/analytics.ts`).
+
+- **The seam is `sim/meltrace.ts` (`MeltRaceField`).** `race.ts` owns the numbers
+  and the DOM (HUD, end screen); `main.ts` owns the loop and reads the field every
+  step. It is null on `index.html`, so none of this runs there. `entries` is
+  replaced, never mutated, to hand over a new pack: `main.ts` re-seats it on the
+  next restart, reusing the ghost cubes. **There is no page reload between races**
+  - there was, and it put a loading screen at the moment players decide to go again.
+- **Opponents are time-trial laps** (`net/ghostfield.ts`), drawn in slices of lap
+  time around a target pace. A pack is ALWAYS five: fast players' best laps are
+  rolling-start laps, which used to be refused and left the top ranks with grids of
+  3, 1 and 0. They are given a synthetic standing launch (`sim/racelaunch.ts`) and
+  used as recorded for laps two and three.
+- **A race recording is lap 1 + flying laps + a cool-down lap, seams blended**
+  (`sim/racelap.ts`). Ask `finishStep`, never `frames.length`, whether a ghost has
+  finished. Frames a grid slot or a seam moved are put back on the road
+  (`roadFollower`): they kept their recorded height and sank 3.4m on track2.
+- **The economy is `sim/raceladder.ts` + `sim/racepace.ts`, all pure and tested.**
+  Icicles (`rating` x 1000) are the visible ladder. `pace` is hidden: where the
+  player really drives, learned Elo-style from their place among the finishers.
+  The pack is drawn at the SLOWER of the two (`packRate`). A finished race pays
+  Paul's by-rank table + a winning-margin bonus + a pull toward pace, so icicles
+  settle at skill instead of everyone floating to ~830. **The pull never drains a
+  player in their first 12 races** - their pace is not measured yet.
+- **Ranks are HELD**, lost only 30 icicles under their line (`heldRank`). The held
+  rank - not the raw icicles - picks the table row, the scripted melt-outs and the
+  melt rule (`sim/meltrank.ts`). Do not derive a rank from `rating` alone in UI.
+- **Tracks open on races FINISHED** (`sim/racetracks.ts`), not on rank and not on
+  time trial's medal chain. Melting out or quitting is not a finish.
+- **Who melts out of the pack is decided, not rolled** (`sim/packmelt.ts`): the two
+  slowest at Snowflake, one at Frost, none above; everyone else is capped below 1.
+  Ghosts are not charged for drifting - a recording cannot tell a drift from a wall
+  scrape. For the player, drift melt is `isDrifting` (slide AND drift charge), never
+  `isSliding`, which wall grinding also sets. The HUD bar uses the same test.
+- **The rank board is a server copy, never read back into the game**
+  (`net/gpboard.ts`, `ui/rankboard.ts`, table `gp_ladder`, function `submit-gp`). A
+  failed submit costs a place on a board and nothing else. Time-trial players are
+  SEEDED onto it by pace (`gp_seed_from_time_trial()`, re-runnable, deliberately
+  not a trigger on `scores`); a veteran's first visit adopts their seeded PACE and
+  starts their icicles at Frost. **`supabase/functions/_shared/gpcheck.ts` repeats
+  the client's ladder constants** because it runs on the server; a test loads it
+  and holds the two together. Change a rank line, the buffer or a payout cap and
+  that test tells you to change both.
+- **Never edit a migration that has been applied.** `supabase migration list` and
+  `supabase db push --dry-run` are read-only and say what the server has; a change
+  to an applied file is a new file (0048 exists because 0047 was already pushed).
+  Game functions deploy with `--no-verify-jwt`: the game calls them with the
+  publishable key, not a login, and without the flag every call is a 401.
+- **Real newcomer pace is measured, not guessed**: over 4,972 players on track2,
+  the first lap ever has a median of 20.0s and the first three average 18.0s. The
+  leaderboard holds BESTS and is the wrong source for anything about newcomers.
+- **Dev previews** (DEV builds only, nothing saved): `race.html?icicles=N` sees the
+  game from any rank, `&finish=1..6|melt` ends the race on the grid so the end
+  screen can be looked at, `?ladder=reset` starts a newcomer, `?p=0.9` forces a
+  pack pace (unrated). The end screen is staged (result, then rank, then buttons)
+  and plays faster after a player's fifth race; a click skips it.
+
 ## dev/
 
-`dev/` is a quarter of the source and no player ever runs it. Only `index.html` is a
-build input; `editor.html`, `metrics.html`, `survival.html` and `concept.html` are
+`dev/` is a quarter of the source and, apart from Grand Prix's page (above), no
+player ever runs it. `index.html` and `race.html` are the build inputs; `editor.html`, `metrics.html`, `survival.html` and `concept.html` are
 served under `vite dev` but never bundled, and `cubeshot.ts` is gated behind `?cube=1`.
 The metrics dashboard is two pages on a shared library: `metrics.html`→`metrics.ts`
 (time trial) and `survival.html`→`survivalmetrics.ts` (survival), both built from
@@ -117,7 +183,9 @@ and the reasoning is in comments at each site.
   duplicate the one rule on purpose. The survival board sorts `metres.desc`, inverted
   from time trial.
 - **`events.time_ms` is overloaded**: milliseconds on `lap_finish`, **metres** on
-  `survival_end`, a **displayed lap** on `survival_medal`. Every metrics view states
+  `survival_end`, a **displayed lap** on `survival_medal`, the **three-lap race
+  time** on `race_finish` (null if the cube melted) and **ms into the race** on
+  `race_quit`. Every metrics view states
   which meaning it reads (migration 0042 header). Never mix them.
 - **Survival medal ladders live only in `data/tracks.ts`** (`survivalMedals?`), and
   `.ice` is the melt-ramp cap handed to `createSurvival`. A track with no ladder falls
@@ -125,15 +193,22 @@ and the reasoning is in comments at each site.
 
 ## Verifying a change
 
-There is no framework and no CI. In rough order of what catches what:
+There is no test framework. CI runs the first two steps below on push; the other
+two it cannot. In rough order of what catches what:
 
 1. `npm run build` — runs `tsc` first, so type errors gate everything.
 2. `npm test` — the silent-failure net. Roughly half is time trial (lap detection
    against all six recorded trainer laps, reverse and shortcut laps, two-lap counting,
-   trainer easing, medal ladders, ghost codec) and half is survival (ladders ascend,
+   trainer easing, medal ladders, ghost codec), a quarter survival (ladders ascend,
    the melt cap, flake placement and refill, distance down every branch, survival lap
-   counting). Read the header for measured coverage AND its known blind spot.
-3. Drive it. `npm run dev`, then all six tracks. Anything visual — camera feel,
+   counting) and the rest Grand Prix (the economy, held ranks, pace, pack melt, race
+   recordings on all six tracks, and the server check against the client's rules). Read the header for measured coverage AND its known blind spot.
+3. Drive it. `npm run dev`, then all six tracks, in both modes. **An agent in the
+   browser pane cannot do this step**: the pane never fires `requestAnimationFrame`
+   and freezes CSS animation, so the loop does not run. It can read state, measure
+   layout and fire the dev seams (`window.__race`, `window.__ui`), which is how the
+   Grand Prix UI was checked - but nothing there has been SEEN moving until a person
+   drives it. Say so rather than implying otherwise. Anything visual — camera feel,
    layout, colour, whether a control is reachable by a thumb — is invisible to
    both of the above.
 4. On a real phone. 44% of players are on touch and the emulator will not tell

@@ -2,6 +2,7 @@
 // sliding out only while paused.
 import { iconPause, iconSettings, iconHome } from './icons';
 import { currentMode } from '../data/mode';
+import { menuPath } from '../data/racemode';
 
 // In-game top-left controls. While driving only the pause button is up;
 // pausing slides out settings and home. The restart icon stays GONE - the
@@ -75,5 +76,6 @@ export function createTopBar(h: TopBarHandlers): TopBar {
 // opened by link or by the first-visit drop left storage saying survival, and
 // the menu came back with its toggle on the wrong mode (Paul).
 export function goHome(): void {
-  location.href = location.pathname + '?mode=' + currentMode();
+  // menuPath: from the race page, home is index.html beside it, not race.html.
+  location.href = menuPath() + '?mode=' + currentMode();
 }

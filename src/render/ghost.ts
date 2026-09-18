@@ -11,6 +11,7 @@ import { orientBodyToSurface } from './cube';
 import type { PlayerState } from '../sim/player';
 import { surfaceNormal, followTrackIndex } from '../sim/track';
 import { createCubeEffects } from './effects';
+import { MELT_SHRINK } from './meltshape';
 import type { Mover } from './effects';
 import type { MapSystem } from '../sim/map';
 
@@ -60,6 +61,7 @@ export type Ghost = {
   // (trainer.ts). Survives show()/hide() - it is a property of the recording
   // being replayed, not of one appearance.
   setRate(rate: number): void;
+  setMelt(melt: number): void; // 0..1: a race opponent shrinks as the player does (melt.ts), base planted. Cosmetic.
   // World point just above the cube for a floating name tag, or null when the
   // ghost isn't visible (so the tag hides with it).
   anchor(): THREE.Vector3 | null;
@@ -67,7 +69,8 @@ export type Ghost = {
 
 // Defaults to the blue "own best" apparition; pass a style for a second,
 // visually distinct ghost (e.g. the pink leaderboard rival).
-export type GhostStyle = { bodyColor?: number; trailColor?: number };
+/** `opacity`: time trial's ghosts are a hint at 0.45; a race's rivals are cubes you are fighting, so they come in solid (main.ts). */
+export type GhostStyle = { bodyColor?: number; trailColor?: number; opacity?: number };
 
 export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
   // Blue, matching the "you" rows on the boards. The confusion this caused the
@@ -90,7 +93,7 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
   const material = new THREE.MeshStandardMaterial({
     color: bodyColor,
     transparent: true,
-    opacity: 0.45,
+    opacity: style.opacity ?? 0.45,
     depthWrite: false, // never occludes the world or the player
     flatShading: true,
   });
@@ -135,6 +138,11 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
     },
     setRate(r: number) {
       rate = Number.isFinite(r) && r > 0 ? r : 1;
+    },
+    setMelt(melt: number) {
+      const m = Math.min(1, Math.max(0, melt));
+      body.scale.setScalar(1 - m * MELT_SHRINK);
+      body.position.y = (-m * MELT_SHRINK * PLAYER_SIZE) / 2;
     },
     sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number) {
       if (!recording || !wrapper.visible) return;

@@ -41,7 +41,7 @@ import { PLAYER_SIZE } from '../core/constants';
 // At 20 the budget is 20s on lap one against a newcomer's ~25s lap, so lap one
 // forgives ONE missed flake and not two, lap two forgives none, and from lap
 // three the flakes are the lap.
-const MELT_FULL_S = 20;
+export const MELT_FULL_S = 20;
 // Multiplied into that rate per completed lap. Only lap one is flat, so the
 // heat is already on by lap two, and it doubles by lap four.
 const MELT_LAP_RAMP = 1.28;
@@ -362,12 +362,19 @@ const WALL_MARGIN_MIN = 1.6;
 // afterwards (render/snowflake.ts) and cannot change the outcome.
 // 4 read as magnetic - flakes you had not aimed at came to you.
 const FLAKE_REACH = 3.2;
-const FLAKE_REACH_SQ = FLAKE_REACH * FLAKE_REACH;
 // How high above the cube's own centre line a flake floats.
 const FLAKE_HOVER = 0.55;
 
-/** One pickup, in world space. Plain numbers: sim/ does not know about meshes. */
-export type Flake = { x: number; y: number; z: number; taken: boolean };
+/** One pickup, in world space. Plain numbers: sim/ does not know about meshes.
+ *  `byGhost`: taken by a melt-race ghost, so it vanishes rather than flying into
+ *  the player's cube (render/snowflake.ts). */
+export type Flake = { x: number; y: number; z: number; taken: boolean; byGhost?: boolean };
+
+/** The melt race's variant of the rule (race.html). `flatMelt`: no per-lap ramp
+ *  - a three-lap race is decided by position, not by which lap you are on.
+ *  `reach`: pickup distance in metres, shorter than survival's so a row of three
+ *  is a choice of one. */
+export type SurvivalOptions = { flatMelt?: boolean; reach?: number };
 
 export type SurvivalState = {
   /** 0 intact .. 1 gone. */
@@ -391,7 +398,8 @@ export type SurvivalState = {
 
 export type Survival = {
   state: SurvivalState;
-  step(player: PlayerState, dt: number): void;
+  /** `scale` multiplies this step's melt - the melt race's lever (sim/meltrace.ts). */
+  step(player: PlayerState, dt: number, scale?: number): void;
   /** True once per completed lap, for the caller to flash the line. Clears when read. */
   takeLapped(): boolean;
   /** True once per flake collected, for the caller to sound it. Clears when read. */
@@ -543,7 +551,13 @@ function offsetForLap(lap: number, u: number, side: number): number {
 
 /** `iceLap` is the track's top medal rung, as displayed (survivalmedals.ts), or
  *  null on a track with no ladder authored. It is where the ramp stops. */
-export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: number | null = null): Survival {
+export function createSurvival(
+  track: BuiltTrack,
+  trainer: Trainer,
+  iceLap: number | null = null,
+  opts: SurvivalOptions = {}
+): Survival {
+  const reachSq = (opts.reach ?? FLAKE_REACH) ** 2;
   const capRung = rampCapRung(iceLap);
   // The lap the ramp stops on, as placeFlakes counts laps: rung is measured from
   // the first lap that is NOT flat, so the two differ by MELT_FLAT_LAPS - 1.
@@ -664,7 +678,7 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
   return {
     state,
 
-    step(player: PlayerState, dt: number) {
+    step(player: PlayerState, dt: number, scale = 1) {
       if (state.over) return;
       state.elapsedMs += dt * 1000;
 
@@ -717,7 +731,7 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
         if (f.taken) continue;
         const dx = player.x - f.x;
         const dz = player.z - f.z;
-        if (dx * dx + dz * dz > FLAKE_REACH_SQ) continue;
+        if (dx * dx + dz * dz > reachSq) continue;
         f.taken = true;
         state.flakesLeft--;
         // A FULL refill, not a top-up. Partial credit turns every flake into
@@ -733,7 +747,7 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
       // went round forever. What ice caps is the flake LAYOUT (placeFlakes), so
       // from there the refills stay put while the melt gains on them, and the lap
       // after ice is the first one they cannot cover.
-      const rung = Math.max(0, state.lap - (MELT_FLAT_LAPS - 1));
+      const rung = opts.flatMelt ? 0 : Math.max(0, state.lap - (MELT_FLAT_LAPS - 1));
       state.meltRate = rampRate(rung);
       // Clamped here rather than in the ramp: the sky has a hottest it can look,
       // and the melt has no fastest it can go.
@@ -743,7 +757,7 @@ export function createSurvival(track: BuiltTrack, trainer: Trainer, iceLap: numb
       // are over. The curve front-loads the change so the second lap already
       // looks hotter than the first, which is when the player needs telling.
       state.heat = Math.min(1, Math.sqrt((state.meltRate - 1) / (MELT_RATE_MAX - 1)));
-      state.melt += (dt / MELT_FULL_S) * state.meltRate;
+      state.melt += (dt / MELT_FULL_S) * state.meltRate * scale;
       if (state.melt >= 1) {
         state.melt = 1;
         state.over = true;

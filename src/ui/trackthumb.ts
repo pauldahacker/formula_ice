@@ -84,7 +84,11 @@ function thumbInk(): string {
 // which is what makes the pause tile appear at all.
 export function drawPreview(mapEl: HTMLElement, proj: TrackProjection): void {
   const canvas = document.createElement('canvas');
-  mapEl.replaceChildren(canvas);
+  // Replace only the drawing: a locked tile keeps its padlock in here too
+  // (tracktile.ts), inside the thumb so a thumb squeezed to nothing on a short
+  // landscape phone takes the lock with it instead of leaving it over the name.
+  mapEl.querySelector('canvas')?.remove();
+  mapEl.prepend(canvas);
 
   const paint = () => {
     const box = mapEl.getBoundingClientRect();

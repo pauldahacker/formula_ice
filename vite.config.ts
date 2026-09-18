@@ -14,6 +14,9 @@ import { fileURLToPath } from 'node:url';
 const y8Sdk = process.env.Y8_SDK === '1';
 const noCgSdk = process.env.NO_CG_SDK === '1' || y8Sdk;
 const Y8_APP_ID = '6a9eac7b38fed6db2f261fc8';
+// Y8's numeric game id (#282421), requested by their QA: the second init()
+// argument, which is also what switches their ad breaks on (net/y8ads.ts).
+const Y8_GAME_ID = '282421';
 
 function dropCrazyGamesSdk(): Plugin {
   return {
@@ -31,7 +34,7 @@ function dropCrazyGamesSdk(): Plugin {
 
 // The Y8 SDK, loaded from their CDN (their integration notes forbid bundling a
 // copy) and initialised on its ready event - the snippet from the Y8 developer
-// page, minus adConfig. `autoLogin` lets y8.com sign its users in; the game's
+// page, with adConfig carrying the game id. `autoLogin` lets y8.com sign its users in; the game's
 // own identity stays guest-based and reads nothing from it, so this is purely
 // the handshake their QA looks for.
 //
@@ -58,7 +61,7 @@ function injectY8Sdk(): Plugin {
             injectTo: 'body',
             children:
               `window.addEventListener("y8sdk.ready",function(){` +
-              `try{var s=y8.sdk();s.init({appId:${JSON.stringify(Y8_APP_ID)},autoLogin:true});` +
+              `try{var s=y8.sdk();s.init({appId:${JSON.stringify(Y8_APP_ID)},autoLogin:true},{gameId:${JSON.stringify(Y8_GAME_ID)}});` +
               `s.onAuth(function(){})}catch(e){}},{once:true});` +
               `if(window.y8&&window.y8.emitReadyEvent){window.y8.emitReadyEvent()}`,
           },
@@ -144,7 +147,12 @@ export default defineConfig({
   ],
   // Folded into the bundle so the SDK lookup in src/net/crazygames.ts drops out
   // of the Y8 build along with the script tag above.
-  define: { __CG_SDK__: String(!noCgSdk) },
+  define: {
+    __CG_SDK__: String(!noCgSdk),
+    // Which portal this build is for, stamped into the console at boot so a
+    // zip can be told apart from the running page (boot.ts).
+    __BUILD_FLAVOR__: JSON.stringify(y8Sdk ? 'y8' : noCgSdk ? 'itch' : 'crazygames'),
+  },
   build: {
     // Its own folder, so the two uploads can never be confused for each other -
     // and so a portal build doesn't quietly overwrite the CrazyGames one.
@@ -152,6 +160,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        // Grand Prix (the melt race). Its tuning panel is DEV-only (dev/race.ts).
+        race: fileURLToPath(new URL('./race.html', import.meta.url)),
       },
     },
   },

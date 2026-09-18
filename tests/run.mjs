@@ -71,6 +71,7 @@ const load = (p) => server.ssrLoadModule(p);
 
 const { createMapSystem } = await load('/src/sim/map.ts');
 const { mandatoryNodes } = await load('/src/sim/lap.ts');
+const { findContainingSampleIndex } = await load('/src/sim/trackquery.ts');
 const { mapPaths } = await load('/src/sim/map.ts');
 const { decodeGhost, encodeGhost } = await load('/src/net/ghostcodec.ts');
 const { TRACKS } = await load('/src/data/tracks.ts');
@@ -81,6 +82,20 @@ const { createSurvival, buildLapDistance, maxGapS, meltBudgetS, rampCapRung, fla
 // its value, and a mismatch would surface as this test's own claim failing.
 const MELT_FULL_S_FOR_TEST = 20;
 const { survivalMedalFor, nextSurvivalTarget } = await load('/src/data/survivalmedals.ts');
+const { unlockGate, isUnlocked, unlockedCount, medalsAway, nextToMedal } = await load('/src/data/unlocks.ts');
+const { meltScale, meltScaleNow, isDrifting, DRIFT_MELT_MULT, createProgress, raceResult, DEFAULT_RULE } = await load('/src/sim/meltrace.ts');
+const { ruleForRank } = await load('/src/sim/meltrank.ts');
+const { createPlayerState, stepPlayer } = await load('/src/sim/player.ts');
+const { flyingLap, buildRaceRecording, gridStart, roadFollower } = await load('/src/sim/racelap.ts');
+const { followTrackIndex, sampleGroundHeight } = await load('/src/sim/trackquery.ts');
+const { standingLap, isRolling, openingSpeed } = await load('/src/sim/racelaunch.ts');
+const ladderMod = await load('/src/sim/raceladder.ts');
+const { START_PACE, packRate, paceAfter, marginBonus, BIG_MARGIN, seededLadder, pacePull, PULL_CAP } = await load('/src/sim/racepace.ts');
+const { TRACK_RACES, mapOpen, racesFor, finishedOf } = await load('/src/sim/racetracks.ts');
+const gpcheck = await load('/supabase/functions/_shared/gpcheck.ts');
+const { createRaceBot } = await load('/src/sim/racebot.ts');
+const { stepPackMelt, freshRacer, doomOrder, DOOM_AT } = await load('/src/sim/packmelt.ts');
+const { layoutRows, createRespawner } = await load('/src/sim/raceflakes.ts');
 
 // Every shipped map paired with the trainer recorded on it.
 const MAPS = [
@@ -860,6 +875,634 @@ for (const [mapFile, tutFile, trainer] of SURVIVAL_MAPS) {
     assertFlakesOnRoad(sys, sv.state.flakes, `lap ${sv.state.lap + 1}`);
   });
 }
+
+// --- Track unlocks -----------------------------------------------------------
+// The chain is TRACKS order and the rule is injectable, so this needs no DOM.
+check('track unlocks follow the medal chain and honour held medals', () => {
+  const none = () => false;
+  eq(isUnlocked(TRACKS[0], none), true, 'the first track is always open');
+  eq(unlockedCount(none), 1, 'a fresh player has one track');
+  for (let i = 1; i < TRACKS.length; i++) {
+    eq(unlockGate(TRACKS[i], none)?.url, TRACKS[i - 1].url, `${TRACKS[i].name}: gated by the track before it`);
+  }
+  const medalledFirst = (url) => url === TRACKS[0].url;
+  eq(isUnlocked(TRACKS[1], medalledFirst), true, 'a medal on the first opens the second');
+  eq(isUnlocked(TRACKS[2], medalledFirst), false, 'but not the third');
+  eq(unlockedCount(medalledFirst), 2, 'two open after one clear');
+  // A record on a later map (a pre-lock deep link) opens that map, and the one
+  // after it, without touching the ones before.
+  const medalledThird = (url) => url === TRACKS[2].url;
+  eq(isUnlocked(TRACKS[2], medalledThird), true, 'a held medal opens its own map');
+  eq(isUnlocked(TRACKS[3], medalledThird), true, 'and the one after it');
+  eq(isUnlocked(TRACKS[1], medalledThird), false, 'not the one before');
+  // The price printed on a locked tile: unmedalled tracks before it in the chain.
+  eq(medalsAway(TRACKS[0], none), 0, 'an open map is 0 away');
+  eq(medalsAway(TRACKS[1], none), 1, 'the second map is one medal away for a fresh player');
+  eq(medalsAway(TRACKS[3], none), 3, 'the fourth is three');
+  eq(medalsAway(TRACKS[3], medalledFirst), 2, 'and two once the first is medalled');
+  eq(nextToMedal(medalledFirst).url, TRACKS[1].url, 'the next medal comes from the second map');
+});
+
+// --- Melt race rule ----------------------------------------------------------
+check('melt race: the leader melts fastest, a draft slows it, alone is neutral', () => {
+  const rule = { leadScale: 1.6, draftScale: 0.5, draftM: 14 };
+  eq(meltScale(100, [], rule).scale, 1, 'no field, no race');
+  const lead = meltScale(120, [100, 80], rule);
+  eq(lead.rank, 1, 'ahead of both');
+  eq(lead.scale, 1.6, 'leading costs melt');
+  eq(lead.leadGapM, 0, 'the leader has no gap');
+  const draft = meltScale(100, [110, 80], rule);
+  eq(draft.rank, 2, 'one ahead');
+  eq(draft.drafting, true, '10m behind is a draft');
+  eq(draft.scale, 0.5, 'and a draft slows the melt');
+  eq(draft.leadGapM, 10, 'gap to the leader');
+  const open = meltScale(100, [130, 80], rule);
+  eq(open.scale, 1, '30m back is neither leading nor drafting');
+  eq(meltScale(100, [110], DEFAULT_RULE).field, 2, 'field counts the player');
+  // Progress accumulates from the first reading; the line is a jump back by
+  // more than half a lap, and only counts once most of a lap was covered.
+  const p = createProgress(300);
+  eq(p.update(290), 0, 'the start line is not lap distance zero: first reading is zero progress');
+  eq(p.update(295), 5, 'five metres on');
+  eq(p.update(2), 0, 'across the line early: progress restarts at the line (as survival does), no lap banked');
+  for (let at = 10; at <= 290; at += 10) p.update(at);
+  eq(p.update(2), 300, 'a full lap later, the wrap banks lap one');
+  p.reset();
+  eq(p.update(150), 0, 'reset forgets everything');
+  // The finish: the pack's time is its lap times laps; position counts who beat you.
+  const pack = [{ name: 'a', timeMs: 17000 }, { name: 'b', timeMs: 18000 }];
+  const win = raceResult(50000, pack, 3);
+  eq(win.position, 1, '50s beats 51s and 54s');
+  eq(win.order[0].you, true, 'and tops the order');
+  const mid = raceResult(52000, pack, 3);
+  eq(mid.position, 2, '52s is behind a (51s) only');
+  eq(mid.field, 3, 'field counts the player');
+  const dnf = raceResult(null, pack, 3);
+  eq(dnf.dnf, true, 'melted out');
+  eq(dnf.position, 3, 'is last');
+  eq(dnf.order[2].timeMs, null, 'with no time');
+  // Laps two and three are flying laps when a ghost has one.
+  const fly = raceResult(45000, [{ name: 'a', timeMs: 17000, flyingMs: 14000 }], 3);
+  eq(fly.order[0].timeMs, 45000, '17 + 14 + 14 = 45s ties, and you sort first');
+  eq(fly.position, 1, 'a tie is not a beat');
+});
+
+check('a flying lap crosses the line at speed and is shorter than the standing one', () => {
+  // A straight lap: 2s of steady acceleration to 20 m/s, then 10s flat out.
+  const dt = 1 / 120;
+  const frames = [];
+  let x = 0;
+  let v = 0;
+  for (let i = 0; i < 12 * 120; i++) {
+    v = Math.min(20, v + 10 * dt);
+    x += v * dt;
+    frames.push({ x, y: 0, z: 0, heading: 0 });
+  }
+  const fly = flyingLap({ frames }, dt);
+  const opening = Math.hypot(fly.frames[12].x - fly.frames[0].x) / (12 * dt);
+  near(opening, 20, 1, 'first tenth of a second runs at the crossing speed');
+  eq(fly.frames.length < frames.length, true, 'and the lap is shorter');
+  // The launch took 2s and covered 20m at an average of 10 m/s; flown at 20 it takes 1s.
+  near((frames.length - fly.frames.length) * dt, 1, 0.1, 'by about the second the launch no longer costs');
+  near(fly.frames[fly.frames.length - 1].x, x, 0.01, 'and ends where the recording ends');
+});
+
+check('a three-lap ghost is one fluid line through every crossing', () => {
+  // Real recorded trainer laps: unblended, the gate jump was 6x a normal step on
+  // the first track and 30x on Cold Cuts, with the heading snapping 0.19 rad.
+  for (const slug of ['track2', 'track3']) {
+  const lap = decodeGhost(String(pub(`tutors/${slug}_lap1.json`).blob));
+  const race = buildRaceRecording(lap, 3);
+  const fly = flyingLap(lap);
+  // Three laps raced, then a cool-down lap: a ghost that has finished drives on
+  // instead of parking on the line (racelap.ts). The finish is where the RACE ends.
+  eq(race.recording.frames.length, lap.frames.length + 3 * fly.frames.length, 'standing lap + two flying laps + the cool-down');
+  eq(race.finishStep, lap.frames.length + 2 * fly.frames.length, 'the finish is the end of the third lap, not of the recording');
+  near(race.finishMs, race.finishStep * 1000 / 120, 0.01, 'race time is the finish step x the physics step');
+  eq(buildRaceRecording(lap, 3, undefined, { lat: 2.4, back: 7 }).finishStep > race.finishStep, true, 'a grid slot further back waits first, and that wait is in its time');
+  const f = race.recording.frames;
+  const steps = [];
+  for (let i = 1; i < f.length; i++) steps.push(Math.hypot(f[i].x - f[i - 1].x, f[i].z - f[i - 1].z));
+  const sorted = [...steps].sort((a, b) => a - b);
+  const typical = sorted[Math.floor(sorted.length * 0.9)];
+  const seams = [lap.frames.length, lap.frames.length + fly.frames.length, lap.frames.length + 2 * fly.frames.length]; // the last is the finish itself
+  for (const s of seams) {
+    const worst = Math.max(...steps.slice(s - 70, s + 70));
+    eq(worst < typical * 1.6, true, `${slug} seam at frame ${s}: worst step ${worst.toFixed(3)}m against a fast step of ${typical.toFixed(3)}m`);
+    // Heading: no snap either.
+    const dh = Math.abs(Math.atan2(Math.sin(f[s].heading - f[s - 1].heading), Math.cos(f[s].heading - f[s - 1].heading)));
+    eq(dh < 0.05, true, `${slug} seam at frame ${s}: heading turns ${dh.toFixed(3)} rad in one step`);
+  }
+  }
+});
+
+check('race ladder: position moves the rating, and the peak rank opens the maps', () => {
+  const { ratingDelta, tierOf, applyRace, packPercentile, points, freshLadder } = ladderMod;
+  // Field of five, in icicles: a win pays far more than a podium, the back costs less than a win pays.
+  eq([1, 2, 3, 4, 5, 6].map((p) => points(ratingDelta(p, 6, false))).join(','), '80,50,25,15,0,-5', 'the six-cube table');
+  eq(points(ratingDelta(2, 6, true)), -15, 'melting out costs more than last');
+  eq(points(ratingDelta(1, 5, false)), 80, 'a win is a win in a short field');
+  eq(points(ratingDelta(5, 5, false)), -5, 'and last is last');
+  // BY RANK: the higher you are, the less a place pays and the more it costs.
+  const { TIERS } = ladderMod;
+  const row = (rating) => [1, 2, 3, 4, 5, 6].map((p) => points(ratingDelta(p, 6, false, rating)));
+  // Paul's numbers (2026-09-18), all five rows, pinned: a change here is a change to the game's economy.
+  eq(TIERS.map((t) => `${row(t.from).join(' ')} / ${t.melt}`), [
+    '80 50 25 15 0 -5 / -15',
+    '70 40 20 5 -5 -10 / -30',
+    '60 35 15 0 -10 -20 / -50',
+    '50 30 10 -5 -20 -35 / -70',
+    '40 25 5 -10 -35 -55 / -100',
+  ], 'the table, by rank');
+  eq(points(ratingDelta(4, 6, false, 0.2)), 15, 'fourth as a Snowflake: +15');
+  eq(points(ratingDelta(4, 6, false, 0.75)), -5, 'fourth at Glacier costs');
+  eq(points(ratingDelta(1, 6, false, 0.299)) > points(ratingDelta(1, 6, false, 0.3)), true, 'the row is the rank you started the race in');
+  const rows = TIERS.map((t) => row(t.from));
+  rows.forEach((r, t) => {
+    for (let p = 1; p < 6; p++) eq(r[p] < r[p - 1], true, `${TIERS[t].name}: every place down pays less`);
+    eq(TIERS[t].melt < r[5], true, `${TIERS[t].name}: melting out costs more than finishing last`);
+    eq(points(ratingDelta(3, 6, true, TIERS[t].from)), TIERS[t].melt, `${TIERS[t].name}: and that is what a melt is charged`);
+  });
+  for (let t = 1; t < rows.length; t++) {
+    for (let p = 0; p < 6; p++) eq(rows[t][p] < rows[t - 1][p], true, `${TIERS[t].name} place ${p + 1}: worth less than a rank below`);
+    eq(TIERS[t].melt < TIERS[t - 1].melt, true, `${TIERS[t].name}: a melt costs more than a rank below`);
+  }
+  // What placing at random is worth: less at every rank, a climb at the bottom, a slide at the top.
+  const drift = rows.map((r) => r.reduce((a, b) => a + b, 0));
+  for (let t = 1; t < drift.length; t++) eq(drift[t] < drift[t - 1], true, `${TIERS[t].name}: racing at random is worth less than a rank below`);
+  eq(drift[0] > 100, true, 'a Snowflake climbs just by racing');
+  eq(drift[4] < 0, true, 'Blizzard takes better than average to stand still');
+  const { finishCall } = ladderMod;
+  eq([1, 2, 3, 4, 5].map((p) => finishCall(p, 5)).join(' | '), "Ice cold! | Well done! | Excellent driving! | You'll do better next time! | Ouch!", 'a field of five');
+  eq(finishCall(4, 12), 'Great driving!', '4th of 12 is inside the top 40%');
+  eq(finishCall(7, 12), 'Good driving!', '7th of 12 is 58%');
+  eq(finishCall(1, 5, true), 'Ouch!', 'melting out, wherever the counter stood');
+  eq(tierOf(0).name, 'Snowflake', 'bottom tier');
+  eq(tierOf(0.3).name, 'Frost', 'boundaries belong to the tier above');
+  eq(tierOf(0.5).name, 'Ice', 'the middle tier');
+  eq(tierOf(0.99).name, 'Blizzard', 'top tier');
+  const fresh = freshLadder();
+  eq(tierOf(fresh.rating).name, 'Snowflake', 'everyone starts as a Snowflake');
+  near(packPercentile(fresh.rating), 0.8, 1e-9, 'racing laps slower than 80% of the board');
+  const order = ['a', 'b', 'c', 'd', 'e', 'f'];
+  // (Tracks opened on ranks here until 2026-09-18; they open on races finished now - racetracks.ts, tested below.)
+  const promoted = applyRace({ rating: 0.29, medals: {}, races: 0 }, 'a', { position: 1, field: 6, dnf: false }, order);
+  eq(promoted.promoted, 'Frost', 'a win from 290 reaches Frost');
+  eq(promoted.unlocked, null, 'and a rank opens no track any more');
+  const melt = { position: 6, field: 6, dnf: true };
+  const melts = (l, n) => (n ? melts(applyRace(l, 'a', melt, order).ladder, n - 1) : l);
+  // A rank is held until the rating is 30 under its line (heldRank): 370 -> 340 -> 310 -> 280 is still Frost.
+  const holding = applyRace(melts(promoted.ladder, 2), 'a', melt, order);
+  eq([holding.to, holding.demoted, holding.toTier], [0.28, null, 1], 'under the line but inside the buffer: still Frost, and not news');
+  near(holding.delta, -0.03, 1e-9, "and still charged Frost's melt, not Snowflake's: the row is the rank held");
+  const dropped = applyRace(holding.ladder, 'a', melt, order); // -> 250
+  eq([dropped.to, dropped.demoted, dropped.toTier], [0.25, 'Snowflake', 0], 'past the buffer: down to Snowflake');
+  // Medals per track: 3rd bronze, 2nd silver, 1st gold; the best is kept.
+  const bronze = applyRace(fresh, 'a', { position: 3, field: 6, dnf: false }, order);
+  eq(bronze.medal, 'bronze', 'third wins bronze');
+  const gold = applyRace(bronze.ladder, 'a', { position: 1, field: 6, dnf: false }, order);
+  eq(gold.medal, 'gold', 'a win upgrades it to gold');
+  const worse = applyRace(gold.ladder, 'a', { position: 2, field: 6, dnf: false }, order);
+  eq(worse.medal, null, 'silver after gold is not news');
+  eq(worse.ladder.medals.a, 'gold', 'and the gold stays');
+  eq(applyRace(fresh, 'a', { position: 4, field: 6, dnf: false }, order).medal, null, 'fourth wins nothing');
+  eq(applyRace(fresh, 'a', { position: 1, field: 6, dnf: true }, order).medal, null, 'melting wins nothing');
+  // Promotion across a boundary, and the floor.
+  const promo = applyRace({ rating: 0.25, medals: {}, races: 0 }, 'a', { position: 1, field: 5, dnf: false }, order);
+  eq(promo.promoted, 'Frost', 'a win from 250 promotes to Frost');
+  eq(applyRace({ rating: 0.01, medals: {}, races: 0 }, 'a', { position: 5, field: 5, dnf: true }, order).to, 0, 'rating floors at 0');
+  eq(applyRace({ rating: 0.4, medals: {}, races: 0 }, 'a', { position: 6, field: 6, dnf: false }, order).to, 0.39, "stored as whole icicles, no float drift: last at Frost is -10");
+  eq(applyRace({ rating: 0.4, medals: {}, races: 0 }, 'a', { position: 2, field: 5, dnf: false }, order).to, 0.435, 'between table entries (+40 and +20 at Frost, a quarter of the way): +35');
+});
+
+check('the cool-down bot steers toward its line, the way the keys do', () => {
+  // A line straight down -z, which is forward at heading 0 ((-sin h, -cos h)).
+  const straight = Array.from({ length: 400 }, (_, i) => ({ x: 0, y: 0, z: -i * 0.2, heading: 0 }));
+  const on = createRaceBot(straight).drive({ x: 0, z: 0, heading: 0 });
+  eq(on.forward, 1, 'full throttle');
+  near(on.turn, 0, 1e-6, 'on the line: no steering');
+  // Cube 3m to the right (+x) of the line: the line is to its left, and left is +turn (keyboard.ts).
+  eq(createRaceBot(straight).drive({ x: 3, z: 0, heading: 0 }).turn > 0, true, 'right of the line steers left');
+  eq(createRaceBot(straight).drive({ x: -3, z: 0, heading: 0 }).turn < 0, true, 'left of the line steers right');
+  // Facing backwards: full lock one way or the other, not a stall.
+  const back = createRaceBot(straight).drive({ x: 0, z: -10, heading: Math.PI });
+  eq(Math.abs(back.turn), 1, 'turned around: full lock');
+  eq(back.forward, 0, 'and off the throttle until it points the right way');
+});
+
+check('the pack melts under the player rule, refreezes on flakes and the line, and can melt out', () => {
+  const rule = { leadScale: 1.6, draftScale: 0.5, draftM: 14 };
+  const dt = 1 / 120;
+  const run = (seconds, at, player, flakes = []) => {
+    const racers = at.map(() => freshRacer());
+    for (let i = 0; i < seconds * 120; i++) stepPackMelt(racers, at, player, flakes, rule, 1000, 20, 1.8 * 1.8, dt);
+    return racers;
+  };
+  // Leading alone out front melts at x1.6: 6s is 0.48 of a bar. But nobody drops
+  // out on flake luck (packmelt.ts has the measurement): a survivor stops at 0.9.
+  near(run(6, [{ x: 0, z: 0, progress: 500, finished: false }], 100)[0].melt, 0.48, 0.01, 'the leader melts at the lead rate');
+  const lead = run(30, [{ x: 0, z: 0, progress: 500, finished: false }], 100);
+  eq(lead[0].out, false, 'never out, however long it leads');
+  near(lead[0].melt, 0.9, 1e-9, 'nearly gone is as far as a survivor goes');
+  // Drafting 10m behind the player: half speed, 40s.
+  eq(run(30, [{ x: 0, z: 0, progress: 90, finished: false }], 100)[0].out, false, 'drafting lasts past 30s');
+  // The pack is not charged for drifting (packmelt.ts has the measurement): a
+  // recording cannot tell a drift from a wall scrape, so nothing about how a
+  // ghost is moving may reach its melt - only where it is in the race.
+  const grip = run(6, [{ x: 0, z: 0, progress: 500, finished: false }], 100);
+  const slide = run(6, [{ x: 0, z: 0, progress: 500, finished: false, sliding: true }], 100);
+  eq(slide[0].melt, grip[0].melt, 'a ghost marked as sliding melts exactly as one that is not');
+  // A flake within reach refreezes and is marked as a ghost's.
+  const flake = { x: 1, y: 0, z: 1, taken: false };
+  const r = run(1, [{ x: 0, z: 0, progress: 500, finished: false }], 100, [flake]);
+  eq(flake.taken && flake.byGhost, true, 'the ghost took it');
+  eq(r[0].melt < 0.1, true, 'and refroze');
+  const far = { x: 3, y: 0, z: 0, taken: false };
+  run(1, [{ x: 0, z: 0, progress: 500, finished: false }], 100, [far]);
+  eq(far.taken, false, '3m away is out of reach');
+  // A finished ghost never melts.
+  eq(run(60, [{ x: 0, z: 0, progress: 5000, finished: true }], 100)[0].out, false, 'finished ghosts are safe');
+  // Melted ghosts rank below every finisher, and among themselves by distance.
+  const res = raceResult(60000, [
+    { name: 'fast', timeMs: 18000, totalMs: 55000 },
+    { name: 'meltedFar', timeMs: 18000, dnf: true, progress: 900 },
+    { name: 'meltedNear', timeMs: 17000, dnf: true, progress: 300 },
+  ], 3, 3000);
+  eq(res.order.map((o) => o.name).join(','), 'fast,you,meltedFar,meltedNear', 'finishers, then the melted by distance');
+  eq(res.position, 2, 'beating two melted ghosts is second');
+  eq(raceResult(null, [{ name: 'm', timeMs: 18000, dnf: true, progress: 200 }], 3, 800).position, 1, 'melting further than a melted ghost ranks you above it');
+});
+
+check('a grid slot moves the start without gaining ground', () => {
+  // Straight down -z, accelerating: a standing start.
+  const dt = 1 / 120;
+  const frames = [];
+  let z = 0;
+  let v = 0;
+  for (let i = 0; i < 1200; i++) { v = Math.min(20, v + 8 * dt); z -= v * dt; frames.push({ x: 0, y: 0, z, heading: 0 }); }
+  const g = gridStart(frames, { lat: 2.4, back: 7 }, dt);
+  eq(g.length > frames.length, true, 'a slot further back waits on the grid');
+  const hold = g.length - frames.length;
+  near(g[0].x, 2.4, 1e-6, 'right of the spawn (forward is -z, so right is +x)');
+  near(g[0].z, frames[0].z + 7, 1e-6, 'and seven metres behind it');
+  near(g[hold + 400].x, frames[400].x, 1e-9, 'offset gone after the blend');
+  eq(g[g.length - 1], frames[frames.length - 1], 'the rest of the recording is untouched');
+  // The wait is what 7m costs at the launch pace, not free distance.
+  let covered = 0;
+  for (let i = 1; i <= 360; i++) covered += Math.abs(frames[i].z - frames[i - 1].z);
+  near(hold * dt, 7 / (covered / (360 * dt)), dt * 1.5, 'waits 7m at its own launch pace');
+  eq(gridStart(frames, { lat: 0, back: 0 }, dt), frames, 'pole slot changes nothing');
+});
+
+// A slot or a seam moves a ghost and used to keep the height it was recorded at:
+// 3.4m under the road on track2 from the back slot (measured), a cube being 1m.
+for (const [mapFile, tutFile] of MAPS) {
+  check(`race ghosts sit on the road from every grid slot: ${mapFile}`, () => {
+    const track = createMapSystem(pub(mapFile)).builtTrack;
+    const rec = decodeGhost(String(pub(tutFile).blob));
+    for (const slot of [{ lat: 2.4, back: 3.5 }, { lat: -2.4, back: 21 }]) {
+      const frames = buildRaceRecording(rec, 3, undefined, slot, roadFollower(track)).recording.frames;
+      let hint = 0;
+      let worst = 0;
+      // The parked last frames are the recording's own; the race is what is checked.
+      for (let i = 0; i < frames.length - 120; i++) {
+        hint = followTrackIndex(track, frames[i].x, frames[i].z, hint);
+        worst = Math.max(worst, Math.abs(frames[i].y - 0.5 - sampleGroundHeight(track, hint, frames[i].x, frames[i].z)));
+      }
+      eq(worst < 0.15, true, `slot ${JSON.stringify(slot)}: never more than 0.15m off the road (worst ${worst.toFixed(2)}m)`);
+    }
+  });
+}
+
+// Real physics, drift never pressed: full lock into the wall and hold it there.
+// The old rule read isSliding alone, which a wall scrape sets (Paul saw the melt,
+// and then the bar, which main.ts now toggles on the same isDrifting test).
+check('grinding a wall is not a drift, and does not melt like one', () => {
+  const map = pub('maps/track2.json');
+  const sys = createMapSystem(map);
+  const st = createPlayerState(map.start);
+  let sliding = 0;
+  let wall = 0;
+  let billed = 0;
+  for (let i = 0; i < 120 * 8; i++) {
+    stepPlayer(st, sys, { forward: 1, turn: 1, drift: false }, 1 / 120);
+    if (st.touchingWall) wall++;
+    if (st.isSliding) sliding++;
+    if (isDrifting(st)) billed++;
+  }
+  eq(wall > 60, true, `the cube did reach the wall (${wall} steps in contact)`);
+  eq(sliding > 60, true, `and the physics called it sliding, which is what the old rule billed (${sliding} steps)`);
+  eq(billed, 0, 'no drift charge, no drift melt');
+  // And a real drift still pays: same road, drift held through a turn.
+  const d = createPlayerState(map.start);
+  let drifted = 0;
+  for (let i = 0; i < 120 * 4; i++) {
+    stepPlayer(d, sys, { forward: 1, turn: i > 240 ? 1 : 0, drift: i > 240 }, 1 / 120);
+    if (isDrifting(d)) drifted++;
+  }
+  eq(drifted > 30, true, `a held drift is still billed (${drifted} steps)`);
+});
+
+check('the pack is drawn at the slower of your icicles and your measured pace', () => {
+  const { freshLadder, applyRace, packPercentile } = ladderMod;
+  const order = ['a', 'b', 'c'];
+  const fresh = freshLadder();
+  eq([fresh.rating, fresh.pace], [0.2, START_PACE], 'a newcomer: 200 icicles, and a pace nobody has measured yet');
+  near(packPercentile(packRate(fresh)), 0.85, 1e-9, 'so the first pack is slower than 85% of the board, not the 80% their icicles say');
+  eq(packRate({ rating: 0.6, medals: {}, races: 30, pace: 0.85 }), 0.6, 'a strong player still climbing: the icicles set the pack, and it gets faster as they rise');
+  eq(packRate({ rating: 0.6, medals: {}, races: 30, pace: 0.25 }), 0.25, 'a weak player who climbed on the table: a pack they can race');
+  eq(packRate({ rating: 0.35, medals: {}, races: 3 }), 0.35, 'a ladder stored before there was a pace reads its icicles');
+  // Measured against what the pack expected of you. At your own pace the middle is expected:
+  const at = (pace, rating, races = 0) => ({ rating, medals: {}, races, pace });
+  eq(paceAfter(at(0.3, 0.9), 1, 5, false), 0.38, 'a win in a fair pack: up');
+  eq(paceAfter(at(0.3, 0.9), 5, 5, false), 0.22, 'last in one: down by as much');
+  eq(paceAfter(at(0.3, 0.9), 3, 5, false), 0.3, 'the middle moves nothing, so at your own pace it rests');
+  eq(paceAfter(at(0.3, 0.9), 2, 6, true), 0.22, 'melting out is last, wherever the counter stood');
+  // ...and a pack slower than you (icicles below pace) expects a win, so a win teaches nothing:
+  eq(paceAfter(at(0.5, 0.2), 1, 5, false), 0.5, 'a win that was expected does not run the pace to the ceiling');
+  eq(paceAfter(at(0.5, 0.2), 5, 5, false) < 0.5, true, 'losing one does count');
+  eq(paceAfter(at(0.3, 0.9, 12), 1, 5, false), 0.33, 'settled after twelve races: one race moves it less');
+  eq(paceAfter(at(0.05, 0.9), 5, 5, false), 0.04, 'a floor: slower laps than that are cubes left against a wall');
+  eq(paceAfter(at(0.3, 0.9), 1, 1, false), 0.3, 'nobody else finished: nothing to be measured against');
+  // Through the ladder: place among the FINISHERS, and a forfeit is not evidence.
+  const lastFinisher = applyRace(fresh, 'a', { position: 4, field: 6, dnf: false, finishers: 4 }, order);
+  eq(lastFinisher.ladder.pace < START_PACE, true, '4th of 6 with two melted out is LAST of those who finished: slower packs next');
+  eq(lastFinisher.delta > 0, true, 'while the table still pays them for it (generous low ranks)');
+  eq(applyRace(fresh, 'a', { position: 6, field: 6, dnf: true }, order).ladder.pace, START_PACE, 'a quit costs icicles and says nothing about pace');
+  eq(applyRace({ rating: 0.35, medals: {}, races: 3 }, 'a', { position: 1, field: 6, dnf: false, finishers: 5 }, order).ladder.pace > 0.35, true, 'an old ladder starts its pace from its icicles');
+  // The point of it all, in one loop: a slow driver who is always the last finisher stops being last.
+  let l = fresh;
+  for (let i = 0; i < 8; i++) l = applyRace(l, 'a', { position: 4, field: 6, dnf: false, finishers: 4 }, order).ladder;
+  eq(packRate(l) < 0.06, true, `eight last places take the pack down to the slowest laps on the board (rate ${packRate(l)})`);
+  eq(l.rating > 0.3, true, 'while the icicles, and the tracks they open, kept coming');
+});
+
+check('the melt eases in with the ranks, and the pack melts by the same rule', () => {
+  const rules = [0, 1, 2, 3, 4].map(ruleForRank);
+  for (let i = 1; i < rules.length; i++) {
+    eq(rules[i].rate > rules[i - 1].rate && rules[i].leadScale > rules[i - 1].leadScale, true, `rank ${i} melts a little faster, and leading costs a little more, than the rank below`);
+    eq(rules[i].draftScale, rules[0].draftScale, 'drafting is the same at every rank: it is the skill');
+  }
+  near(20 / (rules[0].rate * rules[0].leadScale), 22.9, 0.1, "a Snowflake LEADING has 22.9s of bar, where the old rule gave everyone 12.5");
+  eq(rules[4].rate * rules[4].leadScale < 1.6, true, 'and the top rank is still gentler in front than the old rule was for anyone');
+  eq(ruleForRank(9).rate, 1, 'past the top reads the top');
+  eq(meltScaleNow(1.25, false, 0.7), 1.25 * 0.7, "the player's melt takes the rate");
+  // The pack, at two rates: same position, same time, the bar differs by exactly the rate.
+  const melted = (rate) => {
+    const r = [freshRacer()];
+    for (let i = 0; i < 240; i++) stepPackMelt(r, [{ x: 0, z: 0, progress: 90, finished: false }], 100, [], { ...DEFAULT_RULE, rate }, 1000, 20, 1.8 * 1.8, 1 / 120);
+    return r[0].melt;
+  };
+  near(melted(0.7) / melted(1), 0.7, 1e-6, 'a ghost in a Snowflake race melts at 0.7 too');
+});
+
+check('winning by a margin pays, and teaches the pace faster', () => {
+  eq([0, 0.01, 0.05, 0.12, 0.3].map((m) => marginBonus(1, false, m)), [0, 10, 50, 120, 120], 'ten icicles for every 1% clear of second, capped at 120');
+  eq(marginBonus(2, false, 0.2), 0, 'only for a win');
+  eq(marginBonus(1, true, 0.2), 0, 'and not for a melt');
+  const { applyRace, freshLadder, tierOf, points } = ladderMod;
+  const order = ['a', 'b', 'c'];
+  const win = (margin) => applyRace(freshLadder(), 'a', { position: 1, field: 6, dnf: false, finishers: 4, margin }, order);
+  const less = (o) => points(o.to) - o.pull; // the pull toward pace (tested on its own) rides on every finished race
+  eq([less(win(0)), win(0).bonus], [280, 0], 'a win by a nose: the table, and no margin bonus');
+  eq([less(win(0.06)), win(0.06).bonus], [340, 60], 'six percent clear: +60 on top, and said so');
+  eq(tierOf(win(0.12).to).name, 'Frost', 'a walkover is a whole rank: 200 + 80 + 120 = 400');
+  eq(win(0.12).ladder.pace > win(0).ladder.pace, true, 'and the pace moves further for it, so the next pack is not another walkover');
+  const at = { rating: 0.9, medals: {}, races: 0, pace: 0.3 };
+  eq([paceAfter(at, 1, 5, false, 0), paceAfter(at, 1, 5, false, BIG_MARGIN)], [0.38, 0.54], 'a plain win in a fair pack is +0.08; won by ten percent it is +0.24, so a strong newcomer is found in two or three races');
+  eq(paceAfter(at, 2, 5, false, 0.5), paceAfter(at, 2, 5, false, 0), 'a margin means nothing unless you won');
+});
+
+// The submit-gp function repeats the client's ladder rules (it has to: it runs on
+// the server). If the two drift, honest players are rejected and quietly vanish
+// from the rank board - invisible from inside the game, so it is pinned here.
+check("the server's rank-board check accepts what the game can produce, and little else", () => {
+  const { TIERS, DEMOTION_BUFFER, START_RATING, applyRace, freshLadder, rankOf, points } = ladderMod;
+  const mapOpenAll = (l) => [0, 1, 2, 3, 4, 5].filter((i) => mapOpen(i, l)).length;
+  const { TIER_FROM, CEILING, START, MAX_PER_RACE, tierAllowed, checkStanding } = gpcheck;
+  eq(TIER_FROM, TIERS.map((t) => points(t.from)), "the server's rank lines are the client's");
+  eq(gpcheck.DEMOTION_BUFFER, points(DEMOTION_BUFFER), 'and its demotion buffer');
+  eq([START, CEILING], [points(START_RATING), 980], 'and where a ladder starts and tops out');
+  eq(MAX_PER_RACE, Math.max(...TIERS.map((t) => t.pays[0])) + marginBonus(1, false, 1) + PULL_CAP, 'the most one race can pay: the best win, the margin cap, and the pull');
+  // Every (icicles, held rank) the client can be in is a pair the server accepts...
+  const { heldRank } = ladderMod;
+  for (let i = 0; i <= 980; i += 5) for (let prev = 0; prev < 5; prev++) eq(tierAllowed(i, heldRank(i / 1000, prev)), true, `${i} icicles holding what the client says after rank ${prev}`);
+  // ...and the pairs it cannot be in are refused.
+  eq([tierAllowed(269, 1), tierAllowed(100, 2), tierAllowed(600, 1)], [false, false, false], 'a rank its icicles cannot hold');
+  // A real season, replayed: each standing is accepted after the one before it.
+  const order = ['a', 'b', 'c'];
+  let l = freshLadder();
+  let held = null;
+  let now = 0;
+  for (const r of [{ position: 1, margin: 0.12 }, { position: 1, margin: 0.03 }, { position: 4 }, { position: 6, dnf: true }, { position: 2 }, { position: 1 }]) {
+    l = applyRace(l, 'a', { field: 6, dnf: false, finishers: 5, ...r }, order).ladder;
+    now += 60_000;
+    const next = { icicles: points(l.rating), tier: rankOf(l), races: l.races };
+    eq(checkStanding(next, held, now), null, `race ${l.races}: ${next.icicles} icicles is accepted`);
+    held = { ...next, updatedAtMs: now };
+  }
+  // The forgeries it exists for.
+  eq(checkStanding({ icicles: 980, tier: 4, races: 1 }, null, 0), 'too far for that many races', 'a first submit at the top');
+  eq(checkStanding({ icicles: held.icicles + 450, tier: 4, races: held.races + 1 }, held, now + 60_000), held.icicles + 450 > 980 ? 'implausible icicles' : 'moved too far', 'a jump no race pays');
+  eq(checkStanding({ icicles: held.icicles + 150, tier: rankOf({ rating: (held.icicles + 150) / 1000, medals: {}, races: 0 }), races: held.races + 40 }, held, now + 5_000), 'too many races for the time', 'forty races in five seconds');
+  eq(checkStanding({ ...held }, held, now + 1000), 'unchanged', 'the same standing twice is a retry, not an error');
+  eq(checkStanding({ icicles: 215, tier: 0, races: 1 }, held, now + 60_000), null, 'a reset ladder starts again from the start');
+  eq(checkStanding({ icicles: 215, tier: 1, races: 1 }, null, 0), 'rank does not match icicles', 'Frost on 215 icicles');
+  // A VETERAN's pace is seeded; their icicles start at Frost (racepace.ts seededLadder, migration 0048).
+  const vet = seededLadder(998);
+  eq([vet.rating, vet.pace, vet.peak, vet.races, vet.seed], [0.3, 0.98, 0.3, 0, 998], 'seeded at 998: known to be fast, and starting at the Frost line with everything to win');
+  eq([mapOpenAll(vet), rankOf(vet)], [2, 1], 'Frost, and two tracks, like anyone: tracks open on races finished');
+  eq([seededLadder(250).rating, seededLadder(250).pace], [0.25, 0.25], 'a seed under Frost starts at the seed');
+  eq([seededLadder(90).rating, seededLadder(90).pace], [0.2, 0.09], "and never under a newcomer's 200, however slow the seed");
+  const startOf = (seed) => Math.min(300, Math.max(200, seed)); // 0048's start_icicles: the same rule, server side
+  eq([998, 250, 90].map((x) => [startOf(x), points(seededLadder(x).rating)]), [[300, 300], [250, 250], [200, 200]], 'the server measures from where the client starts');
+  const after = applyRace(vet, 'a', { position: 1, field: 6, dnf: false, finishers: 6, margin: 0.2 }, order);
+  eq([after.delta > 0.2, after.promoted], [true, 'Ice'], `a veteran's first race, won by a street: +${points(after.to) - 300} and straight to Ice`);
+  const claim = { icicles: points(after.to), tier: after.toTier, races: 1 };
+  eq(checkStanding(claim, null, 0, startOf(998)), null, 'and the server takes it: it is within what one race can pay, from where they started');
+  eq(checkStanding(claim, null, 0, 998), 'too far for that many races', 'measured from the seed itself it would have been refused - why start_icicles follows the client');
+  eq(checkStanding({ icicles: 980, tier: 4, races: 1 }, null, 0, 300), 'too far for that many races', 'and a seed is not a licence: 300 to 980 in a race is still refused');
+});
+
+check('each track keeps your record on it', () => {
+  const { applyRace, freshLadder } = ladderMod;
+  const order = ['a', 'b', 'c'];
+  let l = freshLadder();
+  l = applyRace(l, 'a', { position: 3, field: 6, dnf: false, finishers: 4, timeMs: 61234.4 }, order).ladder;
+  eq(l.tracks.a, { races: 1, wins: 0, bestPos: 3, bestMs: 61234, icicles: 25 }, 'a third: one race, no win, a time, +25');
+  l = applyRace(l, 'a', { position: 1, field: 6, dnf: false, finishers: 4, timeMs: 58000 }, order).ladder;
+  eq([l.tracks.a.wins, l.tracks.a.bestPos, l.tracks.a.bestMs, l.tracks.a.icicles], [1, 1, 58000, 105], 'a win: best finish and best race both improve, the icicles add up');
+  l = applyRace(l, 'a', { position: 2, field: 6, dnf: false, finishers: 4, timeMs: 59000 }, order).ladder;
+  eq([l.tracks.a.bestPos, l.tracks.a.bestMs], [1, 58000], 'a worse race does not overwrite a better one');
+  l = applyRace(l, 'a', { position: 6, field: 6, dnf: true, timeMs: null }, order).ladder;
+  eq([l.tracks.a.races, l.tracks.a.bestPos, l.tracks.a.bestMs, l.tracks.a.icicles], [4, 1, 58000, 105 + 40 - 30], 'a melt counts as a race and costs its icicles (Frost by now: second was +40, the melt -30), and leaves the bests alone');
+  eq(l.tracks.b, undefined, 'a track never raced has no record yet');
+  eq(applyRace(freshLadder(), 'b', { position: 6, field: 6, dnf: true }, order).ladder.tracks.b, { races: 1, wins: 0, bestPos: 0, bestMs: 0, icicles: -15 }, 'a first race that melts: no best to show, and a loss on the books');
+});
+
+check('icicles are pulled toward your pace, and tracks open on races finished', () => {
+  // The pull: extra under your pace, nothing at it, a drain above it, capped both ways.
+  eq([pacePull(200, 0.5, false), pacePull(500, 0.5, false), pacePull(700, 0.5, false)], [45, 0, -30], 'under, at, over');
+  eq([pacePull(0, 0.98, false), pacePull(980, 0.04, false)], [PULL_CAP, -PULL_CAP], 'capped at sixty either way');
+  eq(pacePull(200, 0.9, true), 0, 'a melt is never paid for being under-placed');
+  eq([pacePull(200, 0.15, false, 0), pacePull(200, 0.6, false, 0), pacePull(200, 0.15, false, 12)], [0, PULL_CAP, -7], 'a newcomer is never drained toward a pace nobody has measured yet; it still adds; after twelve races it works both ways');
+  const { applyRace, freshLadder, points } = ladderMod;
+  const order = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const fin = (l, position = 3) => applyRace(l, 'a', { position, field: 6, dnf: false, finishers: 5 }, order);
+  const under = fin({ rating: 0.2, medals: {}, races: 20, pace: 0.6 });
+  eq([under.pull > 50, points(under.to)], [true, 200 + 25 + under.pull], `a third place far under your pace: the table's 25, plus nearly the whole pull (+${under.pull})`);
+  const over = fin({ rating: 0.8, medals: {}, races: 20, pace: 0.4, tier: 3 });
+  eq(over.pull, -PULL_CAP, 'far over it, the same race drains');
+  eq(applyRace({ rating: 0.2, medals: {}, races: 20, pace: 0.6 }, 'a', { position: 6, field: 6, dnf: true }, order).pull, 0, 'and a forfeit pulls nothing');
+  // Where it rests: a mid-pack driver's icicles stop climbing once they pass their pace.
+  let l = { rating: 0.2, medals: {}, races: 12, pace: 0.5, tier: 0 };
+  for (let i = 0; i < 80; i++) l = fin({ ...l, pace: 0.5 }, 3 + (i % 2)).ladder; // 3rd, 4th, 3rd, 4th...
+  eq(points(l.rating) > 480 && points(l.rating) < 650, true, `a driver at 500 pace, always mid-pack, rests near it (${points(l.rating)}) and not at the 830 the table alone gave everyone`);
+  // Tracks: by races FINISHED.
+  eq(TRACK_RACES, [0, 0, 3, 8, 15, 25], 'two open, then at 3, 8, 15 and 25 finishes');
+  let n = freshLadder();
+  eq([0, 1, 2].map((i) => mapOpen(i, n)), [true, true, false], 'a newcomer has two');
+  n = applyRace(n, 'a', { position: 6, field: 6, dnf: true, finishers: 3 }, order).ladder;
+  eq([n.races, finishedOf(n)], [1, 0], 'a melt is a race run, and not a race finished');
+  let opened = null;
+  for (let i = 0; i < 3; i++) { const o = fin(n, 4); opened = o.unlocked ?? opened; n = o.ladder; }
+  eq([finishedOf(n), mapOpen(2, n), opened], [3, true, 'c'], 'three finishes, even in fourth, open the third track - and the race that did it says so');
+  eq(mapOpen(5, { rating: 0.95, medals: {}, races: 4, finished: 4, peak: 0.95 }), false, 'no rank opens a track any more, however high');
+  eq(finishedOf({ rating: 0.4, medals: {}, races: 9 }), 9, 'a ladder stored before finishes were counted reads its races');
+  eq(racesFor(9), 25, 'a seventh track would ask for the last number');
+});
+
+// Fast players' best laps are rolling-start laps, and refusing them left the top
+// ranks with packs of 3, 1 and 0 (measured). They are given the launch they skipped.
+for (const slug of ['track2', 'track3', 'track6']) {
+  check(`a rolling lap is given a standing start, and nothing else about it changes: ${slug}`, () => {
+    const rec = decodeGhost(String(pub(`tutors/${slug}_lap1.json`).blob));
+    eq(isRolling(rec), true, `the recorded lap is a rolling one (${openingSpeed(rec).toFixed(0)} m/s on its first frames)`);
+    const st = standingLap(rec);
+    eq(isRolling(st), false, `from rest now (${openingSpeed(st).toFixed(1)} m/s)`);
+    const f = st.frames;
+    const sp = (i) => Math.hypot(f[i].x - f[i - 1].x, f[i].z - f[i - 1].z) * 120;
+    near(sp(60), 35 * 0.5, 0.6, 'half a second in, it is doing what the physics accelerates to: 17.5 m/s');
+    // Over six frames, as an eye sees it: the handover is one frame at most half a step out.
+    const sp6 = (i) => Math.hypot(f[i].x - f[i - 6].x, f[i].z - f[i - 6].z) * 20;
+    // Half a step at 48 m/s is 0.2m, which reads as 4 m/s in a six-frame window: that much, once, is the join.
+    for (let i = 12; i < 200; i++) eq(sp6(i) >= sp6(i - 6) - 5, true, `no lurch in the launch around frame ${i}`);
+    const cost = (f.length - rec.frames.length) / 120;
+    eq(cost > 0.3 && cost < 1.2, true, `the launch costs what a launch costs: ${cost.toFixed(2)}s`);
+    eq(f[0].x === rec.frames[0].x && f[0].z === rec.frames[0].z, true, 'it starts where the lap started');
+    eq(f[f.length - 1], rec.frames[rec.frames.length - 1], 'and ends as it was driven');
+    // The path is the recorded one: every launch frame lies on the recorded polyline.
+    let worst = 0;
+    for (let i = 0; i < 150; i++) {
+      let best = Infinity;
+      for (let j = 0; j < 400; j++) {
+        const a = rec.frames[j], b = rec.frames[j + 1];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const t = Math.max(0, Math.min(1, ((f[i].x - a.x) * dx + (f[i].z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        best = Math.min(best, Math.hypot(f[i].x - (a.x + dx * t), f[i].z - (a.z + dz * t)));
+      }
+      worst = Math.max(worst, best);
+    }
+    eq(worst < 0.01, true, `never off the driven line (${worst.toFixed(4)}m)`);
+    // In a race: its own launch for lap one, the lap as driven for the rest.
+    const race = buildRaceRecording(st, 3, undefined, undefined, undefined, rec);
+    eq(race.finishStep, st.frames.length + 2 * rec.frames.length, 'lap one from rest, laps two and three exactly as recorded');
+  });
+}
+
+check('a rank is earned at its line and lost 30 under it', () => {
+  const { heldRank, rankOf, applyRace, packMeltOuts, tierOf, DEMOTION_BUFFER } = ladderMod;
+  eq(DEMOTION_BUFFER, 0.03, 'thirty icicles');
+  eq([0.299, 0.3, 0.5, 0.86].map((r) => heldRank(r)), [0, 1, 2, 4], 'with no rank held yet, the rating says');
+  eq(heldRank(0.295, 1), 1, 'Frost, five under the line: held');
+  eq(heldRank(0.27, 1), 1, 'Frost, exactly thirty under: held');
+  eq(heldRank(0.269, 1), 0, 'past it: Snowflake');
+  eq(heldRank(0.3, 0), 1, 'promotion is at the line, no buffer on the way up');
+  eq(heldRank(0.1, 3), 0, 'a long fall drops every rank it passes');
+  eq(heldRank(0.9, 0), 4, 'and a long climb takes every one');
+  eq(rankOf({ rating: 0.35, medals: {}, races: 3 }), 1, 'a ladder stored before ranks were held reads its rating');
+  eq(tierOf(0.28, 1).progress, 0, 'held under the line, the bar is empty, not negative');
+  eq(packMeltOuts(0.28, 1), 1, "and the pack loses Frost's one cube, not Snowflake's two");
+  // The loop this exists for: always the last finisher, -5 a race in Frost and +15 in Snowflake.
+  // With no buffer that is a 4-race cycle (310 305 300 295 310 ...), a promotion every fourth
+  // race; held, it is a 12-race cycle. It does not END the loop - nothing in the table can,
+  // see the note in raceladder.ts - it makes the takeover rare enough to mean something.
+  const order = ['a', 'b', 'c'];
+  let l = { rating: 0.29, medals: {}, races: 0 };
+  let promotions = 0;
+  for (let i = 0; i < 40; i++) {
+    const frost = rankOf(l) === 1;
+    const o = applyRace(l, 'a', { position: frost ? 5 : 4, field: 6, dnf: false }, order); // always the last finisher
+    if (o.promoted) promotions++;
+    l = o.ladder;
+  }
+  eq(promotions, 4, 'a player who is always last is promoted 4 times in 40 races, where it was 10');
+});
+
+check('who melts out of the pack is decided, not rolled', () => {
+  const rule = { leadScale: 1.6, draftScale: 0.5, draftM: 14 };
+  // The slowest laps go, slowest first; the rest are left alone.
+  eq(doomOrder([19000, 21000, 20000, 22000, 18000], 2), [undefined, DOOM_AT[1], undefined, DOOM_AT[0], undefined], 'the two slowest, the slowest soonest');
+  eq(doomOrder([19000, 21000, 20000, 22000, 18000], 0), [undefined, undefined, undefined, undefined, undefined], 'none from Ice up');
+  eq(doomOrder([19000, 21000, 20000], 2).filter((x) => x !== undefined).length, 1, 'never so many that fewer than two are left racing');
+  eq(doomOrder([19000, 21000], 2).filter((x) => x !== undefined).length, 0, 'a pack of two keeps both');
+  const { packMeltOuts } = ladderMod;
+  eq([0.2, 0.29, 0.3, 0.49, 0.5, 0.9].map((r) => packMeltOuts(r)), [2, 2, 1, 1, 0, 0], 'two at Snowflake, one at Frost, none from Ice');
+  // The script, through the step: sitting on a flake the whole race, so the rule
+  // alone would never melt it - and it still goes, at its share of the race.
+  const at = (frac) => [{ x: 0, z: 0, progress: 90, finished: false, frac }];
+  const doomed = [freshRacer(DOOM_AT[0])];
+  const step = (frac) => stepPackMelt(doomed, at(frac), 100, [{ x: 0, y: 0, z: 0, taken: false }], rule, 1000, 20, 1.8 * 1.8, 1 / 120);
+  step(0.5);
+  eq(doomed[0].melt < 0.01, true, 'mid-race it is as frozen as its flakes keep it');
+  step(DOOM_AT[0] - 0.11);
+  near(doomed[0].melt, 0.5, 0.01, 'half gone halfway through its last stretch, refreeze or not');
+  eq(doomed[0].out, false, 'and still racing');
+  step(DOOM_AT[0] + 1 / 7000); // one step of a real race past the mark, which is how it is reached
+  eq(doomed[0].out, true, 'out at its mark');
+  eq(doomed[0].outProgress, 90, 'ranked by how far it got');
+  eq(freshRacer(doomed[0].doomAt).doomAt, DOOM_AT[0], 'a restart of the same race sets the same cube to go');
+  // Set to go is not free to go early: leading with no flakes for 30s of lap one.
+  const early = [freshRacer(DOOM_AT[1])];
+  for (let i = 0; i < 30 * 120; i++) stepPackMelt(early, [{ x: 0, z: 0, progress: 500, finished: false, frac: 0.2 }], 100, [], rule, 1000, 20, 1.8 * 1.8, 1 / 120);
+  eq(early[0].out, false, 'a cube set to go late cannot melt out early on the rule alone');
+});
+
+check('drifting melts you, on top of where you are in the race', () => {
+  const rule = { leadScale: 1.6, draftScale: 0.5, draftM: 14 };
+  eq(meltScaleNow(1, false), 1, 'in the pack, gripping: the plain rate');
+  eq(meltScaleNow(1, true), DRIFT_MELT_MULT, 'in the pack, sliding: twice as fast');
+  // The two multiply: leading through a corner is the most expensive place to be.
+  eq(meltScaleNow(meltScale(120, [100], rule).scale, true), 1.6 * DRIFT_MELT_MULT, 'leading and sliding');
+  eq(meltScaleNow(meltScale(100, [110], rule).scale, true), 0.5 * DRIFT_MELT_MULT, 'drafting halves it again');
+  // A full bar is MELT_FULL_S at scale 1, so the worst case still leaves time to reach a flake.
+  near(20 / (1.6 * DRIFT_MELT_MULT), 6.25, 0.01, 'leading and sliding melts a full bar in 6.25s');
+});
+
+check('race flake rows sit on the road and come back after the delay', () => {
+  const sys = createMapSystem(pub('maps/track2.json'));
+  const trainer = { name: 't', timeMs: 1, rate: 1, recording: decodeGhost(String(pub('tutors/track2_lap1.json').blob)) };
+  const lapDistance = buildLapDistance(sys.builtTrack, trainer);
+  const rows = layoutRows(sys.builtTrack, lapDistance, Math.max(...lapDistance));
+  eq(rows.length, 12, 'four rows of three');
+  // The race's survival variant: no ramp across laps.
+  const flat = createSurvival(sys.builtTrack, trainer, null, { flatMelt: true });
+  flat.state.lap = 2;
+  flat.step({ x: 1e6, z: 1e6, lastTrackQuery: null }, 1 / 120);
+  eq(flat.state.meltRate, 1, 'lap three melts at lap one speed');
+  for (const f of rows) {
+    const i = findContainingSampleIndex(sys.builtTrack, f.x, f.z, f.y, 3);
+    eq(i >= 0, true, `flake at ${f.x.toFixed(1)},${f.z.toFixed(1)} is over the road`);
+  }
+  const re = createRespawner(4);
+  rows[0].taken = true;
+  re.step(rows, 10);
+  eq(rows[0].taken, true, 'still gone a moment later');
+  re.step(rows, 13.9);
+  eq(rows[0].taken, true, 'and just under the delay');
+  re.step(rows, 14);
+  eq(rows[0].taken, false, 'back after four seconds');
+});
 
 // --- Ghost codec -----------------------------------------------------------
 check('ghost codec round-trips to the same frame count', () => {

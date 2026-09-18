@@ -1,0 +1,454 @@
+// The melt race prototype page (race.html). Dev only - never a build input.
+//
+// Boots the real game (core/main.ts) in survival mode on a track, with a field
+// of entry-level ghosts from the leaderboard handed in through the seam in
+// sim/meltrace.ts, and a panel to tune the rule live. Everything the page adds
+// is read-only over the game: main.ts owns the loop, this owns the numbers.
+import { setMode } from '../data/mode';
+import { TRACKS } from '../data/tracks';
+import { fetchEntryField, NEWCOMER_SLOW_SPREAD } from '../net/ghostfield';
+import { setMeltRaceField, RACE_COLORS } from '../sim/meltrace';
+import { ruleForRank } from '../sim/meltrank';
+import type { FieldEntry, MeltRaceField, MeltRaceRule, MeltVerdict, RaceClock, RaceResult, GhostStanding } from '../sim/meltrace';
+import { rowHtml } from '../ui/boardhtml';
+import { iconRestart } from '../ui/icons';
+import { playClimb } from '../ui/survivalclimb';
+import { goHome } from '../ui/topbar';
+import { y8Break } from '../net/y8ads';
+import { trackEvent } from '../net/analytics';
+import { trackSlug } from '../net/rest';
+import { points } from '../sim/raceladder';
+import { displayName } from '../data/tracks';
+import { applyRace, packPercentile, packMeltOuts, rankOf, finishCall, RACE_FIELD } from '../sim/raceladder';
+import { mapOpen, racesFor, finishedOf } from '../sim/racetracks';
+import type { Outcome } from '../sim/raceladder';
+import { loadLadder, saveLadder, paintOutcome, isBrief } from './raceladderui';
+import { recentOpponents, rememberOpponents } from '../data/racemode';
+import { packRate } from '../sim/racepace';
+import { submitStanding } from '../net/gpboard';
+
+const params = new URLSearchParams(location.search);
+const num = (k: string, d: number) => {
+  const v = Number(params.get(k));
+  return Number.isFinite(v) && params.has(k) ? v : d;
+};
+
+// A bare visit lands on the first track, in survival. `unlock=all` only opens
+// the GAME's medal chain; the race has its own, on ranks (sim/raceladder.ts),
+// and a locked map sends you to the furthest one you have opened.
+const ORDER = TRACKS.map((t) => t.url);
+const ladderAtLoad = loadLadder();
+params.delete('ladder'); // applied above; a redirect must not carry it
+const asked = Math.max(0, ORDER.indexOf(params.get('track') ?? ORDER[0]));
+let allowed = asked;
+while (allowed > 0 && !mapOpen(allowed, ladderAtLoad)) allowed--;
+if (!params.get('track') || allowed !== asked || params.get('mode') !== 'survival' || params.get('unlock') !== 'all') {
+  params.set('track', ORDER[allowed]);
+  params.set('mode', 'survival');
+  params.set('unlock', 'all');
+  location.replace(`${location.pathname}?${params}`);
+} else {
+  // A throw in here would leave the loading overlay up for good, so the page
+  // says what happened instead.
+  void boot().catch((e: unknown) => {
+    console.error('[race]', e);
+    const v = document.getElementById('rp-verdict');
+    if (v) v.textContent = 'the race could not start - reload to try again';
+    document.getElementById('loading')?.classList.add('hidden');
+  });
+}
+
+const el = (id: string) => document.getElementById(id)!;
+const clockText = (ms: number) => {
+  const m = Math.floor(ms / 60000);
+  const s = (ms % 60000) / 1000;
+  return `${m}:${s.toFixed(2).padStart(5, '0')}`;
+};
+
+async function boot(): Promise<void> {
+  setMode('survival');
+  const track = TRACKS.find((t) => t.url === params.get('track')) ?? TRACKS[0];
+  // The melt eases in with the ranks (meltrace.ts ruleForRank); ?lead= and friends
+  // pin a value for tuning. ONE object, mutated: main.ts reads it every step.
+  const pinned = (rank: number): MeltRaceRule => {
+    const r = ruleForRank(rank);
+    return { ...r, leadScale: num('lead', r.leadScale), draftScale: num('draft', r.draftScale), draftM: num('draftm', r.draftM), rate: num('rate', r.rate ?? 1) };
+  };
+  const rule: MeltRaceRule = pinned(rankOf(ladderAtLoad));
+  const laps = Math.max(1, Math.round(num('laps', 3)));
+  // Rated unless ?p forces a pace: the pack is fetched where the rating says.
+  let ladder = ladderAtLoad;
+  const rated = !params.has('p');
+  // DEV: ?finish= fakes the result (see fakeFinish below). Known up here because a
+  // faked race must not reach the metrics.
+  const fake = import.meta.env.DEV ? params.get('finish') : null;
+  // At the slower of their icicles and their measured pace (sim/racepace.ts).
+  const percentile = rated ? packPercentile(packRate(ladder)) : num('p', 0.65);
+  const want = Math.round(num('field', RACE_FIELD - 1));
+  // NEVER HANG ON THE PACK. The loading screen stays up until main.ts paints, so
+  // anything this awaits is a way to sit on a spinner for good (Paul: a slow
+  // search did exactly that). A budget and a catch: a short grid, or a solo run,
+  // beats a game that never starts.
+  const PACK_BUDGET_MS = 8000;
+  const NEWCOMER_RACES = 3;
+  const fetchPack = (at: number) =>
+    Promise.race([
+      // Their first few races: three of the pack strung out behind the target (ghostfield.ts).
+      fetchEntryField(track.url, track.version ?? 1, at, want, recentOpponents(), rated && ladder.races < NEWCOMER_RACES ? NEWCOMER_SLOW_SPREAD : undefined).catch(() => [] as FieldEntry[]),
+      new Promise<FieldEntry[]>((r) => window.setTimeout(() => r([]), PACK_BUDGET_MS)),
+    ]);
+  let entries = await fetchPack(percentile);
+  rememberOpponents(entries.map((e) => e.userId).filter(Boolean) as string[]);
+  let fieldSize = entries.length + 1;
+  const grid = () => entries.map((e) => ({ name: e.name, progress: 0, finishedMs: null }));
+  // Declared before its callbacks exist: onReset reads field.entries, and runs once at boot.
+  const field: MeltRaceField = { entries, rule, laps, meltOuts: rated ? packMeltOuts(ladder.rating, rankOf(ladder)) : 0 };
+
+  // --- Tuning panel: folded to a tab by default, ` toggles it -----------------
+  const panel = el('race-panel');
+  const verdictEl = el('rp-verdict');
+  const fieldEl = el('rp-field');
+  const fold = (folded: boolean) => {
+    panel.classList.toggle('folded', folded);
+    try {
+      localStorage.setItem('race.panelFolded', folded ? '1' : '0');
+    } catch {
+      /* storage blocked: the panel just forgets */
+    }
+  };
+  let startFolded = true;
+  try {
+    startFolded = localStorage.getItem('race.panelFolded') !== '0';
+  } catch {
+    /* default folded */
+  }
+  fold(startFolded);
+  const tab = el('rp-tab') as HTMLButtonElement;
+  tab.addEventListener('click', () => {
+    fold(!panel.classList.contains('folded'));
+    tab.blur(); // Space and Enter drift
+  });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Backquote') fold(!panel.classList.contains('folded'));
+  });
+  const bind = (id: string, key: keyof MeltRaceRule) => {
+    const input = el(`rp-${id}`) as HTMLInputElement;
+    const out = el(`rp-${id}-v`);
+    input.value = String(rule[key]);
+    out.textContent = String(rule[key]);
+    input.addEventListener('input', () => {
+      rule[key] = Number(input.value); // main.ts reads the rule object every step
+      out.textContent = input.value;
+    });
+    input.addEventListener('change', () => input.blur()); // arrow keys steer
+  };
+  bind('lead', 'leadScale');
+  bind('draft', 'draftScale');
+  bind('draftm', 'draftM');
+  panel.hidden = !import.meta.env.DEV; // tuning is for the developer
+  if (!entries.length) {
+    verdictEl.textContent = 'no ghosts came back for this track - check the leaderboard and the percentile';
+  } else {
+    fieldEl.textContent = entries.map((e, i) => `${i + 1}. ${e.name.padEnd(14).slice(0, 14)} ${(e.timeMs / 1000).toFixed(3)}s`).join('\n');
+    verdictEl.textContent = `${entries.length} ghost${entries.length === 1 ? '' : 's'} loaded - move to start`;
+  }
+
+  // --- Running order, top right: the grid before the start, then every racer by
+  // position, redrawn on every overtake; the gap to the leader, or a time once a
+  // racer's laps are run. The lap and the race clock are its footer.
+  const standings = el('race-standings');
+  const paintStandings = (ghosts: GhostStanding[], you: { progress: number; finishedMs: number | null }) => {
+    const all = [...ghosts.map((g) => ({ ...g, you: false })), { name: 'you', ...you, melted: false, you: true }];
+    // Finished (by time), then still racing (by distance), then melted (by how far they got).
+    const band = (r: { finishedMs: number | null; melted?: boolean }) => (r.finishedMs !== null ? 0 : r.melted ? 2 : 1);
+    all.sort((a, b) => band(a) - band(b) || (band(a) === 0 ? a.finishedMs! - b.finishedMs! : b.progress - a.progress));
+    const lead = all[0].progress;
+    const started = all.some((r) => r.progress > 0);
+    standings.innerHTML = all
+      .map((r, i) => {
+        const value = r.melted
+          ? 'melted'
+          : r.finishedMs !== null
+            ? clockText(r.finishedMs)
+            : !started || i === 0
+              ? ''
+              : `-${Math.round(lead - r.progress)}m`;
+        return rowHtml(i + 1, r.name, value, r.you);
+      })
+      .join('');
+    // The leader wears it, rather than saying it (race.html .tov-row.race-leader).
+    if (started) standings.querySelector('.tov-row')?.classList.add('race-leader');
+  };
+  el('rl-laps').textContent = String(laps);
+
+  // The running order in the pause panel: survival's board is hidden there, so
+  // pausing mid-race shows the race - the same rows and the lap, copied in when
+  // the panel opens (the live order keeps drawing into its own element).
+  const pauseEl = document.querySelector('.pause') as HTMLElement | null;
+  const pauseBoard = document.createElement('div');
+  pauseBoard.className = 'race-pause-board';
+  new MutationObserver(() => {
+    if (!document.body.classList.contains('is-paused')) return;
+    const host = document.querySelector('.pause') as HTMLElement | null;
+    if (!host) return;
+    if (!pauseBoard.isConnected) host.querySelector('.pause-middle')?.after(pauseBoard);
+    pauseBoard.innerHTML =
+      `<div class="leaderboard">${standings.innerHTML}</div>` +
+      `<div class="race-pause-lap">${el('race-lapline').querySelector('.lap')!.textContent}</div>`;
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  void pauseEl;
+  el('race-side').hidden = false;
+  el('race-pos').hidden = false; // shown by body.race-live, not by this
+
+  let lastPaint = 0;
+  const fmt = (n: number) => `${Math.round(n)}m`;
+  let liveMs = 0; // how far into the race: a restart past FORFEIT_MS counts as melting out
+  let liveRank = 0; // where the player stood, for race_quit
+  const onVerdict = (v: MeltVerdict, ghosts: GhostStanding[], clock: RaceClock) => {
+    liveMs = clock.elapsedMs;
+    liveRank = v.rank;
+    document.body.classList.add('race-live');
+    el('rp-rank').textContent = `#${v.rank}`;
+    el('rp-total').textContent = String(v.field);
+    const lapNow = Math.min(laps, clock.lap + 1);
+    el('rl-lap').textContent = String(lapNow);
+    const final = lapNow === laps;
+    el('race-lapline').classList.toggle('final', final);
+    (el('race-lapline').querySelector('.lap') as HTMLElement).firstChild!.textContent = final ? 'FINAL LAP ' : 'LAP ';
+    el('rl-clock').textContent = clockText(clock.elapsedMs);
+    const now = performance.now();
+    if (now - lastPaint < 100) return; // 10Hz is plenty for the order and the panel
+    lastPaint = now;
+    paintStandings(ghosts, { progress: clock.progress, finishedMs: null });
+    const state = v.rank === 1 ? '<span class="lead">LEADING - melting faster</span>' : v.drafting ? '<span class="draft">DRAFTING - staying cold</span>' : 'in the pack';
+    verdictEl.innerHTML = `${v.rank} of ${v.field}   melt x${v.scale.toFixed(2)}\n${state}\ngap to leader ${fmt(v.leadGapM)}`;
+    fieldEl.textContent = [...ghosts]
+      .sort((a, b) => b.progress - a.progress)
+      .map((g, i) => `${i + 1}. ${g.name.padEnd(14).slice(0, 14)} ${fmt(g.progress).padStart(6)}`)
+      .join('\n');
+  };
+
+  // --- Name tags: faint, and only near. Full at 10m, gone by 30m (main.ts
+  // stops sending past that), so the cube beside you is named and the pack up
+  // the road is not.
+  const tagsEl = el('race-tags');
+  const seatTags = () => {
+    tagsEl.replaceChildren();
+    return entries.map((e, i) => {
+      const d = document.createElement('div');
+      d.className = 'ghost-tag hidden';
+      d.style.color = `#${RACE_COLORS[i % RACE_COLORS.length].toString(16).padStart(6, '0')}`;
+      d.textContent = e.name;
+      return tagsEl.appendChild(d);
+    });
+  };
+  let tagEls = seatTags();
+  const onTags = (tags: { x: number; y: number; on: boolean; dist: number }[]) => {
+    tags.forEach((t, i) => {
+      const d = tagEls[i];
+      if (!d) return;
+      const o = t.on ? Math.min(1, Math.max(0, (30 - t.dist) / 20)) * 0.8 : 0;
+      d.classList.toggle('hidden', o <= 0.02);
+      if (o <= 0.02) return;
+      d.style.opacity = o.toFixed(2);
+      d.style.transform = `translate(-50%, -100%) translate(${t.x}px, ${t.y - 6}px)`;
+    });
+  };
+
+  // --- The end screen, a beat after the line so the finish is seen first.
+  const result = el('race-result');
+  const board = el('rr-board');
+  const againBtn = el('rr-again') as HTMLButtonElement;
+  // The ladder moves once per race, here; a new pace needs a new pack. It used
+  // to come from a page reload, which put the loading screen and a 2.8s pack
+  // search (measured at Snowflake; the budget is 8s) between every two races,
+  // exactly where the player decides whether to go again. Now the next pack is
+  // fetched while the result is on screen and handed to main.ts, which seats it
+  // on the next restart - whoever asks for it (R, the pause panel, Race again).
+  let ladderMoved = false;
+  let nextPack: Promise<void> | null = null;
+  const fetchNextPack = () => {
+    const at = packPercentile(packRate(ladder));
+    nextPack = fetchPack(at).then((next) => {
+      // Nothing came back: the pack you just raced is still a race.
+      if (next.length) field.entries = next;
+      field.meltOuts = packMeltOuts(ladder.rating, rankOf(ladder)); // seated with the pack, at the rank it was drawn for
+    });
+  };
+  const nextIndex = ORDER.indexOf(track.url) + 1;
+  const nextTrack = TRACKS[nextIndex] ?? null;
+  const record = (r: { position: number; field: number; dnf: boolean; finishers?: number; margin?: number; timeMs?: number | null }): Outcome | null => {
+    if (!rated || ladderMoved) return null;
+    const o = applyRace(ladder, track.url, r, ORDER);
+    ladder = o.ladder;
+    saveLadder(ladder);
+    // Published for the menu's rank board (net/gpboard.ts). Not a preview's made-up rating, and never waited on.
+    if (!fake && !(import.meta.env.DEV && params.has('icicles'))) void submitStanding(ladder);
+    ladderMoved = true;
+    fetchNextPack();
+    return o;
+  };
+  const onFinish = (r: RaceResult) => {
+    // A win's lead over second, as a share of your own time: what the margin bonus and the pace read.
+    const second = r.order[1]?.timeMs ?? null;
+    const margin = r.position === 1 && r.timeMs && second ? (second - r.timeMs) / r.timeMs : 0;
+    const outcome = record({ position: r.position, field: r.field, dnf: r.dnf, finishers: r.order.filter((o) => o.timeMs !== null).length, margin, timeMs: r.timeMs });
+    // time_ms is the three-lap time, null when the cube melted (0046 header).
+    if (!fake) trackEvent('race_finish', trackSlug(track.url), r.dnf ? undefined : r.timeMs ?? undefined, {
+      position: r.position,
+      field: r.field,
+      icicles: rated ? points(ladder.rating) : null,
+    });
+    const playLadder = paintOutcome(
+      el('rr-ladder'),
+      rated ? outcome : null,
+      {
+        nextName: nextTrack ? displayName(nextTrack) : null,
+        nextOpen: nextTrack ? mapOpen(nextIndex, ladder) : false,
+        // How many more finishes open it (sim/racetracks.ts): the locked button says so.
+        nextAway: Math.max(1, racesFor(nextIndex) - finishedOf(ladder)),
+        // Any track this race opened, not only the next one along: the news sends
+        // them to the menu, where all of them are.
+        justUnlocked: !!outcome?.unlocked,
+        place: r.position,
+        dnf: r.dnf,
+      },
+      nextTrack
+        ? () => void y8Break('next', 'next-track').then(() => location.assign(`${location.pathname}?track=${encodeURIComponent(nextTrack.url)}&mode=survival&unlock=all`))
+        : null
+    );
+    el('rr-rank').textContent = `#${r.position}`; // melting out is last place, so it has a number too
+    const call = el('rr-call');
+    call.textContent = finishCall(r.position, r.field, r.dnf);
+    call.classList.toggle('win', !r.dnf && r.position === 1);
+    call.style.animation = 'none'; // replay the entrance on every finish
+    void call.offsetWidth;
+    call.style.animation = '';
+    el('rr-total').textContent = String(r.field);
+    el('rr-sub').textContent = r.dnf ? 'You melted!' : `Time: ${clockText(r.timeMs!)}`;
+    el('rr-sub').classList.toggle('melted', r.dnf);
+    board.innerHTML = r.order
+      .map((o, i) => rowHtml(i + 1, o.you ? 'you' : o.name, o.timeMs === null ? 'melted' : clockText(o.timeMs), o.you))
+      .join('');
+    // The HUD clears the moment the line is crossed, so the finish shot plays on
+    // a clean screen; the card waits until the camera has swung round in front
+    // of the cube (render/finishcam.ts: 1.2s trackside, then the cut).
+    document.body.classList.add('race-over');
+    window.setTimeout(() => {
+      result.hidden = false;
+      // Fitted at its FULL size, then staged: the card opens as the result alone
+      // and grows into the rest (raceladderui.ts), and a scale worked out from the
+      // small first beat would let the last one run off the screen.
+      card.classList.remove('staged', 'show-rank', 'show-actions');
+      fitCard();
+      card.classList.add('staged');
+      requestAnimationFrame(() => {
+        result.classList.add('on');
+        playClimb(board, r.field, r.position); // from last place up to the finish
+        // One Enter for another go, once the buttons are there to be pressed.
+        playLadder(() => againBtn.focus());
+      });
+      // The finish shot is 1.2s trackside then the cut (render/finishcam.ts). New players get
+      // the cut and a beat on the cube; after the first few races the card comes at the cut.
+    }, r.dnf ? 600 : isBrief(ladder.races) ? 1350 : 2000);
+  };
+
+  // The card is sized for a desktop window; with eight rows it ran off a
+  // landscape phone and past a narrow portrait one (measured at 667x375 and
+  // 375 wide). Scaled down to fit, never up.
+  const card = result.querySelector('.card') as HTMLElement;
+  function fitCard() {
+    card.style.transform = '';
+    const k = Math.min(1, (innerWidth - 24) / card.offsetWidth, (innerHeight - 24) / card.offsetHeight);
+    card.style.transform = k < 1 ? `scale(${k.toFixed(3)})` : '';
+  }
+  addEventListener('resize', () => !result.hidden && fitCard());
+  // Anyone in a hurry: a click anywhere brings the whole card up at once. The tile
+  // still plays what it was playing; nothing is lost but the waiting. (R restarts
+  // at any point, as ever.)
+  result.addEventListener('pointerdown', () => {
+    if (!card.classList.contains('staged') || card.classList.contains('show-actions')) return;
+    card.classList.add('show-rank', 'show-actions');
+    againBtn.focus();
+  });
+
+  // --- Back to the grid, whoever asked: main.ts calls this from restartRace.
+  const FORFEIT_MS = 10000;
+  const onReset = () => {
+    // Restarting a race you are losing is melting out: past the first ten
+    // seconds it costs the same as last place. A bad start stays free.
+    const live = document.body.classList.contains('race-live') && !document.body.classList.contains('race-over');
+    const charged = live && liveMs > FORFEIT_MS;
+    if (charged) record({ position: fieldSize, field: fieldSize, dnf: true }); // no `finishers`: a quit costs icicles, and says nothing about pace
+    // Every abandoned race, charged or not: time_ms is how far in, position where they stood.
+    if (live) {
+      trackEvent('race_quit', trackSlug(track.url), Math.round(liveMs), {
+        position: liveRank,
+        field: fieldSize,
+        icicles: rated ? points(ladder.rating) : null,
+      });
+    }
+    Object.assign(rule, pinned(rankOf(ladder))); // the rank this race is driven at
+    // main.ts has already seated whatever pack the field holds; the page's own
+    // per-pack pieces follow it. The next race is rated again either way.
+    ladderMoved = false;
+    if (field.entries !== entries) {
+      entries = field.entries;
+      fieldSize = entries.length + 1;
+      rememberOpponents(entries.map((e) => e.userId).filter(Boolean) as string[]);
+      tagEls = seatTags();
+    }
+    liveMs = 0;
+    document.body.classList.remove('race-live', 'race-over');
+    result.classList.remove('on');
+    result.hidden = true;
+    el('rp-rank').textContent = '#-';
+    el('rp-total').textContent = String(fieldSize);
+    el('rl-lap').textContent = '1';
+    el('race-lapline').classList.toggle('final', laps === 1);
+    (el('race-lapline').querySelector('.lap') as HTMLElement).firstChild!.textContent = laps === 1 ? 'FINAL LAP ' : 'LAP ';
+    el('rl-clock').textContent = clockText(0);
+    paintStandings(grid(), { progress: 0, finishedMs: null });
+    for (const d of tagEls) d.classList.add('hidden');
+  };
+  onReset();
+
+  Object.assign(field, { onVerdict, onFinish, onTags, onReset });
+  // The button waits (briefly) for the new pack; R does not, and re-races this
+  // one - the late pack is then seated on the restart after.
+  const AGAIN_WAIT_MS = 3000;
+  // The label is its own span: the loop glyph beside it stays while the words change.
+  againBtn.insertAdjacentHTML('afterbegin', iconRestart);
+  const againText = againBtn.querySelector('.rr-lbl') as HTMLElement;
+  const againLabel = againText.textContent;
+  againBtn.addEventListener('click', () => {
+    againBtn.blur(); // Enter and Space are drift keys: a focused button would restart mid-race
+    againBtn.disabled = true;
+    againText.textContent = 'Finding racers...';
+    const ready = Promise.race([nextPack ?? Promise.resolve(), new Promise<void>((r) => window.setTimeout(r, AGAIN_WAIT_MS))]);
+    // Y8 build: an ad break first, which the search runs behind.
+    void Promise.all([ready, y8Break('next', 'retry')]).then(() => {
+      againBtn.disabled = false;
+      againText.textContent = againLabel;
+      field.restart?.();
+    });
+  });
+  el('rr-home').addEventListener('click', () => goHome()); // menuPath: back to index, not race.html
+
+  setMeltRaceField(field);
+  // DEV: ?finish=1..6 or ?finish=melt ends the race on the grid with that result,
+  // so the end screen can be looked at without driving three laps to it. With
+  // ?icicles=N (data/racemode.ts) that is any promotion or demotion on demand, and
+  // nothing is saved. `?icicles=260&finish=1` is a newcomer reaching Frost.
+  const fakeFinish = () => {
+    const dnf = fake === 'melt';
+    const place = dnf ? fieldSize : Math.max(1, Math.min(fieldSize, Math.round(Number(fake)) || 1));
+    const others = entries.map((e, i) => ({ name: e.name, timeMs: 45000 + i * 900, you: false }));
+    const timeMs = dnf ? null : 45000 + (place - 1) * 900 - 450;
+    const order = [...others.slice(0, place - 1), { name: 'you', timeMs, you: true }, ...others.slice(place - 1)];
+    onFinish({ position: place, field: fieldSize, timeMs, dnf, order });
+  };
+  if (import.meta.env.DEV) (window as unknown as { __race: MeltRaceField }).__race = field; // dev seam: tune or trigger from the console
+  await import('../core/main');
+  if (fake) fakeFinish();
+}

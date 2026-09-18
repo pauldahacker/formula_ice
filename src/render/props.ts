@@ -95,7 +95,7 @@ export function buildRock(snowy: boolean): THREE.Mesh {
     [0.9, 1.9, 0.5, 0.85, 1, 2.1],
     [0.6, -1.4, 0.8, 0.9, 1.1, 4.4],
   ] as const) {
-    const g = new THREE.DodecahedronGeometry(r, 0).toNonIndexed();
+    const g = new THREE.DodecahedronGeometry(r, 0); // polyhedra are already non-indexed - three warns if asked twice
     g.scale(sx, sy, 1);
     g.rotateZ(0.16); // tilted strata - a level top read as a squashed box
     g.rotateY(rot);

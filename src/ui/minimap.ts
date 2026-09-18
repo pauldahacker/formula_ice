@@ -5,8 +5,11 @@ export type MinimapDot = { x: number; z: number } | null;
 /** Survival's pickups. `taken` ones are drawn as spent rather than removed. */
 export type MinimapFlake = { x: number; z: number; taken: boolean };
 
+/** Other cubes on the track, each in its own colour (the melt race's pack). */
+export type MinimapRacer = { x: number; z: number; color: string };
+
 export type Minimap = {
-  update(px: number, pz: number, own: MinimapDot, rival: MinimapDot, flakes?: MinimapFlake[]): void;
+  update(px: number, pz: number, own: MinimapDot, rival: MinimapDot, flakes?: MinimapFlake[], pack?: MinimapRacer[]): void;
 };
 
 // Fixed top-down map, top-left, with dots for the player and the two ghosts.
@@ -22,6 +25,7 @@ export function createMinimap(track: BuiltTrack): Minimap {
     `<g class="mm-flakes"></g>` +
     `<circle class="mm-dot mm-own" r="3"/>` +
     `<circle class="mm-dot mm-rival" r="3"/>` +
+    `<g class="mm-pack"></g>` + // under the player's own dot, which stays on top
     `<circle class="mm-dot mm-player" r="4.5"/>` +
     `</svg>`;
   document.body.appendChild(wrap);
@@ -32,6 +36,8 @@ export function createMinimap(track: BuiltTrack): Minimap {
   // Grown once and reused: a lap's worth of flakes is a fixed handful, and
   // rebuilding the group every frame churns DOM at 60fps for no gain.
   const flakeEls: SVGCircleElement[] = [];
+  const packGroup = wrap.querySelector('.mm-pack') as SVGGElement;
+  const packEls: SVGCircleElement[] = [];
 
   function place(el: SVGCircleElement, dot: MinimapDot) {
     if (!dot) {
@@ -45,7 +51,7 @@ export function createMinimap(track: BuiltTrack): Minimap {
   }
 
   return {
-    update(px, pz, own, rival, flakes) {
+    update(px, pz, own, rival, flakes, pack) {
       place(playerEl, { x: px, z: pz });
       place(ownEl, own);
       place(rivalEl, rival);
@@ -64,6 +70,19 @@ export function createMinimap(track: BuiltTrack): Minimap {
         // say "there was never a flake here", which is the opposite of what a
         // player wants to know when deciding whether this lap is going well.
         if (f) flakeEls[i].classList.toggle('spent', f.taken);
+      }
+      const racers = pack ?? [];
+      while (packEls.length < racers.length) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        el.setAttribute('r', '3.2');
+        el.setAttribute('class', 'mm-dot mm-racer');
+        packGroup.appendChild(el);
+        packEls.push(el);
+      }
+      for (let i = 0; i < packEls.length; i++) {
+        const r = racers[i];
+        place(packEls[i], r ?? null);
+        if (r) packEls[i].setAttribute('fill', r.color);
       }
     },
   };

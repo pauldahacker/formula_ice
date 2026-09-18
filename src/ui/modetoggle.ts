@@ -22,7 +22,8 @@ import type { Mode } from '../data/mode';
 // the default mode, so the knob rests on the default and toggling right is the
 // step away from it, into Time Trial.
 const MODES: Record<Mode, { label: string; note: string }> = {
-  survival: { label: 'Survival', note: 'Go as far as you can without melting.' },
+  // Still 'survival' underneath: the menu's Grand Prix is the melt race (data/racemode.ts).
+  survival: { label: 'Grand Prix', note: 'Race real players. Leading melts you faster.' },
   trial: { label: 'Time Trial', note: 'Set the fastest lap time.' },
 };
 
@@ -49,7 +50,7 @@ export function createModeToggle(onChange?: () => void): HTMLElement[] {
   // how that gets announced. The label names what "on" means, since the control
   // itself is unlabelled to a screen reader once the knob carries the answer.
   sw.setAttribute('role', 'switch');
-  sw.setAttribute('aria-label', 'Survival mode');
+  sw.setAttribute('aria-label', 'Grand Prix mode');
   const knob = document.createElement('span');
   knob.className = 'mode-knob';
   sw.appendChild(knob);

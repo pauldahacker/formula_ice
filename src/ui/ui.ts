@@ -1,10 +1,11 @@
 // lint-exempt:size createUI is one closure over 106 locals; see the block above.
-import { formatTime, formatTarget, escapeHtml } from './format';
+import { formatTime, formatTarget, escapeHtml, goalLine } from './format';
 import { MAX_SPEED } from '../core/constants';
 import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from '../data/controlprefs';
 import { MEDAL_ORDER, medalFor } from '../data/medals';
+import { isUnlocked } from '../data/unlocks';
 import type { MedalTargets, MedalTier } from '../data/medals';
-import { survivalMedalFor } from '../data/survivalmedals';
+import { survivalMedalFor, nextSurvivalTarget } from '../data/survivalmedals';
 import type { SurvivalTargets } from '../data/survivalmedals';
 import { submitName } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
@@ -126,7 +127,9 @@ export type GameUI = {
   setSurvivalLap(text: string): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
   hideGhostTag(which: GhostTagId): void;
-  flashLapDelta(deltaMs: number | null, medal?: MedalTier | null): void;
+  flashLapDelta(deltaMs: number | null, medal?: MedalTier | null, goal?: string | null): void;
+  /** A line in the lap banner's place and style, e.g. "Last lap!" in a melt race. */
+  flashLapText(text: string): void;
   // The places a new PB was worth, joining the banner flashLapDelta just put up.
   // Called a fetch after it, since only the board knows where the time landed.
   // `from` null means "just say where it landed" - a first lap with no climb to
@@ -1400,7 +1403,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   function drawMedalStrip(
     targets: { [k in MedalTier]?: number } | null,
     earned: MedalTier | null,
-    label: (tier: MedalTier) => string
+    label: (tier: MedalTier) => string,
+    goal: string | null
   ) {
     pauseMedals.classList.toggle('hidden', targets === null);
     if (!targets) return;
@@ -1417,6 +1421,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
         );
       })
       .join('');
+    // THE NEXT GOAL, in words, under the strip: the chips say what the rungs
+    // cost, this says how far the player is from the next one. Measured on
+    // CrazyGames, players stop when the goal is not stated and carry on when it
+    // is; the survival result screen has carried its version of this line since
+    // it shipped. Nothing when every rung is won.
+    if (goal) pauseMedals.insertAdjacentHTML('beforeend', `<div class="pause-goal">${goal}</div>`);
   }
 
   return {
@@ -1834,13 +1844,22 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // own time, and it must fall back to plain text when there's no ladder.
       pauseTargets = targets;
       const earned = targets && bestMs !== null ? medalFor(bestMs, targets) : null;
-      drawMedalStrip(targets, earned, (t) => formatTarget(targets![t]!));
+      drawMedalStrip(targets, earned, (t) => formatTarget(targets![t]!), targets ? goalLine(bestMs, targets) : null);
     },
     setPauseSurvivalMedals(targets: SurvivalTargets | null, bestLap: number | null) {
       // pauseTargets stays untouched: it exists to colour the player's own time on
       // the board, and survival has no board and no time to colour.
       const earned = targets && bestLap !== null ? survivalMedalFor(bestLap, targets) : null;
-      drawMedalStrip(targets, earned, (t) => `Lap ${targets![t]}`);
+      const next = targets ? nextSurvivalTarget(bestLap, targets) : null;
+      // No run yet = standing on lap 1, so the count is from there, as the result
+      // screen counts from the lap a run reached.
+      const laps = next ? next.lap - (bestLap ?? 1) : 0;
+      drawMedalStrip(
+        targets,
+        earned,
+        (t) => `Lap ${targets![t]}`,
+        next ? `${laps} lap${laps === 1 ? '' : 's'} to <b class="medal-line ${next.tier}">${next.tier}</b>` : null
+      );
     },
     setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string) {
       const el = ghostTag[which];
@@ -1852,9 +1871,11 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     hideGhostTag(which: GhostTagId) {
       ghostTag[which].classList.add('hidden');
     },
-    flashLapDelta(deltaMs: number | null, medal: MedalTier | null = null) {
-      // No banner on a medal-less first lap - there's no PB to compare against.
-      if (deltaMs === null && medal === null) {
+    flashLapDelta(deltaMs: number | null, medal: MedalTier | null = null, goal: string | null = null) {
+      // No banner on a medal-less first lap with no goal to state - there's no PB
+      // to compare against. With a goal there is: "Professor Ice: 1.2s away" is
+      // the one line a first lap most needs.
+      if (deltaMs === null && medal === null && goal === null) {
         dropCallout(bannerEl);
         return;
       }
@@ -1862,9 +1883,16 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       const deltaHtml =
         deltaMs === null ? '' : `<span>${faster ? '-' : '+'}${formatTime(Math.abs(deltaMs))}</span>`;
       const medalHtml = medal ? `<span class="medal-line ${medal}">${medal} medal!</span>` : '';
-      bannerEl.innerHTML = deltaHtml + medalHtml;
+      const goalHtml = goal ? `<span class="lap-goal">${goal}</span>` : '';
+      bannerEl.innerHTML = deltaHtml + medalHtml + goalHtml;
       bannerHtml = bannerEl.innerHTML;
       bannerEl.className = `lap-banner ${deltaMs === null || faster ? 'faster' : 'slower'}`;
+      flashCallout(bannerEl, 2500);
+    },
+    flashLapText(text: string) {
+      bannerEl.innerHTML = `<span>${escapeHtml(text)}</span>`;
+      bannerHtml = bannerEl.innerHTML;
+      bannerEl.className = 'lap-banner faster';
       flashCallout(bannerEl, 2500);
     },
     flashRankGain(from: number | null, to: number) {
@@ -1974,7 +2002,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // a leaderboard it reads as information about THIS track otherwise.
       const caption = document.createElement('span');
       caption.className = 'pause-next-label';
-      caption.textContent = 'Next track';
+      // The caption carries the lock (unlocks.ts): the tile itself is dimmed and
+      // padlocked, but beside a board that reads as decoration, and the words are
+      // what say it can be earned. main.ts offers again once the lap is saved.
+      caption.textContent = isUnlocked(track) ? 'Next track' : 'Win a medal to unlock';
       nextTrackSlot.replaceChildren(caption, createTrackTile(track, { onPick: onGo }));
       nextTrackSlot.classList.remove('hidden');
       // The tile is a new box beside the board, so the board's share of the panel

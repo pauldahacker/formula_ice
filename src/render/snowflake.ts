@@ -131,6 +131,13 @@ export function createSnowflakes(scene: THREE.Scene): Snowflakes {
         }
         // A taken flake is eaten, and then stays gone until the lap line puts a
         // fresh set out. The offset is captured once, at the moment it is taken.
+        // Taken by a race ghost: gone where it stood. The absorb below flies
+        // the flake into the PLAYER's cube, which would credit the wrong racer.
+        if (f.taken && f.byGhost) {
+          p.mesh.visible = false;
+          p.absorb = -1;
+          continue;
+        }
         if (f.taken && p.absorb < 0) {
           p.absorb = 0;
           p.off.set(f.x - at.x, f.y - at.y, f.z - at.z);

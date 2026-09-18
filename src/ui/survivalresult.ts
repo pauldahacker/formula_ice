@@ -15,6 +15,7 @@ import type { TrackDef } from '../data/tracks';
 import { survivalMedalFor, nextSurvivalTarget, lapReached } from '../data/survivalmedals';
 import type { SurvivalTargets } from '../data/survivalmedals';
 import { MEDAL_ORDER } from '../data/medals';
+import { isUnlocked } from '../data/unlocks';
 
 export type SurvivalResult = {
   /** Both land from the network, after the screen is already up - a rank arriving
@@ -158,8 +159,13 @@ export function createSurvivalResult(host: HTMLElement, targets: SurvivalTargets
   function setNextTrack(track: TrackDef, onGo: () => void) {
     // The tile carries the circuit's shape and its record, which a button with
     // a name on it does not - and it is the same component the landing page
-    // and the pause panel use, so it cannot drift from them.
-    nextEl.appendChild(createTrackTile(track, { onPick: onGo }));
+    // and the pause panel use, so it cannot drift from them. Replaced, not
+    // appended: main.ts offers again after every saved run, so the tile that
+    // was locked when the run began is open on the screen after the lap that
+    // opened it, and the caption says which (unlocks.ts).
+    const caption = document.createElement('span');
+    caption.textContent = isUnlocked(track) ? 'up next' : 'win a medal to unlock';
+    nextEl.replaceChildren(caption, createTrackTile(track, { onPick: onGo }));
   }
   function hide() {
     // The rank and board clear on the way OUT - the why is on clear() itself.

@@ -10,6 +10,7 @@ import { fetchSurvivalPage, fetchSurvivalStanding } from '../net/survivalboard';
 import { loadSurvivalBest } from '../data/survivalrecords';
 import { computeTargets } from '../data/medals';
 import { currentMode } from '../data/mode';
+import { createRatingPanel } from './ratingpanel';
 import { displayName } from '../data/tracks';
 import type { TrackDef } from '../data/tracks';
 import { trainerFor, ladderHtml, rowsHtml, mineHtml } from './boardhtml';
@@ -30,6 +31,8 @@ export type TrackPreview = {
 
 /** `onHover` is handed the url of whatever the panel is now showing, so the page
  *  behind it can follow. */
+const SURVIVAL_BOARD: boolean = false;
+
 export function createTrackPreview(onHover: (url: string) => void): TrackPreview {
   let hovered: TrackDef | null = null; // re-shown on a mode switch
   // Preview panel right of the tiles: the hovered track's top ten, hidden in
@@ -38,6 +41,7 @@ export function createTrackPreview(onHover: (url: string) => void): TrackPreview
   overlay.className = 'track-overlay';
   const lbEl = document.createElement('div');
   lbEl.className = 'track-overlay-lb';
+  const rating = createRatingPanel(); // Grand Prix's side of the slot
   // Just the board - each tile already carries its own map.
   overlay.append(lbEl);
 
@@ -48,7 +52,17 @@ export function createTrackPreview(onHover: (url: string) => void): TrackPreview
     hovered = track;
     onHover(track.url); // swap the 3D background to this track
     overlay.classList.remove('hidden');
+    // Grand Prix's side is two framed panels (ratingpanel.ts), so the slot gives up its own frame.
+    lbEl.classList.toggle('split', currentMode() === 'survival');
+    // Grand Prix (still 'survival' underneath) has no board: it shows the
+    // player's rating and title (ui/ratingpanel.ts). Survival's board stays
+    // built, reachable only if that slot is ever survival again.
     if (currentMode() === 'survival') {
+      if (lbEl.firstChild !== rating.el) lbEl.replaceChildren(rating.el);
+      rating.show(track);
+      return;
+    }
+    if (SURVIVAL_BOARD) {
       showSurvival(track, token);
       return;
     }
