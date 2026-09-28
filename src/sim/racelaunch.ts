@@ -9,14 +9,25 @@
 // emptier your race (Paul).
 //
 // So a rolling lap is given the launch it skipped. The PATH is untouched; only
-// its opening is re-timed, from rest at the physics' own ACCELERATION, until the
-// cube is going as fast as the recording was at that point - from there the
-// recorded frames carry on as driven. It costs what a launch costs (about 0.7s
-// to reach 48 m/s, which is what real standing laps lose to their flying selves),
-// and laps two and three use the recording as it is: a rolling lap IS a flying lap.
-// The inverse of racelap.ts flyingLap, and pure in the same way.
+// its opening is re-timed, from rest BY THE PHYSICS' OWN LAW, until the cube is
+// going as fast as the recording was at that point - from there the recorded
+// frames carry on as driven. Laps two and three use the recording as it is: a
+// rolling lap IS a flying lap. The inverse of racelap.ts flyingLap, and pure in the
+// same way.
+//
+// THE LAW IS player.ts's, NOT v = a*t (Paul, 2026-09-21: "the ghosts around me seem
+// to have a way better acceleration"). The engine's push fades as speed nears
+// MAX_SPEED - dv = ACCELERATION * (1 - v / MAX_SPEED) * dt - and the first version
+// here ramped speed in a straight line instead, which no cube can do. Measured
+// against stepPlayer at full throttle on track2: the real cube is 57m up the road
+// after two seconds and 106m after three; the straight-line ghost was at 70m and
+// 157m, and that was before it was handed a recording faster still. At Blizzard
+// nearly every ghost is a converted lap, so the whole pack out-dragged the player
+// from a standstill. With the law, the same probe reads 54m and 107m - the few
+// metres' difference is track2's start being slightly downhill. A test holds the
+// launch to the physics, by driving both.
 import type { GhostFrame, GhostRecording } from '../render/ghost';
-import { ACCELERATION, PHYSICS_TIMESTEP } from '../core/constants';
+import { ACCELERATION, MAX_SPEED, PHYSICS_TIMESTEP } from '../core/constants';
 
 /** Metres per second over the recording's first tenth of a second. */
 export function openingSpeed(rec: GhostRecording, dt = PHYSICS_TIMESTEP): number {
@@ -33,8 +44,9 @@ export function standingLap(rec: GhostRecording, dt = PHYSICS_TIMESTEP, accel = 
   const out: GhostFrame[] = [{ ...f[0] }];
   let i = 0; // the recorded segment the cube is on
   let into = 0; // metres into it
-  for (let step = 1; i < f.length - 2; step++) {
-    const v = accel * step * dt;
+  let v = 0;
+  while (i < f.length - 2) {
+    v += accel * Math.max(0, 1 - v / MAX_SPEED) * dt; // player.ts: the push fades toward top speed
     if (v >= seg(i) / dt) break; // as fast as it was driven here: the recording takes over
     into += v * dt;
     while (i < f.length - 2 && into >= seg(i)) into -= seg(i++);

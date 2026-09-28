@@ -3,7 +3,7 @@
 // and hold it against the client's rules. These numbers MIRROR the client:
 //   TIER_FROM, DEMOTION_BUFFER  src/sim/raceladder.ts  (TIERS, DEMOTION_BUFFER)
 //   START, CEILING              src/sim/raceladder.ts  (START_RATING, CEILING)
-//   MAX_PER_RACE                the table's best win + src/sim/racepace.ts MARGIN_CAP + PULL_CAP
+//   MAX_PER_RACE                the table's best win + src/sim/racepace.ts MARGIN_CAPS
 // If they drift, honest players are rejected, quietly, and fall off the board -
 // which is why there is a test, and why it fails loudly.
 //
@@ -11,9 +11,9 @@
 // rating, so this bounds how FAST a row may move - to the speed of playing.
 export const TIER_FROM = [0, 300, 500, 700, 850];
 export const DEMOTION_BUFFER = 30;
-export const CEILING = 980;
+export const CEILING = 2000; // icicles run on past the fastest pack since 2026-09-21 (raceladder.ts CEILING)
 export const START = 200;
-export const MAX_PER_RACE = 260; // an 80 win, the 120 margin cap, and the 60 the pull toward pace can add
+export const MAX_PER_RACE = 200; // an 80 win and the 120 margin cap; the most a ranked race can cost is 100
 export const MIN_RACE_S = 30; // a race is three laps; the shortest are ~45s
 
 export type Standing = { icicles: number; tier: number; races: number };

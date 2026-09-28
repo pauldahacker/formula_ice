@@ -33,9 +33,32 @@ export type Row = Record<string, any>;
 // statement timeout for days behind that sentence.
 export const failures = new Map<string, string>();
 
+// AT MOST THREE QUERIES AT A TIME. The time-trial page asks for fifteen views at
+// once, every one of them a scan of the event stream, and side by side they slow
+// each other past the 8s statement timeout: on 2026-09-19 the funnel and the
+// conversion view both came back 57014 on a page load that, asked alone, they
+// answer in three seconds. So requests queue here, and a timeout is asked once more.
+let running = 0;
+const waiting: (() => void)[] = [];
+async function slot<T>(job: () => Promise<T>): Promise<T> {
+  if (running >= 3) await new Promise<void>((go) => waiting.push(go));
+  running++;
+  try {
+    return await job();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
 // PostgREST with the service key. Returns null (rather than throwing) on any
 // failure, so one broken section can say what happened and the rest still loads.
 export async function view(name: string, query = ''): Promise<Row[] | null> {
+  const first = await slot(() => viewOnce(name, query));
+  return first === null && failures.get(name)?.startsWith('57014') ? slot(() => viewOnce(name, query)) : first;
+}
+
+async function viewOnce(name: string, query: string): Promise<Row[] | null> {
   failures.delete(name);
   let res: Response;
   try {
@@ -351,4 +374,120 @@ export function startPage(render: (since: string) => Promise<string[]>): void {
   document.getElementById('reload')!.addEventListener('click', () => void run());
   sinceInput.addEventListener('change', () => void run());
   void run();
+}
+
+// --- Portals ---------------------------------------------------------------------
+// The views name a portal from the host (0044's case). Two things they cannot know:
+// a phone on the LAN and a Netlify preview are Paul testing, not an audience, and
+// they were listed as five "portals" of one or two players each.
+const LAN = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+export const portalOf = (source: unknown): string => {
+  const s = String(source ?? '');
+  return LAN.test(s) || s.includes('netlify.app') ? 'dev' : s;
+};
+/** The same naming, from an event's raw host (events carry the host, not the view's `source`). */
+export function portalOfHost(host: unknown): string {
+  if (host === null || host === undefined || host === '') return 'unknown (pre-0009)';
+  const h = String(host);
+  if (h === 'localhost' || h === '127.0.0.1') return 'dev';
+  if (h.includes('itch.zone') || h.includes('itch.io')) return 'itch';
+  for (const p of ['crazygames', 'y8', 'poki']) if (h.includes(p)) return p;
+  if (h.includes('ungrounded') || h.includes('newgrounds')) return 'newgrounds';
+  if (h.includes('github.io')) return 'github pages';
+  return portalOf(h);
+}
+/** Not an audience: testing, and rows from before events carried a host. */
+export const isNoise = (portal: string): boolean => portal === 'dev' || portal.startsWith('unknown');
+
+// The Portal box, shared like Since: '' is every real portal pooled (dev and
+// host-less rows left out), a named value is that portal alone.
+export function portalFilter(): { value: () => string; label: () => string; has: (portal: string) => boolean; fill: (portals: Iterable<string>) => void } {
+  const sel = document.getElementById('source') as HTMLSelectElement;
+  sel.value = localStorage.getItem('metrics.source') ?? '';
+  sel.addEventListener('change', () => {
+    localStorage.setItem('metrics.source', sel.value);
+    (document.getElementById('reload') as HTMLButtonElement).click();
+  });
+  return {
+    value: () => sel.value,
+    label: () => sel.value || 'every portal (dev left out)',
+    has: (portal) => (sel.value ? portal === sel.value : !isNoise(portal)),
+    fill(portals) {
+      const keep = localStorage.getItem('metrics.source') ?? '';
+      for (const p of [...new Set(portals)].sort()) if (![...sel.options].some((o) => o.value === p)) sel.add(new Option(p, p));
+      sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+    },
+  };
+}
+
+// Every row of a view, past PostgREST's 1000-row cap. ONE PAGE AT A TIME, on
+// purpose: a view is recomputed whole for each page, the database is the
+// bottleneck, and pages asked for side by side each ran twice as long - two at once
+// took v_visits from 3.6s to 8.3s a page and into the statement timeout (57014,
+// measured 2026-09-19). A page that fails is asked for once more before giving up.
+// For the one view that is slow AND long, see visitsSince below.
+const WAVE = 1;
+export async function allRows(name: string, query: string, select = '*', maxPages = 60): Promise<Row[] | null> {
+  const page = 1000;
+  const get = async (i: number): Promise<Row[] | null> => {
+    try {
+      const res = await fetch(`${BASE}/rest/v1/${name}?select=${select}${query}`, {
+        headers: { apikey: KEY!, authorization: `Bearer ${KEY}`, 'Range-Unit': 'items', Range: `${i * page}-${(i + 1) * page - 1}` },
+      });
+      if (res.status === 416) return []; // asked past the end
+      if (!res.ok) {
+        if (res.status !== 404) {
+          const body = (await res.json().catch(() => null)) as Row | null;
+          failures.set(name, `${body?.code ?? `HTTP ${res.status}`}: ${body?.message ?? res.statusText}`);
+        }
+        return null;
+      }
+      return (await res.json()) as Row[];
+    } catch (e) {
+      failures.set(name, `Could not reach ${BASE} - ${(e as Error).message}`);
+      return null;
+    }
+  };
+  failures.delete(name);
+  const out: Row[] = [];
+  for (let wave = 0; wave * WAVE < maxPages; wave++) {
+    const got = await Promise.all(Array.from({ length: WAVE }, (_, k) => get(wave * WAVE + k)));
+    for (let k = 0; k < WAVE; k++) {
+      const rows = got[k] ?? (await get(wave * WAVE + k)); // once more, with the database to itself
+      if (rows === null) return null; // a hole in the middle would be a wrong total: say it failed
+      failures.delete(name);
+      out.push(...rows);
+      if (rows.length < page) return out;
+    }
+  }
+  return out;
+}
+
+// Every visit since a day, for the overview. One call to visits_since() (0050) when
+// the server has it - the view computed once, about four seconds - and sixteen pages
+// of v_visits when it does not (forty). `since` is parisMidnightParam's, still encoded.
+export const VISIT_COLUMNS = 'user_id,day,started_at,source,device,mode,races,active_ms,gp_ms,trial_ms,first_visit,gp_races,gp_finishes';
+export async function visitsSince(since: string): Promise<Row[] | null> {
+  try {
+    const res = await fetch(`${BASE}/rest/v1/rpc/visits_since`, {
+      method: 'POST',
+      headers: { apikey: KEY!, authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ since: decodeURIComponent(since) }),
+    });
+    if (res.ok) return (await res.json()) as Row[];
+  } catch {
+    // fall through to paging, which reports its own failure
+  }
+  return allRows('v_visits', `&started_at=gte.${since}&order=started_at.asc`, VISIT_COLUMNS);
+}
+
+export const share = (n: number, d: number): string => (d > 0 ? `${Math.round((100 * n) / d)}%` : '-');
+export const median = (xs: number[]): number | null => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+export const trackNameOf = (slug: unknown): string =>
+  TRACKS.find((t) => t.url.split('/').pop()!.replace(/\.json$/, '') === String(slug))?.name ?? String(slug ?? '-');
+/** Display names for a handful of user ids, keyed by id. */
+export async function namesOf(ids: string[]): Promise<Map<string, string>> {
+  const list = [...new Set(ids)].map((id) => `"${id.replace(/"/g, '')}"`).join(',');
+  const found = list ? await view('players', `&user_id=in.(${encodeURIComponent(list)})`) : [];
+  return new Map((found ?? []).map((p) => [String(p.user_id), String(p.display_name)]));
 }

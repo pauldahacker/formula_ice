@@ -2,9 +2,9 @@
 //
 // They opened on ranks until then - Frost, Ice, Glacier, Blizzard each handed over
 // a track - which was the right reward while a rank could be reached by playing.
-// It stopped being that the day the ladder was made honest (sim/racepace.ts
-// pacePull): icicles now settle at how fast you actually drive, so a rank is
-// something most players never reach, and a gate on it would have kept the median
+// It stopped being that the day the ladder was made honest: icicles stop at the
+// fastest pack you can beat (sim/racepace.ts), so a high rank is something most
+// players never reach, and a gate on it would have kept the median
 // player off two tracks of six and the slower third off three, for good. A game
 // whose problem is how long people stay cannot lock half of itself behind being
 // good at it. So rank is what you compete for, and tracks are what playing gives

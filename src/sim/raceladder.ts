@@ -1,21 +1,26 @@
 // The melt race's rating ladder. Pure: the page stores it, the tests drive it.
 //
-// THE RATING IS ICICLES, AND A CEILING ON THE PACK'S PACE. Every opponent is a
-// recorded lap with a known place on the board: a rate of 0.35 means "race the
-// laps that 65% of the board beat", fetched at percentile 1 - rate
-// (net/ghostfield.ts), and the board always has someone faster, so the ladder
-// never runs out. The rating was that rate outright until 2026-09-18; now the
-// pack is drawn at the slower of the rating and the player's measured pace
-// (sim/racepace.ts has why). Shown as a tier and points (rating x 1000).
+// ICICLES ARE THE PACE OF THE PACK YOU ARE GIVEN. Every opponent is a recorded lap
+// with a known place on the board: a rate of 0.35 means "race the laps that 65% of
+// the board beat", fetched at percentile 1 - rate (net/ghostfield.ts). Shown as a
+// rank and points (rating x 1000).
 //
-// MAPS OPEN ON RACES FINISHED (sim/racetracks.ts), not on ranks, since 2026-09-18:
-// a rank is now something you compete for, and most players never reach the top
-// ones. `peak` is still kept - the highest icicle count ever reached.
+// TWO ZONES (Paul, 2026-09-21; sim/racepace.ts has the argument).
+//   THE CLIMB - Snowflake, Frost, Ice: finish in the top three and the table pays
+//   and the next pack is a little faster; finish lower, melt or quit and nothing
+//   moves - the SAME pack again, a boss fight you can retry. Nothing is ever lost.
+//   RANKED - Glacier and Blizzard: the whole table, losses and all, a new pack every
+//   race. "For higher ranked players, icicles become stupid if you can never lose
+//   them" (Paul): the players who get here are the ones who want something at stake.
+// A RANK, ONCE REACHED, IS NEVER LOST in either zone: icicles stop at its line.
+//
+// MAPS OPEN ON RACES FINISHED (sim/racetracks.ts), not on ranks: most players never
+// reach the top ones. `peak` is still kept - the highest icicle count ever reached.
 //
 // MEDALS PER TRACK, time trial's theme in race terms (Paul): finish 3rd for
 // bronze, 2nd for silver, 1st for gold. Each track keeps its best.
 
-import { START_PACE, paceAfter, marginBonus, pacePull } from './racepace';
+import { START_EASE, EASE_STEP, EASE_MAX, FAILS_PER_EASE, PACK_CEILING, marginBonus, topTaper } from './racepace';
 import { mapOpen, finishedOf } from './racetracks';
 import { statsAfter } from './racestats';
 import type { TrackStats } from './racestats';
@@ -31,7 +36,7 @@ export const medalForFinish = (position: number, dnf: boolean): RaceMedal | null
   dnf ? null : (RACE_MEDALS.find((x) => x.place === position)?.tier ?? null);
 
 /** `peak`: the highest rating ever reached - what unlocks read. `medals`: each track's best. `tier`: the rank held (heldRank). */
-export type Ladder = { rating: number; medals: Record<string, RaceMedal>; races: number; peak?: number; tier?: number; /** Hidden: where they really drive (sim/racepace.ts). */ pace?: number; /** Per track url (sim/racestats.ts). */ tracks?: Record<string, TrackStats>; /** Icicles a veteran was placed at (racepace.ts seededLadder). */ seed?: number; /** Races driven to the line: what opens tracks (racetracks.ts). */ finished?: number };
+export type Ladder = { rating: number; medals: Record<string, RaceMedal>; races: number; peak?: number; tier?: number; /** Misses in a row against the pack in front of them, and how much slower the next is drawn for it (racepace.ts). */ fails?: number; ease?: number; /** Per track url (sim/racestats.ts). */ tracks?: Record<string, TrackStats>; /** Icicles a veteran was placed at (racepace.ts seededLadder). */ seed?: number; /** Races driven to the line: what opens tracks (racetracks.ts). */ finished?: number };
 
 export const START_RATING = 0.2; // the icicles everyone starts with; the first pack is racepace.ts START_PACE
 // ICICLES BY FINISH, as a curve over the field rather than a straight line
@@ -39,7 +44,8 @@ export const START_RATING = 0.2; // the icicles everyone starts with; the first 
 // podium and the middle barely moves. Read at the finisher's share of the field
 // (1st = 0, last = 1) and interpolated, so a big field uses the same shape.
 export const RACE_FIELD = 6;
-const CEILING = 0.98; // keeps a few laps on the board faster than the pack
+// A guard, not the top: past the fastest pack every gain is worth less (racepace.ts topTaper).
+export const CEILING = 2;
 
 // THE HIGHER THE RANK, THE LESS A PLACE PAYS AND THE MORE IT COSTS (Paul,
 // 2026-09-18; Brawl Stars' showdown table is the model). One table for everyone
@@ -63,10 +69,10 @@ export const TIERS = [
   { name: 'Blizzard', from: 0.85, pays: [40, 25, 5, -10, -35, -55], melt: -100 },
 ] as const;
 
-export const freshLadder = (): Ladder => ({ rating: START_RATING, medals: {}, races: 0, peak: START_RATING, pace: START_PACE });
+export const freshLadder = (): Ladder => ({ rating: START_RATING, medals: {}, races: 0, peak: START_RATING, ease: START_EASE });
 export const peakOf = (l: Ladder): number => Math.max(l.peak ?? 0, l.rating);
 export const points = (rating: number): number => Math.round(rating * 1000);
-export const packPercentile = (rating: number): number => Math.min(1, Math.max(1 - CEILING, 1 - rating));
+export const packPercentile = (rating: number): number => Math.min(1, Math.max(1 - PACK_CEILING, 1 - rating));
 
 /** `rating`, and the rank `held` at it: where the race started from, which sets the rank's row. */
 export function ratingDelta(position: number, field: number, dnf: boolean, rating = 0, held?: number): number {
@@ -110,40 +116,37 @@ export function tierOf(rating: number, held?: number): Tier {
   return { name: TIERS[i].name, index: i, from, to, progress: Math.min(1, Math.max(0, (rating - from) / (to - from))) };
 }
 
-// A RANK IS EARNED AT ITS LINE AND LOST BELOW IT. With no gap, a player whose
-// level sat on a line crossed it both ways all evening: simulated on the real
-// board, a slow newcomer went 310 305 300 295 310 ... and was "promoted to Frost"
-// nine times in forty races, the takeover playing every fourth race for someone
-// who had not beaten anybody. Held until the rating is DEMOTION_BUFFER under the
-// line, that is three times, and a player faster than half the board is never
-// demoted at all. The rating itself is untouched: it still sets the pack's pace.
-// What follows the rank - its row of the table, its melt-outs, its colour - is
-// the rank HELD, so the card never shows Frost and charges Snowflake.
+// A RANK, ONCE REACHED, IS NEVER LOST (Paul, 2026-09-21). It used to be held until 30
+// icicles under its line and then taken away; now icicles simply stop at the line of
+// the best rank reached, so there is nothing to demote. `prev` is that rank. What
+// follows the rank - its row of the table, its melt-outs, its colour - is this one.
+// DEMOTION_BUFFER survives only as the server's tolerance for old ladders (gpcheck.ts mirrors it).
 export const DEMOTION_BUFFER = 0.03;
-export function heldRank(rating: number, prev?: number): number {
-  let i = tierOf(rating, prev).index; // no `prev`: a ladder stored before ranks were held reads its rating
-  while (i + 1 < TIERS.length && rating >= TIERS[i + 1].from) i++;
-  while (i > 0 && rating < TIERS[i].from - DEMOTION_BUFFER) i--;
-  return i;
-}
+export const heldRank = (rating: number, prev = 0): number => Math.max(tierOf(rating).index, Math.min(TIERS.length - 1, Math.max(0, Math.round(prev))));
 export const rankOf = (l: Ladder): number => heldRank(l.rating, l.tier);
+/** The climb: the ranks where a race can only ever pay. Above it a race is ranked. */
+export const CLIMB_RANKS = 3;
+export const PODIUM = 3;
+export const isClimb = (rank: number): boolean => rank < CLIMB_RANKS;
 
 export type Outcome = {
   ladder: Ladder;
   from: number;
   to: number;
   delta: number;
-  /** Icicles of the delta from the pull toward your pace (racepace.ts pacePull); either sign. */
-  pull: number;
   /** Icicles of the delta that came from the winning margin (racepace.ts marginBonus). */
   bonus: number;
-  /** The rank held going into the race and coming out of it (heldRank). */
+  /** The rank going into the race and coming out of it. */
   fromTier: number;
   toTier: number;
   /** A better medal than this track held, or null. */
   medal: RaceMedal | null;
   promoted: string | null;
-  demoted: string | null;
+  /** The race was run in the climb (nothing to lose) rather than ranked. */
+  climb: boolean;
+  /** Climb only: below the podium - the SAME pack is raced again, unless `eased`, when a slower one is drawn. */
+  retry: boolean;
+  eased: boolean;
   /** The map this race opened, by url, or null. */
   unlocked: string | null;
 };
@@ -151,39 +154,46 @@ export type Outcome = {
 export function applyRace(
   ladder: Ladder,
   trackUrl: string,
-  /** `finishers`: how many crossed the line, you included - what the pace is measured against. Absent (a forfeit): no evidence, the pace stays. */
-  r: { position: number; field: number; dnf: boolean; finishers?: number; /** A win's lead over second, as a share of your race time. */ margin?: number; timeMs?: number | null },
+  r: { position: number; field: number; dnf: boolean; /** A win's lead over second, as a share of your race time. */ margin?: number; timeMs?: number | null },
   order: string[]
 ): Outcome {
   const from = ladder.rating;
   const a = rankOf(ladder);
-  const bonus = marginBonus(r.position, r.dnf, r.margin) / 1000;
-  // The pace this race taught, then the pull toward it (racepace.ts): a forfeit teaches and pulls nothing.
-  const pace = r.finishers === undefined ? (ladder.pace ?? from) : paceAfter(ladder, Math.min(r.position, r.finishers), r.finishers, r.dnf, r.margin);
-  const pull = r.finishers === undefined ? 0 : pacePull(points(from), pace, r.dnf, ladder.races) / 1000;
-  const delta = ratingDelta(r.position, r.field, r.dnf, from, a) + bonus + pull;
-  // Whole points: sums of 0.05s drift in floating point over a season of races.
-  const to = Math.round(Math.min(CEILING, Math.max(0, from + delta)) * 1000) / 1000;
+  const climb = isClimb(a);
+  const passed = !r.dnf && r.position <= PODIUM;
+  const retry = climb && !passed;
+  const bonus = marginBonus(r.position, r.dnf, r.margin, a) / 1000;
+  // The climb pays the table's podium and nothing else; ranked, the whole row applies. Gains fade past the fastest pack.
+  const raw = retry ? 0 : ratingDelta(r.position, r.field, r.dnf, from, a) + bonus;
+  const fade = raw > 0 ? topTaper(from) : 1;
+  const delta = raw * fade;
+  // Whole points: sums of 0.05s drift in floating point over a season of races. Never under the rank's own line.
+  const to = Math.round(Math.min(CEILING, Math.max(TIERS[a].from, from + delta)) * 1000) / 1000;
+  // Misses on the run, and the ease they earn (racepace.ts): a third miss draws a slower pack, a podium gives a step back.
+  const fails = retry ? (ladder.fails ?? 0) + 1 : 0;
+  const eased = retry && fails % FAILS_PER_EASE === 0 && (ladder.ease ?? 0) < EASE_MAX;
+  const before = ladder.ease ?? 0;
+  const ease = !climb ? 0 : Math.round(Math.min(EASE_MAX, Math.max(0, before + (eased ? EASE_STEP : passed ? -EASE_STEP : 0))) * 1000) / 1000;
   const won = medalForFinish(r.position, r.dnf);
   const medal = medalRank(won) > medalRank(ladder.medals[trackUrl]) ? won : null;
   const medals = medal ? { ...ladder.medals, [trackUrl]: medal } : ladder.medals;
   const b = heldRank(to, a);
-  const next = { rating: to, medals, races: ladder.races + 1, peak: Math.max(peakOf(ladder), to), tier: b, pace, seed: ladder.seed, finished: finishedOf(ladder) + (r.dnf ? 0 : 1),
+  const next: Ladder = { rating: to, medals, races: ladder.races + 1, peak: Math.max(peakOf(ladder), to), tier: b, fails, ease, seed: ladder.seed, finished: finishedOf(ladder) + (r.dnf ? 0 : 1),
     tracks: { ...ladder.tracks, [trackUrl]: statsAfter(ladder.tracks?.[trackUrl], r, points(to) - points(from)) } };
   const opened = order.findIndex((_, i) => !mapOpen(i, ladder) && mapOpen(i, next));
-  const unlocked = opened >= 0 ? order[opened] : null;
   return {
     ladder: next,
     from,
     to,
     delta: to - from,
-    bonus: Math.round(bonus * 1000),
-    pull: Math.round(pull * 1000),
+    bonus: Math.round(bonus * fade * 1000),
     fromTier: a,
     toTier: b,
     medal,
     promoted: b > a ? TIERS[b].name : null,
-    demoted: b < a ? TIERS[b].name : null,
-    unlocked,
+    climb,
+    retry,
+    eased,
+    unlocked: opened >= 0 ? order[opened] : null,
   };
 }

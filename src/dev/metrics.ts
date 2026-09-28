@@ -1,5 +1,5 @@
-// The TIME TRIAL metrics page (metrics.html). Its sibling is survival.html, and
-// the split is the point: a lap time and a distance are not the same quantity,
+// The TIME TRIAL metrics page (metrics.html). Its siblings are overview.html and
+// grandprix.html (survival.html still answers by URL), and the split is the point: a lap time and a distance are not the same quantity,
 // and one page carrying both spent its first screen making the reader work out
 // which mode each number was about.
 //
@@ -8,25 +8,12 @@
 // of this reaching a build. What lives here is the questions time trial asks.
 import { TRACKS } from '../data/tracks';
 import {
-  barsH, countRows, daysBars, dayAfter, esc, histogram, missing, ms, num,
-  parisMidnightParam, parisToday, pct, secs, section, startPage, sumOf, table, tile,
-  view, weighted, byMenuOrder, TRACK_ORDER,
+  barsH, daysBars, esc, histogram, missing, ms, num,
+  parisMidnightParam, pct, secs, section, startPage, sumOf, table, tile,
+  view, byMenuOrder, TRACK_ORDER,
 } from './metricslib';
 import type { Row } from './metricslib';
 import { fetchSessions, mergePlayers, playersSection } from './metricsplayers';
-
-// The day the build carrying the in-game hint sequence (drift at the lights,
-// lift-off at 25s, pause at 50s), the leaderboard climb animation on a finished
-// lap, and the removal of the mid-lap name and next-track prompts went live on
-// CrazyGames: 2026-08-10, around 12:00 UTC.
-//
-// This is the DEPLOY DAY, and the comparison below throws it away rather than
-// picking a side for it. Half of it ran the old build and half the new, so
-// counting it as "before" flatters the baseline with new-build hours and counting
-// it as "since" drags the result down with old-build ones - and on windows this
-// short one contaminated day is most of the signal. The first honest day of the
-// new build is the day after this one.
-const HINTS_DAY = '2026-08-10';
 
 function aggregateGate(daily: Row[], progress: Row[] | null): Row[] {
   const byTrack = new Map<string, Row>();
@@ -69,147 +56,13 @@ function aggregateGate(daily: Row[], progress: Row[] | null): Row[] {
 }
 
 
-type Metric = {
-  label: string;
-  before: number | null;
-  since: number | null;
-  fmt: (n: number | null) => string;
-  // Which direction counts as an improvement. null = context only, never coloured:
-  // traffic is not a result, and colouring it invites reading a quiet Tuesday as a
-  // regression.
-  better: 'up' | 'down' | null;
-  note?: string;
-};
-
-function metricRows(metrics: Metric[]): string[][] {
-  return metrics.map((m) => {
-    const { before, since, fmt, better } = m;
-    let change = '<span class="dim">–</span>';
-    if (before !== null && since !== null && before !== 0) {
-      const pct = (100 * (since - before)) / before;
-      const cls = better === null ? 'dim' : (pct > 0) === (better === 'up') ? 'good' : 'bad';
-      change = `<span class="${cls}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
-    }
-    return [
-      esc(m.label) + (m.note ? ` <span class="dim">${esc(m.note)}</span>` : ''),
-      fmt(before),
-      fmt(since),
-      change,
-    ];
-  });
-}
-
-// Split every daily series at HINTS_DAY and stand the two halves side by side.
-//
-// Read it as a smoke alarm, not as a measurement. It is a before/after on live
-// traffic with no control group: the two windows are different days of the week
-// carrying whatever mix of players CrazyGames sent that day, and the same deploy
-// also re-timed every medal, opened the leaderboard to everyone who finishes a
-// lap, and deleted the two mid-lap prompts. It can tell you something moved. It
-// cannot tell you which change moved it.
-function hintsComparison(
-  funnel: Row[] | null,
-  playtime: Row[] | null,
-  retention: Row[] | null,
-  nextTrack: { before: number | null; since: number | null },
-  since: string
-): string {
-  const title = 'Before / since the hints + climb animation';
-  // Today is a part-day and would drag every average on whichever side it lands.
-  const today = parisToday();
-  // Strictly either side of the deploy day, which belongs to neither: `<` before,
-  // `>` after, and the mixed day itself falls through both filters.
-  const before = <T extends Row>(rows: T[], key: string) =>
-    rows.filter((r) => String(r[key]) < HINTS_DAY && String(r[key]) >= since);
-  const after = <T extends Row>(rows: T[], key: string) =>
-    rows.filter((r) => String(r[key]) > HINTS_DAY && String(r[key]) < today);
-
-  if (HINTS_DAY >= today) {
-    return section(
-      title,
-      `Deployed ${HINTS_DAY}. That day is half old build and half new, so it counts for neither side.`,
-      `<p class="missing">The first full day of the new build is ${parisToday(1)} - there is nothing to ` +
-        `compare until it is over. Everything below is still the old build plus this morning.</p>`
-    );
-  }
-
-  const fBefore = funnel ? before(funnel, 'day') : [];
-  const fSince = funnel ? after(funnel, 'day') : [];
-  const pBefore = playtime ? before(playtime, 'day') : [];
-  const pSince = playtime ? after(playtime, 'day') : [];
-  // D1 needs the whole day AFTER the cohort to have happened, so the last two days
-  // are never final - not just today's, which the table below already greys out.
-  const rSettled = (rows: Row[]) => rows.filter((r) => String(r.cohort_day) < parisToday(-1));
-  const rBefore = retention ? rSettled(before(retention, 'cohort_day')) : [];
-  const rSince = retention ? rSettled(after(retention, 'cohort_day')) : [];
-
-  const perDay = (rows: Row[], k: string) => (rows.length ? sumOf(rows, k) / rows.length : null);
-  const share = (rows: Row[], k: string) => {
-    const players = sumOf(rows, 'players');
-    return players ? (100 * sumOf(rows, k)) / players : null;
-  };
-  const per100 = (n: number | null, rows: Row[]) => {
-    const players = sumOf(rows, 'players');
-    return n === null || !players ? null : (100 * n) / players;
-  };
-
-  const pct1 = (n: number | null) => (n === null ? '–' : `${n.toFixed(1)}%`);
-  const metrics: Metric[] = [
-    { label: 'players per day', before: perDay(fBefore, 'players'), since: perDay(fSince, 'players'),
-      fmt: (n) => num(n, 0), better: null, note: 'context, not a result' },
-    { label: 'started a race', before: share(fBefore, 'started_race'), since: share(fSince, 'started_race'),
-      fmt: pct1, better: 'up', note: 'of players' },
-    { label: 'finished a lap', before: share(fBefore, 'finished_lap'), since: share(fSince, 'finished_lap'),
-      fmt: pct1, better: 'up', note: 'of players - what the drift hint is for' },
-    { label: 'avg driving time per play', before: weighted(pBefore, 'avg_s', 'played'),
-      since: weighted(pSince, 'avg_s', 'played'), fmt: (n) => secs(n), better: 'up',
-      note: 'the CrazyGames number' },
-    { label: 'avg laps per play', before: weighted(pBefore, 'avg_laps', 'plays'),
-      since: weighted(pSince, 'avg_laps', 'plays'), fmt: (n) => num(n, 2), better: 'up' },
-    { label: 'D1 retention', before: weighted(rBefore, 'pct_d1', 'new_players'),
-      since: weighted(rSince, 'pct_d1', 'new_players'), fmt: pct1, better: 'up',
-      note: 'settled cohorts only' },
-    { label: 'next-track clicks per 100 players', before: per100(nextTrack.before, fBefore),
-      since: per100(nextTrack.since, fSince), fmt: (n) => num(n, 2), better: 'up',
-      note: 'the prompt was deleted - pause has to carry this now' },
-  ];
-
-  const body = table(['metric', `before (${fBefore.length}d)`, `since (${fSince.length}d)`, 'change'], metricRows(metrics));
-  // A single day either side is one weekday against another, and CrazyGames
-  // traffic is not flat across the week. Say so rather than let a green +40% on
-  // half a day of data read as a result.
-  const thin =
-    fSince.length < 2 || fBefore.length < 2
-      ? `<p class="missing">Windows this short are weekday noise, not signal - ` +
-        `${fBefore.length} full day(s) before, ${fSince.length} since. Give it three or four days.</p>`
-      : '';
-  return section(
-    title,
-    `Deployed ${HINTS_DAY}: the drift/lift/pause hints, the climb animation on a finished lap, and the ` +
-      `removal of the name and next-track prompts. ${HINTS_DAY} itself is thrown away - half of it ran ` +
-      `each build - and so is today, which is a part-day. "Before" starts at the Since box above. Expect ` +
-      `the first day or two after a deploy to still carry some players on a cached bundle. No control ` +
-      `group and several changes shipped together: treat a red row as "go look", not as a verdict.`,
-    body + thin
-  );
-}
-
-// Survival's own sections (0042). Kept out of render() because it is already one
-// long function, and because this is a whole mode that reads nothing the trial
-// sections read - different events, a different score, and a ladder in laps.
-//
-// WHAT IT CANNOT SAY, stated once here rather than hedged in every note below: a
-// survival run fires view_track and race_start exactly as a time-trial lap does,
-// and only its ENDING carries a mode (survival_end). So everything here counts
-// runs that killed the cube. A run someone walked away from mid-lap is invisible,
-
 async function render(since: string): Promise<string[]> {
   // The player-keyed funnel, not the session one: picking a track used to be a
   // page load with a fresh session id, so session percentages compared menu loads
   // against track loads rather than measuring anyone's journey.
   const [
-    funnel, visits, gate, gateDaily, progress, top, engaged, playtime, retention,
-    load, abandon, devices, sources, byHour, quitLap, conversion, outcome,
+    funnel, visits, gate, gateDaily, progress, top, engaged, retention,
+    load, abandon, devices, sources, quitLap, conversion, outcome,
   ] = await Promise.all([
       view('v_funnel_users_daily', `&day=gte.${since}&order=day.desc`),
       // Durations still come from the session view: how long a VISIT lasted is a
@@ -223,13 +76,11 @@ async function render(since: string): Promise<string[]> {
       view('v_top_players', `&last_seen=gte.${parisMidnightParam(since)}&order=last_seen.desc&limit=25`),
       // Same view, the other reading: who drove the most rather than who drove last.
       view('v_top_players', `&last_seen=gte.${parisMidnightParam(since)}&order=laps.desc&limit=25`),
-      view('v_playtime_daily', `&day=gte.${since}&order=day.desc`),
       view('v_retention_d1', `&cohort_day=gte.${since}&order=cohort_day.desc`),
       view('v_load_daily', `&day=gte.${since}&order=day.desc`),
     view('v_load_abandon_daily', `&day=gte.${since}&order=day.desc`),
     view('v_devices_daily', `&day=gte.${since}`),
       view('v_sessions_by_source', `&day=gte.${since}`),
-      view('v_plays_by_hour', `&day=gte.${since}`),
       // 0029. Pooled across days in the render below rather than fetched pooled:
       // the view is daily so the Since box still governs it, and a per-track
       // distribution split six ways has too few plays per cell to read.
@@ -242,21 +93,7 @@ async function render(since: string): Promise<string[]> {
       view('v_trainer_outcome', `&day=gte.${since}`),
     ]);
 
-  // next_track has no daily view - it is one number per window, so it is counted
-  // rather than fetched. Clean events, like the funnel it is divided by, or the
-  // ratio would be real clicks over a crawler-padded player count.
-  // Same cut as the daily series: strictly before the deploy day, strictly after
-  // it, and the mixed day itself counted by neither.
-  const [nextBefore, nextSince] = await Promise.all([
-    countRows('v_events_clean', `&event=eq.next_track&created_at=gte.${parisMidnightParam(since)}&created_at=lt.${parisMidnightParam(HINTS_DAY)}`),
-    countRows('v_events_clean', `&event=eq.next_track&created_at=gte.${parisMidnightParam(dayAfter(HINTS_DAY))}&created_at=lt.${parisMidnightParam(parisToday())}`),
-  ]);
-
   const parts: string[] = [];
-
-  // First on the page on purpose: when a build has just gone out, "did it help"
-  // is the only question being asked, and it should not be below nine sections.
-  parts.push(hintsComparison(funnel, playtime, retention, { before: nextBefore, since: nextSince }, since));
 
   // --- Gameplay conversion, CrazyGames' own definition -----------------------
   // Second on the page, above the local funnel: this is the figure their quality
@@ -460,71 +297,9 @@ async function render(since: string): Promise<string[]> {
       )
     );
 
-    // --- Playtime, measured the way CrazyGames measures it --------------------
-    if (playtime && playtime.length) {
-      // Weighted by plays, so a quiet day can't drag the average around.
-      const played = playtime.reduce((a, r) => a + Number(r.played ?? 0), 0);
-      const avg = played
-        ? playtime.reduce((a, r) => a + Number(r.avg_s ?? 0) * Number(r.played ?? 0), 0) / played
-        : null;
-      // Since 0028 the visible columns carry the same filter as the driving ones,
-      // so they weigh the same plays - and the two are finally subtractable. The
-      // old all-plays reading lives on in avg_visible_s_all_plays.
-      const plays = playtime.reduce((a, r) => a + Number(r.plays ?? 0), 0);
-      const avgVisible = played
-        ? playtime.reduce((a, r) => a + Number(r.avg_visible_s ?? 0) * Number(r.played ?? 0), 0) / played
-        : null;
-      const overhead = avg !== null && avgVisible !== null ? avgVisible - avg : null;
-      parts.push(
-        section(
-          'Playtime, the CrazyGames way',
-          'Clock runs only between gameplayStart and gameplayStop, and only while the page is visible. ' +
-            'Menu time, pauses and tabbed-away minutes are excluded - this is the number to hold against their 10m benchmark. ' +
-            'Since 0028 the visible columns count the same plays as the driving ones, so the gap between them is menu and loading ' +
-            'rather than the bounce rate it used to be. The pre-0028 all-plays reading is still in the view ' +
-            '(avg_s_all_plays, avg_visible_s_all_plays); it stopped earning a column here once the two agreed.',
-          `<div class="tiles">
-            ${tile(secs(avg), 'avg driving time per play', `${num(played)} of ${num(plays)} plays reached gameplay`)}
-            ${tile(secs(avgVisible), 'avg visible time per play', overhead === null ? 'menu and loading included' : `${secs(overhead)} of it menu and loading`)}
-            ${tile(secs(playtime[0]?.median_s), 'median driving, latest day')}
-            ${tile(secs(playtime[0]?.longest_s), 'longest play, latest day')}
-          </div>` +
-            // Eight columns, not twelve. The two "incl. bounces" ones are the
-            // pre-0028 reading kept for comparison, and the comparison was made:
-            // they now differ only by the plays that never drove, which the
-            // "reached gameplay" column already counts. Dropped with visible
-            // median (the visible average and the driving pair say the same
-            // thing) and pages, which never once answered a question here. The
-            // view still has all four - this is the table being narrower, not
-            // the data being thrown away.
-            table(
-              ['day', 'plays', 'reached gameplay', 'driving avg', 'driving median', 'visible avg', 'longest', 'laps'],
-              playtime.map((r) => [
-                esc(r.day),
-                num(r.plays),
-                num(r.played),
-                secs(r.avg_s),
-                secs(r.median_s),
-                secs(r.avg_visible_s),
-                secs(r.longest_s),
-                num(r.avg_laps, 1),
-              ])
-            )
-        )
-      );
-    } else {
-      // Empty is not the same as absent here: the view lands with db push, but
-      // stays empty until a deployed build starts sending active_ms.
-      parts.push(
-        section(
-          'Playtime, the CrazyGames way',
-          'The only figure comparable to their "average time played per play".',
-          playtime
-            ? `<p class="missing">View is live but no play has reported active_ms yet - upload a build that sends it.</p>`
-            : missing('v_playtime_daily', '0016_playtime.sql')
-        )
-      );
-    }
+    // (Play time lived here, read from v_plays. That clock double-counts a page whose
+    // session_end beacon lands late - 0045 has the story - and the repaired one is on the
+    // overview, per CrazyGames player-day. Removed 2026-09-19 rather than kept wrong.)
 
     // --- Where the session ends (0029) ----------------------------------------
     // The median driving time has not moved through four difficulty changes, so
@@ -610,58 +385,6 @@ async function render(since: string): Promise<string[]> {
           quitLap
             ? `<p class="missing">View is live but no ending has been recorded yet.</p>`
             : missing('v_quit_lap', '0029_quit_point.sql')
-        )
-      );
-    }
-
-    // --- When people play -------------------------------------------------
-    // Every hour gets a bar whether or not anyone played in it: gaps are the
-    // finding here, and a chart that omits them would put 3am next to 9am and
-    // read as though the night were busy.
-    if (byHour && byHour.length) {
-      const perHour = new Array(24).fill(0);
-      const drovePerHour = new Array(24).fill(0);
-      for (const r of byHour) {
-        const h = Number(r.hour);
-        if (h >= 0 && h < 24) {
-          perHour[h] += Number(r.plays ?? 0);
-          drovePerHour[h] += Number(r.played ?? 0);
-        }
-      }
-      const total = perHour.reduce((a, b) => a + b, 0);
-      const peak = perHour.indexOf(Math.max(...perHour));
-      // Quietest hour that anyone actually played in - the true zero hours are
-      // the middle of the night and saying "4am is quietest" is not a finding.
-      const active = perHour.map((v, h) => ({ v, h })).filter((x) => x.v > 0);
-      const quiet = active.length ? active.reduce((a, b) => (b.v < a.v ? b : a)).h : null;
-      const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
-      parts.push(
-        section(
-          'When people play',
-          'Plays by hour of day, Europe/Paris - the same clock as every other time on this page. ' +
-            'One play is one visit\'s driving session, so a track change does not count twice. ' +
-            'Reads the whole history in the Since box, including plays from before this chart existed.',
-          `<div class="tiles">
-            ${tile(hh(peak), 'busiest hour', `${num(perHour[peak])} plays`)}
-            ${tile(quiet === null ? '–' : hh(quiet), 'quietest active hour', quiet === null ? '' : `${num(perHour[quiet])} plays`)}
-            ${tile(num(total), 'plays in range')}
-            ${tile(
-              total ? `${Math.round((100 * drovePerHour.reduce((a, b) => a + b, 0)) / total)}%` : '–',
-              'reached gameplay',
-              'the rest arrived and left'
-            )}
-          </div>` +
-            histogram(perHour.map((v, h) => ({ label: String(h), value: v })))
-        )
-      );
-    } else {
-      parts.push(
-        section(
-          'When people play',
-          'Plays by hour of day.',
-          byHour
-            ? `<p class="missing">View is live but no play falls in this window.</p>`
-            : missing('v_plays_by_hour', '0026_plays_by_hour.sql')
         )
       );
     }

@@ -5834,8 +5834,18 @@ body.on-home .boost-bar {
   border-color: var(--tier, rgba(111, 191, 216, 0.55)); box-shadow: 0 0 14px color-mix(in srgb, var(--tier, transparent) 40%, transparent); }
 .rp-rank .rp-tile { padding: 0; border: 0; background: none; box-shadow: none; flex: 0 0 auto; }
 .rank-board { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
-.rank-board .tov-rows { flex: 1 1 0; min-height: 0; overflow: hidden; }
-.rank-board .tov-gap { height: 6px; }
+/* The top thirty scroll; the foot under them does not (ui/rankboard.ts). Rows at
+   their own height here, not sharing the box as time trial's ten do: shared, thirty
+   rows each shrank to the floor and the list never had anything to scroll to.
+   position: the list is the offset parent its own rows are scrolled by. */
+.rank-board .tov-rows { flex: 1 1 0; min-height: 0; overflow-y: auto; position: relative; scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--tier, #6fbfd8) 55%, transparent) transparent; }
+.rank-board .tov-rows > .tov-row { flex: 0 0 auto; }
+/* The two players just ahead of you, and you: always on screen, under a rule in the
+   rank's colour. Empty (and so no rule, no height) when you are in the thirty. */
+.rank-board-foot { flex: 0 0 auto; }
+.rank-board-foot:not(:empty) { margin-top: 4px; padding-top: 3px; border-top: 1px solid color-mix(in srgb, var(--tier, #6fbfd8) 45%, transparent); }
+.rank-board-foot .tov-row:last-child { border-bottom: 0; }
 /* On the board by their time-trial pace, not by racing Grand Prix (migration 0047). */
 .rank-board .tov-row.seeded { opacity: 0.6; }
 /* The hovered track: its name (.tov-title, as time trial's panel) and your record on
@@ -5849,8 +5859,15 @@ body.on-home .boost-bar {
 .rp-track .tov-ladder.rp-record-rows { flex: 0 0 auto; justify-content: flex-start; gap: 0; }
 .rp-record-rows .tov-row.tov-goal { grid-template-columns: 0 1fr auto; padding: 4px 2px; opacity: 1; }
 .rp-record-rows .tov-name { opacity: 0.7; }
-.rp-record-rows .rp-lock { display: inline-flex; opacity: 0.55; }
-.rp-record-rows .rp-lock svg { width: 14px; height: 14px; }
+/* A padlock row is EXACTLY a text row. The lock was an inline-flex box sat on the
+   text baseline, so it carried the font's descender under it: a locked track's rows
+   were 25px to an open one's 22 (measured at 960x600), the panel grew 12px as the
+   mouse crossed onto a locked tile, and the rank panel under it lost those 12. A
+   flex cell centres the icon instead, and the icon is sized in em, so it can never
+   be taller than the label beside it. */
+.rp-record-rows .tov-time { display: flex; align-items: center; justify-content: flex-end; min-height: 1.2em; }
+.rp-record-rows .rp-lock { display: flex; opacity: 0.55; }
+.rp-record-rows .rp-lock svg { width: 1em; height: 1em; max-width: 14px; max-height: 14px; display: block; }
 .rp-record-rows .tov-time.rp-first { color: #ffd64a; }
 .rp-record-rows .tov-time.rp-up { color: #6cff9e; }
 .rp-record-rows .tov-time.rp-down { color: #ff7a5c; }
@@ -5864,6 +5881,38 @@ body.on-home .boost-bar {
   text-transform: uppercase;
   opacity: 0.65;
   margin-bottom: 4px;
+}
+
+/* A SHORT SLOT (Paul, 2026-09-21). The slot is two tiles tall, so on a 600px-high
+   window - an itch embed - it is 275px, and the two panels at their full size need
+   more than that before the board has drawn a row: the rank panel was clipped
+   through its arrows and the board's row area measured 0px, which the board's own
+   "as many as fit, and always you" then trimmed to the top player and you, both out
+   of sight. Keyed on the SLOT, not the window: it is the slot's height that runs
+   out, and the grid that sets it answers to width as much as height. What goes is
+   what repeats something already on screen - "your rank" over the rank's name,
+   "Blizzard players" under it - and the air around the rest. UP TO 440px, not only
+   the embed: a 1366x768 laptop's slot is 392px and at full size its board had room
+   for four rows of the nine. Measured, board rows before -> after: 960x600 0 -> 4,
+   1366x768 4 -> 8, 1280x800 5 -> 9; 1440x900 and up (516px) keep the full layout
+   and already showed all nine. Container queries only reach inside the slot, so
+   the end screen's copy of the tile (race.html) is untouched. */
+.track-overlay-lb.split { container-type: size; }
+@container (max-height: 440px) {
+  .rating-panel { gap: 6px; }
+  .rp-panel { padding: 6px 10px; }
+  .rp-record-rows .tov-row.tov-goal { padding: 1px 2px; }
+  .rp-panel.rp-rank { gap: 4px; }
+  .rp-kicker, .rank-board .rp-section-title { display: none; }
+  .rank-board .tov-row { padding-top: 1px; padding-bottom: 1px; }
+  .rank-board-foot:not(:empty) { margin-top: 2px; padding-top: 2px; }
+  .rp-arrow { height: 36px; }
+  .rp-name { font-size: 19px; }
+  .rp-icicles b { font-size: 15px; }
+}
+/* The itch embed's 275px: one player to chase, not two, so the list above keeps a row or two. */
+@container (max-height: 300px) {
+  .rank-board-foot .tov-row.far { display: none; }
 }
 
 /* A locked tile, hovered: what it takes, where the padlock was. Inside the
@@ -5912,3 +5961,35 @@ body.on-home .boost-bar {
 @media (pointer: fine) and (max-width: 900px) {
   .sv-ice { bottom: calc(clamp(110px, 8.5vw, 160px) + 34px); }
 }
+
+/* "Click to play" (ui/focusgate.ts): the frame does not have the keyboard yet. Over
+   everything but the loading screen, the whole frame a target, the road still seen
+   through it - it is a sign on the game, not a page in front of it. */
+#focus-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 10, 24, 0.45);
+  cursor: pointer;
+}
+#focus-gate[hidden] { display: none; }
+#focus-gate .fg-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 34px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 2px solid rgba(159, 227, 255, 0.7);
+  box-shadow: 0 0 24px rgba(159, 227, 255, 0.35);
+  font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
+  color: #fff;
+  text-align: center;
+  animation: fg-pulse 1.4s ease-in-out infinite;
+}
+#focus-gate b { font-size: clamp(26px, 5vw, 44px); font-weight: 400; letter-spacing: 0.04em; }
+#focus-gate span { font-size: clamp(12px, 1.8vw, 16px); opacity: 0.8; }
+@keyframes fg-pulse { 50% { box-shadow: 0 0 34px rgba(159, 227, 255, 0.7); border-color: #fff; } }
+@media (prefers-reduced-motion: reduce) { #focus-gate .fg-card { animation: none; } }

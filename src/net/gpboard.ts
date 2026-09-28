@@ -67,6 +67,24 @@ export async function fetchRankStanding(tier: number, icicles: number): Promise<
   }
 }
 
+/**
+ * THE PLAYERS JUST AHEAD of `icicles` in a rank, nearest first - who the next race
+ * can actually pass. The top of a rank is a wall of seeded 1000s a hundred places
+ * away; these are one good finish away (Paul, 2026-09-21). The board's order,
+ * reversed, from your icicles up. Empty when nobody is ahead, or the network is not.
+ */
+export async function fetchRankAhead(tier: number, icicles: number, n = 2): Promise<RankEntry[]> {
+  const q = new URLSearchParams({
+    select: 'user_id,icicles,seeded,players(display_name)',
+    tier: `eq.${tier}`,
+    icicles: `gt.${Math.round(icicles)}`,
+    order: 'icicles.asc,seeded.desc,user_id.desc',
+    limit: String(n + 1), // one spare: your own seeded row can be among them, and is dropped by the caller
+  });
+  const { rows } = await restGetResult(`gp_ladder?${q}`);
+  return rows.map((r) => ({ userId: r.user_id, name: playerNameOf(r), icicles: r.icicles, played: !r.seeded }));
+}
+
 // A first visit to Grand Prix by someone the server has already placed (0047):
 // their ladder starts at that seed. Once - any stored ladder, of any age, means
 // they have started, and a seed never overwrites what somebody earned. Resolves

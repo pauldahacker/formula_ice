@@ -89,21 +89,42 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   time around a target pace. A pack is ALWAYS five: fast players' best laps are
   rolling-start laps, which used to be refused and left the top ranks with grids of
   3, 1 and 0. They are given a synthetic standing launch (`sim/racelaunch.ts`) and
-  used as recorded for laps two and three.
+  used as recorded for laps two and three. **Every cube on the grid has the same
+  engine**: that launch follows `player.ts`'s own law (the push fades toward
+  `MAX_SPEED`), and a ghost in a slot further back (`sim/racegrid.ts`) is its own
+  recording from `back` metres behind, never slid forward to catch up. The first
+  versions did neither and the pack out-dragged the player off the line; a test
+  drives the real physics and holds the ghosts to it.
 - **A race recording is lap 1 + flying laps + a cool-down lap, seams blended**
   (`sim/racelap.ts`). Ask `finishStep`, never `frames.length`, whether a ghost has
   finished. Frames a grid slot or a seam moved are put back on the road
   (`roadFollower`): they kept their recorded height and sank 3.4m on track2.
 - **The economy is `sim/raceladder.ts` + `sim/racepace.ts`, all pure and tested.**
-  Icicles (`rating` x 1000) are the visible ladder. `pace` is hidden: where the
-  player really drives, learned Elo-style from their place among the finishers.
-  The pack is drawn at the SLOWER of the two (`packRate`). A finished race pays
-  Paul's by-rank table + a winning-margin bonus + a pull toward pace, so icicles
-  settle at skill instead of everyone floating to ~830. **The pull never drains a
-  player in their first 12 races** - their pace is not measured yet.
-- **Ranks are HELD**, lost only 30 icicles under their line (`heldRank`). The held
-  rank - not the raw icicles - picks the table row, the scripted melt-outs and the
-  melt rule (`sim/meltrank.ts`). Do not derive a rank from `rating` alone in UI.
+  Icicles (`rating` x 1000) are the visible ladder AND the pace of the pack you are
+  given. TWO ZONES (Paul, 2026-09-21): **the climb** (Snowflake, Frost, Ice) - finish
+  in the TOP THREE and Paul's by-rank table pays and the next pack is a little
+  faster; finish lower, melt or quit and NOTHING is lost and the SAME pack is raced
+  again (recordings drive the same race every time: a boss fight you can retry, with
+  no search between attempts). **Ranked** (Glacier, Blizzard): the whole table,
+  losses and all, a new pack every race. His reasoning: a rank you can lose asks a
+  focus a two-minute web visit does not have, but with nothing at stake the top
+  means nothing. It replaced a hidden Elo-style `pace` and a pull toward it - do not
+  bring them back to fix inflation: icicles cannot rise above skill when you only
+  climb by beating a pack drawn at them.
+- **Nobody is walled**: every third miss on the run draws the next pack a step
+  slower (`ease`, capped at 150 icicles, a step given back per podium), quietly. A
+  new ladder starts with 50 of it, which is the measured newcomer first pack.
+- **A rank, once reached, is never lost**: icicles stop at its line. There are no
+  demotions; `DEMOTION_BUFFER` survives only as the server's tolerance for ladders
+  stored under the old rule. Do not derive a rank from `rating` alone in UI: use
+  `rankOf`.
+- **No wall at the top, a fade.** Past the fastest pack (`PACK_CEILING`, 980) what a
+  race PAYS fades to nothing over 400 icicles (`topTaper`); what it costs does not.
+  The server said "at most 1000" in two places that refuse QUIETLY (the `gp_ladder`
+  check and the events insert policy on `race_icicles`); 0051 lifts both.
+- **The grid is measured from the player's spawn** (`sim/racegrid.ts` `slotFromSpawn`),
+  not from a recording's first frame: a rolling lap begins wherever that player
+  crossed the line, up to 9m to one side of the spawn and past it.
 - **Tracks open on races FINISHED** (`sim/racetracks.ts`), not on rank and not on
   time trial's medal chain. Melting out or quitting is not a finish.
 - **Who melts out of the pack is decided, not rolled** (`sim/packmelt.ts`): the two
@@ -120,11 +141,53 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   the client's ladder constants** because it runs on the server; a test loads it
   and holds the two together. Change a rank line, the buffer or a payout cap and
   that test tells you to change both.
+- **An applied migration that is edited afterwards does nothing, silently.** 0046
+  grew its race columns and `v_races_daily` after it had been pushed, so the server
+  never had them, every `race_finish`/`race_quit` was refused (42703) and analytics
+  fails soft: no Grand Prix result was recorded until 0049 re-ran the missing half.
+  When a view or column "should exist", ask the server, not the file.
 - **Never edit a migration that has been applied.** `supabase migration list` and
   `supabase db push --dry-run` are read-only and say what the server has; a change
   to an applied file is a new file (0048 exists because 0047 was already pushed).
   Game functions deploy with `--no-verify-jwt`: the game calls them with the
   publishable key, not a login, and without the flag every call is a 401.
+- **A first-time visitor skips the menu and starts in the first Grand Prix race**
+  (`data/trackselect.ts` `dropsFirstVisit`, redirect in `core/boot.ts`): every
+  device, every portal, CrazyGames included - Paul's explicit call, over the August
+  history in that file's comments (both CrazyGames rejections followed an
+  every-device drop onto the old survival start line). `dropsFirstVisit` is the one
+  switch if a review turns on the first screen again, OR if the metrics page's "first ten
+  seconds" says newcomers shown "Click to play" race clearly less often than the menu let
+  them (`ui/focusgate.ts`: on a portal an unclicked iframe hears no keys, and the drop left
+  nothing to click - 28% of dropped Y8 newcomers started a race before the gate existed); `vite.config.ts`'s preload
+  condition mirrors it. Clear `webcube.lastTrack` to see the drop again.
+- **The first race on each of the first two tracks ships with the game**
+  (`net/starterpack.ts`, `public/packs/<slug>-newcomer.json`, made by
+  `node scripts/makepack.mjs <index> <rate>` with the game's own search; each file
+  carries the pack rate it was drawn at and is used only by a player arriving within
+  `PACK_TOLERANCE` of it). The second track's pack exists because half the players
+  stopped after race one, having pressed "Next track" into a page load and a search;
+  the end screen prefetches it. A first visit used to load the menu page, hop to the race page
+  and then search the leaderboard before building anything: 8-9s to a drivable grid
+  on Y8, and a quarter of visits gone before it. A ladder with no race run yet, on the
+  first track (decided from the ladder, never from a flag: a sessionStorage note
+  left during the hop was lost by half of Y8's newcomers) skips the search AND the
+  wait for a veteran's seed (it cannot be
+  one; a portal login still can, so the seed is adopted late, before the first
+  finish). The pack is for ONE version of the first track: bump the track and a test
+  tells you to re-run the script; until then the game searches, as before.
+- **On a portal an unclicked iframe hears no keys** (`ui/focusgate.ts`): the game asks
+  for the keyboard at load and, where the browser refuses, says "Click to play".
+- **The end screen's choice is tracked**: `race_again` (any restart from the finished
+  card - button, R, pause panel), `race_next`, `race_menu`; whoever did none of them
+  left. `grandprix.html` reads them as "What they did next". No migration: the events
+  policy only bounds an event name's length.
+- **Navigate to a FILE, never to a folder.** itch serves uploads from a storage
+  bucket, where a URL ending in `/` is an object that does not exist (a 404, "Is
+  this your bucket?") instead of the `index.html` a web server would answer with.
+  `menuPath()` names `index.html`; every other navigation reuses the current page's
+  own file name. It works on the dev server and on CrazyGames either way, so only
+  the test, or an itch player, will tell you.
 - **Real newcomer pace is measured, not guessed**: over 4,972 players on track2,
   the first lap ever has a median of 20.0s and the first three average 18.0s. The
   leaderboard holds BESTS and is the wrong source for anything about newcomers.
@@ -132,15 +195,26 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   game from any rank, `&finish=1..6|melt` ends the race on the grid so the end
   screen can be looked at, `?ladder=reset` starts a newcomer, `?p=0.9` forces a
   pack pace (unrated). The end screen is staged (result, then rank, then buttons)
-  and plays faster after a player's fifth race; a click skips it.
+  and plays faster after a player's fifth race; a click skips it. Where the icicles
+  came from pops under the board AND stays as a small receipt under the rank tile:
+  the answer to "too fast to read" was a record that waits, not a longer sequence.
 
 ## dev/
 
 `dev/` is a quarter of the source and, apart from Grand Prix's page (above), no
 player ever runs it. `index.html` and `race.html` are the build inputs; `editor.html`, `metrics.html`, `survival.html` and `concept.html` are
 served under `vite dev` but never bundled, and `cubeshot.ts` is gated behind `?cube=1`.
-The metrics dashboard is two pages on a shared library: `metrics.html`→`metrics.ts`
-(time trial) and `survival.html`→`survivalmetrics.ts` (survival), both built from
+The metrics dashboard is three pages on a shared library: `overview.html`→`overview.ts`
+(the CrazyGames scorecard on THEIR definitions, Grand Prix against time trial, portals,
+the last visits), `metrics.html`→`metrics.ts` (time trial) and
+`grandprix.html`→`grandprixmetrics.ts` (Grand Prix: THE FIRST TEN SECONDS - whether a
+dropped newcomer starts a race, against the menu's measured 89% - the newcomer curve,
+the end-screen choice by result, how races end, where icicles settle, recent players). The database
+is the bottleneck: every view scans the event stream and the statement timeout is 8s,
+so `metricslib.ts` queues queries three at a time and pages one at a time - asking
+side by side is what made sections fail with 57014. Day-one return is counted in the
+page from visits, not from `v_retention_by_mode`, which times out. `survival.html`→`survivalmetrics.ts` still works by URL and is out of the
+nav, like the mode it measures. All are built from
 `dev/metricslib.ts` (the PostgREST service-key fetch + chart/table primitives) and
 `dev/metricsplayers.ts` (the shared players table). The **PROD-build throw lives in
 `metricslib.ts`** — it holds `VITE_SUPABASE_SERVICE_KEY`, so the guard fires no matter

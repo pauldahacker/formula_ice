@@ -1,5 +1,6 @@
 // lint-exempt:size init() is one closure over 92 locals; RaceSession extraction is Phase 3 work.
 import { bootPage } from './boot';
+import { installFocusGate } from '../ui/focusgate';
 import { currentMode } from '../data/mode';
 // createSurvival, the palette and the survival visuals (melt, snowflake, lava)
 // are loaded inside init()'s Promise.all, NOT here: each of them chains to
@@ -90,6 +91,9 @@ async function init() {
   // Home page, or a dev capture mode: boot.ts has already rendered and there is
   // no 3D game to build.
   if (!track) return;
+  // The keyboard, on a portal, before anything else: a newcomer dropped on the grid has
+  // clicked nothing yet, and an iframe that has not been clicked hears no keys (ui/focusgate.ts).
+  installFocusGate();
 
   // Everything below is the 3D game, and none of it exists until a track is
   // picked. CrazyGames scores gameplay conversion on the landing page, where
@@ -225,7 +229,7 @@ async function init() {
       // pick them out of the desert at time trial's 0.45).
       const color = RACE_COLORS[i % RACE_COLORS.length];
       const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 0.85 }));
-      const race = buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying);
+      const race = buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying, mapData.start);
       g.show(race.recording);
       // `pack`: this ghost's own melt (sim/packmelt.ts). `goneAt`: the step a melted
       // ghost leaves the track, a second after it stops.
@@ -246,6 +250,9 @@ async function init() {
     survival.state.flakesLeft = raceFlakes.length;
   }
   applyRaceFlakes();
+  // The lap banner's words. 0-based lap in, a displayed one out - through lapReached, the
+  // one place a lap becomes a number (CLAUDE.md). The last lap says so instead.
+  const lapBanner = (lap: number, laps: number): string => (lap >= laps - 1 ? 'Last lap!' : `Lap ${lapReached(lap)}/${laps}`);
   const raceTagNdc = new THREE.Vector3();
   const raceColorCss = RACE_COLORS.map((c) => `#${c.toString(16).padStart(6, '0')}`);
   const RACE_TAG_RANGE_M = 70; // far enough to name the cube up the road, not just the one beside you
@@ -1581,10 +1588,16 @@ async function init() {
         // and the final one arrived out of nowhere. The very first race says the
         // drift rule here instead, once - a rule nobody is told is a rule nobody
         // plays around - and that race's lap 1 goes without saying.
-        if (meltRace && !driftHintSeen()) {
-          markDriftHint();
-          ui.flashLapText('Drifting melts you faster');
-        } else if (meltRace) ui.flashLapText(meltRace.laps === 1 ? 'Last lap!' : `Lap ${lapReached(0)}`);
+        // "Lap 1/3", not "Lap 1" (Paul): how long a race is should not have to be found
+        // out. The drift rule used to take this banner's place in a player's first race,
+        // so the one race that most needed to say "1/3" never did; it follows it now.
+        if (meltRace) {
+          ui.flashLapText(lapBanner(0, meltRace.laps));
+          if (!driftHintSeen()) {
+            markDriftHint();
+            window.setTimeout(() => raceState === 'running' && !raceFinished && ui.flashLapText('Drifting melts you faster'), 2700);
+          }
+        }
         // The board is a lap result from here on: away for the lap, back at the
         // crossing (ui.revealBoard below).
         ui.hideBoardForLap();
@@ -1750,7 +1763,17 @@ async function init() {
             // The final lap: said on screen at the crossing; the chequered gate
             // itself goes up once it is out of sight (render/finishbanner.ts).
             if (meltRace && survival.state.lap > lapBefore && survival.state.lap < meltRace.laps) {
-              ui.flashLapText(survival.state.lap === meltRace.laps - 1 ? 'Last lap!' : `Lap ${lapReached(survival.state.lap)}`);
+              ui.flashLapText(lapBanner(survival.state.lap, meltRace.laps));
+              // THE LIFT-OFF LESSON, on the last lap, as time trial gives it on its third. It
+              // hangs off time trial's lap-crossing code, which a race never runs, so a player
+              // who only ever raced was never taught the one technique shown nowhere else.
+              // (The pause lesson is not repeated here: P is on the grid's plate.) Once per
+              // visit and once for life, like there; armHint holds it until the banner clears.
+              if (survival.state.lap === meltRace.laps - 1 && !liftHinted) {
+                liftHinted = true;
+                visitHintsFired.add('lift');
+                ui.flashLiftHint();
+              }
             }
             // A MEDAL THE MOMENT THE LAP IS CROSSED, the way time trial marks a
             // lap that earned one - the same banner, in the same column, so the

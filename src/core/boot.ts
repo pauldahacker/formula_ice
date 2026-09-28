@@ -16,7 +16,9 @@ import { installEventSfx } from '../audio/oneshots';
 import { setKeyAutoAccel } from '../input/input';
 import { renderHome } from '../ui/menu';
 import { TRACKS } from '../data/tracks';
-import { selectedTrack, firstVisitTrack } from '../data/trackselect';
+import { selectedTrack, firstVisitTrack, bootTrack } from '../data/trackselect';
+import { meltRaceField } from '../sim/meltrace';
+import { racePath } from '../data/racemode';
 import { isUnlocked } from '../data/unlocks';
 import type { TrackDef } from '../data/tracks';
 import { hideLoading } from './loading';
@@ -25,7 +27,8 @@ import { hideLoading } from './loading';
 // the home page, or one of the dev capture modes, both of which return having
 // already rendered whatever they were going to render.
 // Replaced at build time (vite.config.ts): 'crazygames', 'y8' or 'itch'.
-// Missing under `vite dev`, which defines nothing - hence the typeof guard.
+// Under `vite dev` it is 'crazygames' (the define applies there too), so the dev server behaves
+// as that build does - including keeping the menu for a desktop first visit. The typeof guard is for tests.
 declare const __BUILD_FLAVOR__: string;
 
 export async function bootPage(): Promise<TrackDef | null> {
@@ -80,8 +83,20 @@ export async function bootPage(): Promise<TrackDef | null> {
   // A ?track= link to a map the player has not unlocked opens the menu instead,
   // where the tile says what it costs (unlocks.ts). Links from before the locks
   // existed still work for anyone who holds a medal on the map.
-  const picked = selectedTrack();
-  const track = (picked && isUnlocked(picked) ? picked : null) ?? firstVisitTrack();
+  // ...on the MENU's page. Grand Prix's page has its own lock and has already applied it
+  // (trackselect.ts bootTrack has what happened when the medal chain was asked there too).
+  const chosen = bootTrack(selectedTrack(), meltRaceField() !== null, isUnlocked);
+  // A FIRST-TIME VISITOR STARTS IN THE FIRST GRAND PRIX RACE (trackselect.ts has who,
+  // and why not the menu). That is another page, so this one hands over and builds
+  // nothing: no menu, no scene, and the loading screen stays up across the hop.
+  // replace(), so Back does not land on a page whose only act was to leave.
+  const first = chosen ? null : firstVisitTrack();
+  if (first) {
+    trackEvent('first_visit_drop', undefined);
+    location.replace(racePath(first.url));
+    return null;
+  }
+  const track = chosen;
   if (!track) {
     // Returning visitors only now. They have already been sold the game; picking
     // where to race is what they opened it for.

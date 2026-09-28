@@ -16,6 +16,23 @@ export function selectedTrack(): TrackDef | null {
   return TRACKS.find((t) => t.url === param) ?? null;
 }
 
+// WHICH LOCK A ?track= LINK ANSWERS TO. Time trial's tracks open on medals
+// (unlocks.ts); Grand Prix's open on races finished (sim/racetracks.ts), and its
+// page has already enforced that before the game is loaded (dev/race.ts sends a
+// locked request to the furthest open track). So ON THE RACE PAGE THE MEDAL CHAIN
+// HAS NO SAY.
+//
+// It did, and it broke Grand Prix for every new player in every real build (Paul
+// hit it on Y8, 2026-09-21): the race page's links carry `?unlock=all`, which only
+// a DEV server honours, so in a build boot asked time trial whether the track was
+// open. A newcomer has no medals: their second Grand Prix track read as locked,
+// boot drew the MENU inside race.html - under the race HUD, with tiles that led
+// back to the same URL - and the mode ended at its first race. Nobody saw it in
+// development (unlock=all works there) or as a veteran (they hold the medals).
+export function bootTrack(picked: TrackDef | null, onRacePage: boolean, medalOpen: (t: TrackDef) => boolean): TrackDef | null {
+  return picked && (onRacePage || medalOpen(picked)) ? picked : null;
+}
+
 const LAST_KEY = 'webcube.lastTrack';
 
 // What the home page's PLAY button opens: where the player last raced, or the
@@ -59,8 +76,27 @@ export function defaultTrack(): TrackDef {
 // vs the 75% bar is real, but a desktop menu reads as a choice, not an
 // obstacle - and a delisted game converts nobody. The preload condition in
 // vite.config.ts mirrors this function and has to keep mirroring it.
+//
+// INTO GRAND PRIX, AND ON DESKTOP TOO, since 2026-09-19 (Paul). Two things changed.
+// The drop used to return the track and let this page boot it - which is the GAME
+// page, in 'survival' mode, and since Grand Prix took Survival's place in the menu
+// that meant a first-time phone player was dropped into the OLD mode and never saw
+// Grand Prix unless they found the menu: 44% of players. Grand Prix is another page
+// (race.html), so the drop is now a redirect to it (core/boot.ts). It costs one hop
+// through this page's 28KB entry, during which vite.config.ts's preload is already
+// fetching three for the page they are going to.
+// And EVERYONE is dropped: every device, every portal, CrazyGames included (Paul,
+// explicitly, 2026-09-19 - I had kept a desktop-on-CrazyGames exception because of
+// the paragraph above, and he overruled it). What is different from August: the
+// first frame is no longer an empty brown start line but a grid of six cubes with
+// real players' names on them, and the mode it opens is the one the game is now
+// about. If a CrazyGames review comes back on the first screen again, THIS is the
+// switch - one function, and vite.config.ts's preload condition mirrors it.
+/** Whether a first-time visitor skips the menu. One function so there is one place to change it; it is tested. */
+export const dropsFirstVisit = (): boolean => true;
+
 export function firstVisitTrack(): TrackDef | null {
-  if (!window.matchMedia('(pointer: coarse)').matches) return null;
+  if (!dropsFirstVisit()) return null;
   let seen: string | null;
   try {
     seen = localStorage.getItem(LAST_KEY);
@@ -79,14 +115,9 @@ export function firstVisitTrack(): TrackDef | null {
   } catch {
     return null;
   }
-  // Rewrite the address rather than navigate to it: a redirect would be a second
-  // page load charged to the same visit, on the exact metric this exists to move.
-  // replaceState keeps the URL honest for a refresh or a share without one.
-  try {
-    history.replaceState(null, '', location.pathname + '?track=' + encodeURIComponent(track.url));
-  } catch {
-    // Cosmetic only - the game runs from the returned track either way.
-  }
+  // The caller redirects to Grand Prix's page with it (core/boot.ts). It used to be
+  // booted in place, to save the second page load - right when the game page was
+  // where the mode lived, and the reason newcomers were landing in the old one.
   return track;
 }
 

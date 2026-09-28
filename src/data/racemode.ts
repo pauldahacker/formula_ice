@@ -23,7 +23,7 @@ function previewRating(): number | null {
   if (!import.meta.env.DEV) return null;
   const v = new URL(location.href).searchParams.get('icicles');
   const n = Number(v);
-  return v !== null && v !== '' && Number.isFinite(n) ? Math.min(0.98, Math.max(0, n / 1000)) : null;
+  return v !== null && v !== '' && Number.isFinite(n) ? Math.min(2, Math.max(0, n / 1000)) : null;
 }
 
 export function loadLadder(): Ladder {
@@ -40,11 +40,13 @@ export function loadLadder(): Ladder {
     const preview = previewRating();
     if (preview !== null) return { rating: preview, medals: o.medals ?? {}, races: Number(o.races ?? 0), peak: preview };
     const rating = Number(o.rating ?? freshLadder().rating);
-    // `tier`: the rank held (raceladder.ts heldRank). Absent on a ladder stored before ranks were held.
+    // `tier`: the best rank reached, which is never lost (raceladder.ts heldRank). Absent on the oldest ladders.
     const tier = Number.isInteger(o.tier) ? o.tier : undefined;
-    // `pace`: hidden, where they really drive (sim/racepace.ts). A ladder stored before it existed has none and reads its icicles.
-    const pace = raw ? (Number.isFinite(o.pace) ? Number(o.pace) : undefined) : freshLadder().pace;
-    return { rating, medals: o.medals ?? {}, races: Number(o.races ?? 0), peak: Math.max(Number(o.peak ?? 0), rating), tier, pace, tracks: o.tracks ?? {}, finished: Number.isFinite(o.finished) ? Number(o.finished) : undefined, seed: Number.isFinite(o.seed) ? Number(o.seed) : undefined };
+    // `fails` / `ease`: misses against the pack in front of them, and the slower pack they have earned (sim/racepace.ts).
+    // A ladder stored under the old rules has neither, and is owed nothing; a new one starts with a newcomer's ease.
+    const ease = raw ? (Number.isFinite(o.ease) ? Number(o.ease) : 0) : freshLadder().ease;
+    const fails = Number.isFinite(o.fails) ? Number(o.fails) : 0;
+    return { rating, medals: o.medals ?? {}, races: Number(o.races ?? 0), peak: Math.max(Number(o.peak ?? 0), rating), tier, fails, ease, tracks: o.tracks ?? {}, finished: Number.isFinite(o.finished) ? Number(o.finished) : undefined, seed: Number.isFinite(o.seed) ? Number(o.seed) : undefined };
   } catch {
     return freshLadder();
   }
@@ -84,9 +86,12 @@ export const raceMedal = (url: string, ladder = loadLadder()): RaceMedal | null 
 
 // The race page sits beside index.html in every build; strip whichever page we
 // are on to find it.
-export function openRace(url: string): void {
+export function racePath(url: string): string {
   const dir = location.pathname.replace(/[^/]*$/, '');
-  location.href = `${dir}race.html?track=${encodeURIComponent(url)}&mode=survival&unlock=all`;
+  return `${dir}race.html?track=${encodeURIComponent(url)}&mode=survival&unlock=all`;
+}
+export function openRace(url: string): void {
+  location.href = racePath(url);
 }
 
 // The last few races' opponents, set aside while others remain (net/ghostfield.ts).
@@ -109,7 +114,13 @@ export function rememberOpponents(ids: string[]): void {
   }
 }
 
-/** The menu's home, from the race page or the game. */
+// The menu's home, from the race page or the game: index.html, BY NAME, in the
+// folder this page is in. It used to strip "race.html" and go to the bare folder,
+// which a web server answers with its index.html - and an object store does not.
+// itch serves uploads from a bucket, where ".../html/12345/" is an object that does
+// not exist: the home button on Grand Prix's page, the default mode, was a 404
+// ("Is this your bucket?") for every itch player (Paul, 2026-09-19). Every other
+// navigation here reuses the current page's own file name and was never affected.
 export function menuPath(): string {
-  return location.pathname.replace(/race\.html$/, '');
+  return location.pathname.replace(/[^/]*$/, '') + 'index.html';
 }

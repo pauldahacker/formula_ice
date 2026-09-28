@@ -14,18 +14,19 @@ import { rowHtml } from '../ui/boardhtml';
 import { iconRestart } from '../ui/icons';
 import { playClimb } from '../ui/survivalclimb';
 import { goHome } from '../ui/topbar';
-import { y8Break } from '../net/y8ads';
+import { y8Break, y8Due, y8NoteRace, MIN_RACES } from '../net/y8ads';
 import { trackEvent } from '../net/analytics';
 import { trackSlug } from '../net/rest';
 import { points } from '../sim/raceladder';
 import { displayName } from '../data/tracks';
-import { applyRace, packPercentile, packMeltOuts, rankOf, finishCall, RACE_FIELD } from '../sim/raceladder';
+import { applyRace, packPercentile, packMeltOuts, rankOf, finishCall, isClimb, RACE_FIELD } from '../sim/raceladder';
 import { mapOpen, racesFor, finishedOf } from '../sim/racetracks';
 import type { Outcome } from '../sim/raceladder';
 import { loadLadder, saveLadder, paintOutcome, isBrief } from './raceladderui';
 import { recentOpponents, rememberOpponents } from '../data/racemode';
+import { fetchStarterPack, SHIPPED_TRACKS } from '../net/starterpack';
 import { packRate } from '../sim/racepace';
-import { submitStanding } from '../net/gpboard';
+import { submitStanding, adoptSeed } from '../net/gpboard';
 
 const params = new URLSearchParams(location.search);
 const num = (k: string, d: number) => {
@@ -77,7 +78,32 @@ async function boot(): Promise<void> {
   const rule: MeltRaceRule = pinned(rankOf(ladderAtLoad));
   const laps = Math.max(1, Math.round(num('laps', 3)));
   // Rated unless ?p forces a pace: the pack is fetched where the rating says.
-  let ladder = ladderAtLoad;
+  // A VETERAN'S SEED, ADOPTED HERE TOO. It was adopted on the menu only (ui/home.ts),
+  // and since 2026-09-19 a first visit skips the menu and lands on this page - so a
+  // time-trial veteran on a new device would have raced as a 200-icicle newcomer,
+  // saved that ladder at the first finish, and never been offered their seed again.
+  // Only when there is no ladder yet, and never for long: a slow answer must not hold
+  // a newcomer on the loading screen, and adoptSeed re-checks before it writes.
+  //
+  // A FIRST RACE ON A SHIPPED TRACK SKIPS THE SEARCH (net/starterpack.ts): the first two
+  // tracks ship a pack, drawn at the rate a player arrives there at, and a player whose own
+  // rate is near it gets it (a seeded veteran's is not). The second track's was added when
+  // the newcomer curve showed half the players stopping after race one, having pressed
+  // "Next track" into a page load and a search (2026-09-28). For the FIRST track it also
+  // skips the wait for a veteran's seed: no race run yet means it cannot have been adopted.
+  // Decided from the LADDER, not from a flag: for a day it was a
+  // sessionStorage note left by the menu page during the hop, and on Y8 half the dropped
+  // newcomers arrived without it (measured 2026-09-26: grid in 8-13s for them against
+  // 0.2-3.4s, and one of eight raced) - which browser loses a sessionStorage entry across
+  // a same-origin replace() inside a portal's iframe was never found, and does not matter.
+  // A portal login can still make this browser a veteran: the seed is asked for, just not
+  // waited on, and lands before the first finish, which is when it matters (`late` below).
+  const firstHere = !ladderAtLoad.tracks?.[track.url] && ladderAtLoad.seed === undefined;
+  const starter = !params.has('p') && firstHere && ORDER.indexOf(track.url) < SHIPPED_TRACKS ? fetchStarterPack(track, packRate(ladderAtLoad)) : null;
+  const skipSeedWait = starter !== null && ladderAtLoad.races === 0;
+  const seed = adoptSeed().catch(() => false);
+  const adopted = skipSeedWait ? false : await Promise.race([seed, new Promise<boolean>((r) => window.setTimeout(() => r(false), 1500))]);
+  let ladder = adopted ? loadLadder() : ladderAtLoad;
   const rated = !params.has('p');
   // DEV: ?finish= fakes the result (see fakeFinish below). Known up here because a
   // faked race must not reach the metrics.
@@ -97,7 +123,10 @@ async function boot(): Promise<void> {
       fetchEntryField(track.url, track.version ?? 1, at, want, recentOpponents(), rated && ladder.races < NEWCOMER_RACES ? NEWCOMER_SLOW_SPREAD : undefined).catch(() => [] as FieldEntry[]),
       new Promise<FieldEntry[]>((r) => window.setTimeout(() => r([]), PACK_BUDGET_MS)),
     ]);
-  let entries = await fetchPack(percentile);
+  // The pack that ships with the game, for that first race; anything short of a full grid and it is searched for after all.
+  const shipped = starter ? await starter : [];
+  let entries = shipped.length >= want ? shipped.slice(0, want) : await fetchPack(percentile);
+  if (starter) trackEvent(shipped.length >= want ? 'starter_pack' : 'starter_pack_miss', trackSlug(track.url));
   rememberOpponents(entries.map((e) => e.userId).filter(Boolean) as string[]);
   let fieldSize = entries.length + 1;
   const grid = () => entries.map((e) => ({ name: e.name, progress: 0, finishedMs: null }));
@@ -266,6 +295,11 @@ async function boot(): Promise<void> {
   // fetched while the result is on screen and handed to main.ts, which seats it
   // on the next restart - whoever asks for it (R, the pause panel, Race again).
   let ladderMoved = false;
+  // `late`: the seed that was not waited for (a first visit, above). A portal login on a
+  // new device can still be a veteran; if so, their ladder is in place before their first
+  // finish is scored. The race under way keeps the newcomer's pack: they win it, from Frost.
+  if (skipSeedWait) void seed.then((late) => late && !ladderMoved && ladder.races === 0 && (ladder = loadLadder()));
+  let retryNext = false; // the button is "Try again": the same pack, at once, and never behind an ad
   let nextPack: Promise<void> | null = null;
   const fetchNextPack = () => {
     const at = packPercentile(packRate(ladder));
@@ -277,7 +311,15 @@ async function boot(): Promise<void> {
   };
   const nextIndex = ORDER.indexOf(track.url) + 1;
   const nextTrack = TRACKS[nextIndex] ?? null;
-  const record = (r: { position: number; field: number; dnf: boolean; finishers?: number; margin?: number; timeMs?: number | null }): Outcome | null => {
+  // The next track's shipped pack, fetched now so its page finds it in the cache: "Next
+  // track" is a page load, and the pack is what keeps a search out of it.
+  if (nextTrack && nextIndex < SHIPPED_TRACKS && !ladder.tracks?.[nextTrack.url]) {
+    const link = document.createElement('link');
+    link.rel = 'prefetch';
+    link.href = `packs/${trackSlug(nextTrack.url)}-newcomer.json`;
+    document.head.appendChild(link);
+  }
+  const record = (r: { position: number; field: number; dnf: boolean; margin?: number; timeMs?: number | null }): Outcome | null => {
     if (!rated || ladderMoved) return null;
     const o = applyRace(ladder, track.url, r, ORDER);
     ladder = o.ladder;
@@ -285,14 +327,21 @@ async function boot(): Promise<void> {
     // Published for the menu's rank board (net/gpboard.ts). Not a preview's made-up rating, and never waited on.
     if (!fake && !(import.meta.env.DEV && params.has('icicles'))) void submitStanding(ladder);
     ladderMoved = true;
-    fetchNextPack();
+    // BELOW THE PODIUM IN THE CLIMB IT IS THE SAME PACK AGAIN (sim/racepace.ts): nothing is
+    // fetched, so the retry is instant and the cubes are the ones just lost to. Every third
+    // miss draws a slower pack instead, and a podium - or any ranked race - a new one.
+    if (o.retry && !o.eased) nextPack = null;
+    else fetchNextPack();
+    paintAgain(o);
     return o;
   };
   const onFinish = (r: RaceResult) => {
-    // A win's lead over second, as a share of your own time: what the margin bonus and the pace read.
+    // A win's lead over second, as a share of your own time: what the margin bonus reads.
     const second = r.order[1]?.timeMs ?? null;
     const margin = r.position === 1 && r.timeMs && second ? (second - r.timeMs) / r.timeMs : 0;
-    const outcome = record({ position: r.position, field: r.field, dnf: r.dnf, finishers: r.order.filter((o) => o.timeMs !== null).length, margin, timeMs: r.timeMs });
+    const outcome = record({ position: r.position, field: r.field, dnf: r.dnf, margin, timeMs: r.timeMs });
+    y8NoteRace(); // Y8 build: ad breaks are paced by races run (net/y8ads.ts)
+    retryNext = !!outcome?.retry;
     // time_ms is the three-lap time, null when the cube melted (0046 header).
     if (!fake) trackEvent('race_finish', trackSlug(track.url), r.dnf ? undefined : r.timeMs ?? undefined, {
       position: r.position,
@@ -314,7 +363,10 @@ async function boot(): Promise<void> {
         dnf: r.dnf,
       },
       nextTrack
-        ? () => void y8Break('next', 'next-track').then(() => location.assign(`${location.pathname}?track=${encodeURIComponent(nextTrack.url)}&mode=survival&unlock=all`))
+        ? () => void (y8Due(MIN_RACES.track) ? y8Break('next', 'next-track') : Promise.resolve()).then(() => {
+            trackEvent('race_next', trackSlug(track.url));
+            location.assign(`${location.pathname}?track=${encodeURIComponent(nextTrack.url)}&mode=survival&unlock=all`);
+          })
         : null
     );
     el('rr-rank').textContent = `#${r.position}`; // melting out is last place, so it has a number too
@@ -379,7 +431,13 @@ async function boot(): Promise<void> {
     // seconds it costs the same as last place. A bad start stays free.
     const live = document.body.classList.contains('race-live') && !document.body.classList.contains('race-over');
     const charged = live && liveMs > FORFEIT_MS;
-    if (charged) record({ position: fieldSize, field: fieldSize, dnf: true }); // no `finishers`: a quit costs icicles, and says nothing about pace
+    // WHAT THEY DID NEXT. Everything on the end screen exists to win one decision -
+    // go again - and nothing measured it: race_finish says a race ended, not what
+    // followed. A restart from the finished card is "again", whoever asked (the
+    // button, R, the pause panel); the other two are their own buttons below. Closing
+    // the tab is what is left over: finishes minus these three.
+    if (document.body.classList.contains('race-over')) trackEvent('race_again', trackSlug(track.url));
+    if (charged) record({ position: fieldSize, field: fieldSize, dnf: true }); // a miss in the climb, a melt's price when ranked
     // Every abandoned race, charged or not: time_ms is how far in, position where they stood.
     if (live) {
       trackEvent('race_quit', trackSlug(track.url), Math.round(liveMs), {
@@ -389,6 +447,20 @@ async function boot(): Promise<void> {
       });
     }
     Object.assign(rule, pinned(rankOf(ladder))); // the rank this race is driven at
+    // A FIRST RACE SAYS WHAT IT IS. A newcomer is dropped straight onto this grid and
+    // never sees the menu, whose subtitle was the only place the mode explained itself.
+    // On the grid only (race.html hides it once they move), and only until a race is run.
+    const intro = el('race-intro');
+    // ...and EVERY race says what it is for (Paul, 2026-09-21): the goal is the game now.
+    const misses = ladder.fails ?? 0;
+    intro.textContent = !isClimb(rankOf(ladder))
+      ? 'Ranked race: icicles at stake'
+      : ladder.races === 0
+        ? `Race ${field.entries.length} real players. Finish top 3!`
+        : misses > 0
+          ? `Attempt ${misses + 1}: finish top 3 to advance`
+          : 'Finish top 3 to advance';
+    intro.hidden = !rated || !field.entries.length;
     // main.ts has already seated whatever pack the field holds; the page's own
     // per-pack pieces follow it. The next race is rated again either way.
     ladderMoved = false;
@@ -420,20 +492,34 @@ async function boot(): Promise<void> {
   // The label is its own span: the loop glyph beside it stays while the words change.
   againBtn.insertAdjacentHTML('afterbegin', iconRestart);
   const againText = againBtn.querySelector('.rr-lbl') as HTMLElement;
-  const againLabel = againText.textContent;
+  let againLabel = againText.textContent;
+  // What the button will do, said on it: the same cubes again, faster ones, or a ranked race.
+  const againTip = againBtn.querySelector('.rr-tip') as HTMLElement;
+  function paintAgain(o: Outcome) {
+    againLabel = o.retry ? 'Try again (R)' : o.climb ? 'Next race (R)' : 'Race again (R)';
+    againText.textContent = againLabel;
+    againTip.innerHTML = o.retry
+      ? o.eased ? 'New opponents.<br>Finish top 3 to advance' : 'The same opponents.<br>Finish top 3 to advance'
+      : o.climb ? 'New opponents,<br>a little faster' : 'New opponents.<br>Icicles are at stake';
+  }
   againBtn.addEventListener('click', () => {
     againBtn.blur(); // Enter and Space are drift keys: a focused button would restart mid-race
     againBtn.disabled = true;
     againText.textContent = 'Finding racers...';
     const ready = Promise.race([nextPack ?? Promise.resolve(), new Promise<void>((r) => window.setTimeout(r, AGAIN_WAIT_MS))]);
-    // Y8 build: an ad break first, which the search runs behind.
-    void Promise.all([ready, y8Break('next', 'retry')]).then(() => {
+    // Y8 build: an ad break first, which the search runs behind - but never before "Try again",
+    // and not until a few races have gone by (net/y8ads.ts has the policy).
+    const ad = !retryNext && y8Due(MIN_RACES.again) ? y8Break('next', 'retry') : Promise.resolve();
+    void Promise.all([ready, ad]).then(() => {
       againBtn.disabled = false;
       againText.textContent = againLabel;
       field.restart?.();
     });
   });
-  el('rr-home').addEventListener('click', () => goHome()); // menuPath: back to index, not race.html
+  el('rr-home').addEventListener('click', () => {
+    trackEvent('race_menu', trackSlug(track.url)); // keepalive: it survives the page change (net/analytics.ts)
+    goHome();
+  }); // menuPath: back to index, not race.html
 
   setMeltRaceField(field);
   // DEV: ?finish=1..6 or ?finish=melt ends the race on the grid with that result,

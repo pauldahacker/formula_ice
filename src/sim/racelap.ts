@@ -10,6 +10,11 @@
 // the field loads; main.ts then plays it by the race step and nothing else.
 import type { GhostFrame, GhostRecording } from '../render/ghost';
 import { PHYSICS_TIMESTEP, PLAYER_SIZE } from '../core/constants';
+import { GRID_BLEND, gridStart, slotFromSpawn, smooth } from './racegrid';
+import type { GridSlot } from './racegrid';
+
+export { gridStart, slotFromSpawn };
+export type { GridSlot };
 import { followTrackIndex, sampleGroundHeight } from './track';
 import type { BuiltTrack } from './track';
 
@@ -62,7 +67,6 @@ export function flyingLap(rec: GhostRecording, dt = PHYSICS_TIMESTEP): GhostReco
 // a few metres of mismatch reads as a line, short enough to stay at the gate.
 const SEAM_FRAMES = 60;
 
-const smooth = (t: number) => t * t * (3 - 2 * t);
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Bends the last frames of `prev` and the first of `next` toward each other so
@@ -111,39 +115,6 @@ export type RaceRecording = {
   finishMs: number;
 };
 
-// A GRID SLOT: `lat` metres to the right of the spawn (negative is left), `back`
-// metres behind it. The offset eases out over the first three seconds, and a
-// slot further back first WAITS on the grid for as long as that extra distance
-// costs at the ghost's own launch pace - so nobody gains ground from where they
-// were put, and the finish time grows by exactly that wait.
-export type GridSlot = { lat: number; back: number };
-const GRID_BLEND = 360;
-
-export function gridStart(frames: GhostFrame[], slot: GridSlot, dt = PHYSICS_TIMESTEP): GhostFrame[] {
-  const w = Math.min(GRID_BLEND, frames.length - 1);
-  if (w < 10 || (slot.lat === 0 && slot.back === 0)) return frames;
-  // Travel direction off the grid: the first frame three metres on.
-  const a = frames[0];
-  let b = frames[w];
-  for (let i = 1; i <= w; i++) if (Math.hypot(frames[i].x - a.x, frames[i].z - a.z) >= 3) { b = frames[i]; break; }
-  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-  const fx = (b.x - a.x) / len;
-  const fz = (b.z - a.z) / len;
-  const ox = -fz * slot.lat - fx * slot.back; // right is (-fz, fx)
-  const oz = fx * slot.lat - fz * slot.back;
-  let covered = 0;
-  for (let i = 1; i <= w; i++) covered += Math.hypot(frames[i].x - frames[i - 1].x, frames[i].z - frames[i - 1].z);
-  const pace = covered / (w * dt);
-  const hold = slot.back > 0 && pace > 0.5 ? Math.round(slot.back / pace / dt) : 0;
-  const out: GhostFrame[] = [];
-  for (let i = 0; i < hold; i++) out.push({ ...a, x: a.x + ox, z: a.z + oz });
-  frames.forEach((f, i) => {
-    const k = i < w ? 1 - smooth(i / w) : 0;
-    out.push(k > 0 ? { ...f, x: f.x + ox * k, z: f.z + oz * k } : f);
-  });
-  return out;
-}
-
 // BACK ON THE ROAD. A grid slot and a seam both move a frame sideways or along
 // the road and keep the height recorded where it WAS, so on a banked or sloping
 // start the cube sat under the surface: 3.4m under on track2 from the back slot,
@@ -159,8 +130,8 @@ export function roadFollower(track: BuiltTrack): GroundAt {
   };
 }
 
-/** `flown`: the flying lap to use, when the standing one was made from it (racelaunch.ts); else it is derived. */
-export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording): RaceRecording {
+/** `flown`: the flying lap to use, when the standing one was made from it (racelaunch.ts); else it is derived. `spawn`: where the player starts - slots are measured from there (racegrid.ts). */
+export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording, spawn?: { x: number; z: number }): RaceRecording {
   const copy = (r: GhostRecording) => r.frames.map((f) => ({ ...f }));
   let frames = copy(standing);
   const flying = flown ?? flyingLap(standing, dt);
@@ -174,7 +145,7 @@ export function buildRaceRecording(standing: GhostRecording, laps: number, dt = 
     for (const f of next) frames.push(f);
   }
   const before = frames.length;
-  if (slot) frames = gridStart(frames, slot, dt);
+  if (slot) frames = gridStart(frames, spawn ? slotFromSpawn(spawn, frames, slot) : slot);
   if (groundAt) {
     // Only the frames that were moved: the rest of the lap is as it was driven.
     const hold = frames.length - before;

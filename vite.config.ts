@@ -92,6 +92,8 @@ function injectY8Sdk(): Plugin {
 // menu, and only they and desktop first-timers should skip the preload.
 // Anything that throws (storage blocked) simply skips the preload, which costs
 // a round trip and breaks nothing.
+const STARTER_PACK = 'packs/track2-newcomer.json';
+
 function preloadTrackBoot(): Plugin {
   return {
     name: 'preload-track-boot',
@@ -119,12 +121,20 @@ function preloadTrackBoot(): Plugin {
               injectTo: 'head-prepend',
               children:
                 `try{var p=new URLSearchParams(location.search);` +
-                `var firstVisit=!localStorage.getItem('webcube.lastTrack')` +
-                `&&matchMedia('(pointer: coarse)').matches;` +
+                // Mirrors trackselect.ts dropsFirstVisit: every first-time visitor, on every
+                // device and portal. They are about to be redirected to race.html, which
+                // needs these same chunks - so this warms its cache during the hop.
+                `var firstVisit=!localStorage.getItem('webcube.lastTrack');` +
                 `if(p.has('track')||firstVisit){` +
                 `${JSON.stringify(boot)}.forEach(function(f){` +
                 `var l=document.createElement('link');l.rel='modulepreload';` +
-                `l.href='./'+f;document.head.appendChild(l)})}}catch(e){}`,
+                `l.href='./'+f;document.head.appendChild(l)});` +
+                // ...and the five opponents of their first race, which ship with the game
+                // (src/net/starterpack.ts): fetched during the hop, so race.html finds them
+                // in the cache. The file name is the FIRST track's; a test holds the two together.
+                `if(firstVisit){var k=document.createElement('link');k.rel='preload';k.as='fetch';` +
+                `k.crossOrigin='anonymous';k.href='./${STARTER_PACK}';document.head.appendChild(k)}` +
+                `}}catch(e){}`,
             },
           ],
         };

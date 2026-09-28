@@ -9,8 +9,7 @@ import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { currentMode } from '../data/mode';
 import { unlockGate, medalsAway } from '../data/unlocks';
-import { raceGate, raceMedal, openRace } from '../data/racemode';
-import { RACE_MEDALS } from '../sim/raceladder';
+import { raceGate, raceStats, openRace } from '../data/racemode';
 
 const SURVIVAL_STRIP: boolean = false;
 import { iconLock } from './icons';
@@ -97,6 +96,8 @@ export function createTrackTile(
     only.textContent = track.name;
     name.appendChild(only);
   }
+  const gpStats = survival ? raceStats(track.url) : null;
+  const gpBest = gpStats?.bestPos ? `best: ${gpStats.bestPos === 1 ? '1st' : gpStats.bestPos === 2 ? '2nd' : gpStats.bestPos === 3 ? '3rd' : `${gpStats.bestPos}th`}` : '-';
   const best = document.createElement('span');
   best.className = 'track-best';
   // A locked tile prints its price: the medals still to win before it opens.
@@ -106,7 +107,7 @@ export function createTrackTile(
     : gate
     ? `${away} medal${away === 1 ? '' : 's'} away`
     : survival
-    ? '' // Grand Prix says it with the medal strip below
+    ? gpBest // Grand Prix: your best finish here, the first line of the panel's record
     : record
       ? formatMs(record.timeMs)
       : '-';
@@ -139,13 +140,10 @@ export function createTrackTile(
   // the whole reason the ladder is laps and not a distribution.
   // Grand Prix's own medals - 3rd, 2nd, 1st on this track - in time trial's strip.
   // Survival's lap strip stays off while its menu slot is Grand Prix.
-  if (survival) {
-    paintMedals(
-      RACE_MEDALS.map((m) => m.tier),
-      raceMedal(track.url),
-      (t) => `${t}: finish ${RACE_MEDALS.find((m) => m.tier === t)!.place}`
-    );
-  }
+  // (Grand Prix drew three medals here - 3rd, 2nd, 1st - until 2026-09-19. Packs are drawn
+  // to be beaten, so most players held gold on a track the first time they drove it and
+  // the strip was three lit squares on every tile. The strip stays, empty, so a tile is
+  // the same size in both modes; the best finish is on the line above it.)
   const svTargets = SURVIVAL_STRIP && survival ? (track.survivalMedals ?? null) : null;
   if (svTargets) {
     paintMedals(

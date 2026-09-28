@@ -32,6 +32,41 @@ if (ON && typeof window !== 'undefined' && typeof window.AudioContext === 'funct
   window.AudioContext = Tracked;
 }
 
+// WHEN, NOT ONLY WHERE (Paul, 2026-09-21: "the ad placement isn't great"). Every
+// button Y8 named called a break, and their SDK only caps how OFTEN (about one in
+// three minutes), not WHICH press gets it. So a newcomer's first ad landed on the
+// first thing they pressed after their first race - "Race again", the one decision
+// the whole end screen exists to win - and in the climb it sat between a miss and
+// the retry, which is the loop. The places are now chosen:
+//   never on "Try again" (the same pack again is meant to be instant);
+//   on "Next race" / "Race again" only once MIN_RACES.again races have been run
+//   since the last ad, and on "Next track" - a page change anyway - after
+//   MIN_RACES.track;
+//   the menu's Play tile as before: it is the button Y8 asked for by name, and a
+//   first-time visitor never sees it.
+// Counted in sessionStorage, because "Next track" is a new page in the same visit.
+// Still ads after Play, Next and Retry, which is what monetization on Y8 asks for.
+export const MIN_RACES = { again: 3, track: 2 };
+const SINCE_KEY = 'y8.racesSinceAd';
+const since = (): number => {
+  try {
+    return Number(sessionStorage.getItem(SINCE_KEY) ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+};
+const setSince = (n: number): void => {
+  try {
+    sessionStorage.setItem(SINCE_KEY, String(n));
+  } catch {
+    // no storage: every press reads zero races, so no ad - the safe side
+  }
+};
+/** A race was run to its end (a finish or a melt). */
+export const y8NoteRace = (): void => setSince(since() + 1);
+/** Has enough racing gone by for a break here? Always false off the Y8 build. */
+export const y8Due = (races: number): boolean => ON && since() >= races;
+
 // How long to wait for an ad to START before carrying on without one. The SDK
 // preloads breaks, so a real ad begins well inside this.
 const START_WAIT_MS = 3000;
@@ -60,6 +95,7 @@ export function y8Break(type: 'start' | 'next', name: string): Promise<void> {
           name,
           beforeAd: () => {
             started = true;
+            setSince(0); // an ad really played: the count starts again
             for (const c of contexts) {
               if (c.state !== 'running') continue;
               paused.push(c);

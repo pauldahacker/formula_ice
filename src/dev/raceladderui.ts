@@ -119,23 +119,19 @@ export function paintOutcome(
   // The page calls this when the card is actually up.
   const card = host.closest('.card') as HTMLElement | null;
   // WHERE THE ICICLES CAME FROM, ONE LINE AT A TIME (Paul). A win worth 174 said as
-  // one number was a number to take on trust; said as the finish, then the margin,
-  // then the catch-up, each landing under the last with the same small pop, it is
-  // three things the player did. The total comes last, and only when there was more
+  // one number was a number to take on trust; said as the finish and then the margin,
+  // each landing under the last with the same small pop, it is things the player did. The total comes last, and only when there was more
   // than one part to add up. The beat lasts as long as it has lines to show.
   const wonEl = document.getElementById('rr-won');
   const d = points(o.to) - points(o.from);
-  const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : '±'}${Math.abs(n)}`;
+  const signed = (n: number) => `${n < 0 ? '-' : '+'}${Math.abs(n)}`;
   const place = (n: number) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
-  // A pull that ADDS gets its own line: "catching up to your pace" is good news, and
-  // true. A pull that DRAINS does not (Paul): it was a red minus under a decent
-  // result, for something the player did not do in that race, named after a number
-  // they have never been shown - it read as a penalty nobody explained. It is folded
-  // into the finish, so third place says +8, not +20 and -12. The lines still add up.
-  const gained = Math.max(0, o.pull);
-  const parts: { n: number; label: string }[] = [{ n: d - o.bonus - gained, label: map.dnf ? 'melted out' : `finished ${place(map.place)}` }];
+  // BELOW THE PODIUM IN THE CLIMB NOTHING MOVES, and the line says what would have
+  // (sim/raceladder.ts): "finished 4th" beside a zero is a verdict, "top 3 to advance"
+  // is a target, and the button under it is the same race again.
+  const parts: { n: number; label: string }[] = [{ n: d - o.bonus, label: map.dnf ? 'melted out' : `finished ${place(map.place)}` }];
   if (o.bonus > 0) parts.push({ n: o.bonus, label: 'winning margin' });
-  if (gained > 0) parts.push({ n: gained, label: 'catching up to your pace' });
+  if (o.retry) parts[0].label += ': top 3 to advance';
   const tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
   if (wonEl) {
     wonEl.className = '';
@@ -144,6 +140,15 @@ export function paintOutcome(
       (parts.length > 1 ? `<div class="rr-line rr-total ${tone(d)}"><b>${signed(d)}</b><span>icicles</span></div>` : '');
     if (parts.length === 1) wonEl.querySelector('.rr-line')?.classList.add('rr-total'); // one part: it IS the total
   }
+  // ...AND THE SAME LINES STAY, SMALL, UNDER THE TILE (race.html .rl-receipt). The pops under
+  // the board last as long as a moment should; nobody could finish reading four of them
+  // (Paul), and the answer was not a longer end screen. The record waits in the panel.
+  const receipt = document.createElement('div');
+  receipt.className = 'rl-receipt';
+  receipt.innerHTML =
+    parts.map((p) => `<div class="${tone(p.n)}"><span>${p.label}</span><b>${signed(p.n)}</b></div>`).join('') +
+    (parts.length > 1 ? `<div class="total ${tone(d)}"><span>this race</span><b>${signed(d)}</b></div>` : '');
+  tile.el.after(receipt);
   const lines = wonEl ? [...wonEl.querySelectorAll<HTMLElement>('.rr-line')] : [];
   // THE FULL SHOW IS FOR THE FIRST FEW RACES, THEN IT GETS OUT OF THE WAY. Paced to be
   // read, the card took ~7.5s from the line to the buttons, every race, at the moment
@@ -157,7 +162,7 @@ export function paintOutcome(
   const READ_MS = brief ? 500 : 1100; // the last line, read, before the board moves
   const BOARD_MS = WON_AT_MS + LINE_MS * Math.max(0, lines.length - 1) + READ_MS;
   const SLIDE_MS = brief ? 380 : 520;
-  const COUNT_MS = brief && !o.promoted && !o.demoted ? 550 : 900;
+  const COUNT_MS = brief && !o.promoted ? 550 : 900;
   const BAR_HOLD_MS = 450; // a rank changing: always the full hold
   const SETTLE_MS = brief ? 250 : 700;
   return (onActions) => {
@@ -182,7 +187,7 @@ export function paintOutcome(
               if (won && map.justUnlocked) won.hidden = false;
               actions();
             }, o.promoted ? PROMOTION_MS : 0);
-          }, o.promoted || o.demoted ? BAR_HOLD_MS : SETTLE_MS);
+          }, o.promoted ? BAR_HOLD_MS : SETTLE_MS);
         }, { from: o.fromTier, to: o.toTier, ms: COUNT_MS });
       }, SLIDE_MS);
     }, BOARD_MS);

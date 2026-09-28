@@ -43,6 +43,39 @@
       #race-pos { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column;
         align-items: center; font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace; font-variant-numeric: tabular-nums;
         color: rgba(255, 255, 255, 0.78); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55); pointer-events: none; }
+      /* A first race says what it is, on the grid (race.ts). Top centre, where the
+         position readout goes once the race is live - the two are never up together. */
+      #race-intro { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); z-index: 25; padding: 9px 22px; white-space: nowrap;
+        background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(159, 227, 255, 0.55); color: #fff; pointer-events: none;
+        font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace; font-size: clamp(16px, 2.6vw, 24px); letter-spacing: 0.05em;
+        text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7); }
+      #race-intro[hidden], body:not(.pre-race) #race-intro, body.is-paused #race-intro, body.photo-mode #race-intro { display: none; }
+      /* THE START LIGHTS (Paul, 2026-09-21): the ceremony of a countdown without the
+         countdown. Three reds come on across one second while the cube sits on the grid,
+         then WAIT - the race still begins on the player's first input, as it always has,
+         and that input turns them green. It never holds anybody: an input during the
+         second starts the race then and there. A real 3-2-1 was decided against twice
+         over: the pack are recordings and leave on the exact frame of GO, so a human's
+         0.25s of reaction would hand every ghost a head start (the "they out-accelerate
+         me" of the same day), and three seconds before every race and every restart sit
+         exactly where a player decides whether to go again. CSS only, off the classes
+         main.ts and race.ts already keep on <body>: .pre-race is the grid, .race-live the
+         race. The rule that applies changes with them, which is what restarts the
+         sequence on every new grid. */
+      #race-lights { position: fixed; top: 78px; left: 50%; transform: translateX(-50%); z-index: 24; display: none; gap: 10px; padding: 7px 12px;
+        background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(255, 255, 255, 0.22); pointer-events: none; }
+      #race-lights i { width: 18px; height: 18px; border-radius: 50%; background: #2a1414; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.5); }
+      body.pre-race #race-lights, body.race-live #race-lights { display: flex; }
+      body.pre-race #race-lights i { animation: race-light-on 0.01s linear forwards; }
+      body.pre-race #race-lights i:nth-child(1) { animation-delay: 0.2s; }
+      body.pre-race #race-lights i:nth-child(2) { animation-delay: 0.6s; }
+      body.pre-race #race-lights i:nth-child(3) { animation-delay: 1s; }
+      @keyframes race-light-on { to { background: #ff3b30; box-shadow: 0 0 14px rgba(255, 59, 48, 0.85), inset 0 0 0 2px rgba(0, 0, 0, 0.25); } }
+      body.race-live #race-lights { animation: race-lights-away 0.35s ease 0.75s forwards; }
+      body.race-live #race-lights i { background: #6cff9e; box-shadow: 0 0 16px rgba(108, 255, 158, 0.9), inset 0 0 0 2px rgba(0, 0, 0, 0.2); }
+      @keyframes race-lights-away { to { opacity: 0; visibility: hidden; } }
+      body.race-over #race-lights, body.is-paused #race-lights, body.photo-mode #race-lights { display: none; }
+      @media (prefers-reduced-motion: reduce) { body.pre-race #race-lights i { animation-delay: 0s !important; } }
       /* BIG, AND UNLABELLED (Paul): "#2 / 6" at the top of a race needs no caption, and
          it is the number the whole mode is about. Half as large again as the
          time-trial badge it borrows its diagonal from. */
@@ -207,6 +240,18 @@
          the rank's colour, which it already carries for the glow - and the tile is
          only its contents. */
       #rr-ladder .rp-tile { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+      /* THE RECEIPT: where the icicles came from, again, small, under the tile - and it
+         STAYS (Paul: the lines under the board go by too fast to read, and the card is
+         already long). The big lines are the moment; this is the record of it, there for
+         as long as the card is, so reading it costs the sequence nothing. */
+      #rr-ladder .rl-receipt { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, 0.16);
+        font-size: 12px; font-variant-numeric: tabular-nums; }
+      .rl-receipt div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; color: rgba(255, 255, 255, 0.8); }
+      .rl-receipt b { font-weight: 400; font-size: 14px; color: #fff; }
+      .rl-receipt .up b { color: #6cff9e; }
+      .rl-receipt .down b { color: #ff7a5c; }
+      .rl-receipt .total { margin-top: 2px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.16); color: #fff; }
+      .rl-receipt .total b { font-size: 16px; }
       /* --- THE END SCREEN IN THREE BEATS (raceladderui.ts has the sequence). `.staged`
          is the card at its first beat: the rank panel folded shut beside the board,
          so the board sits centred and alone, and the buttons invisible but still
@@ -335,6 +380,8 @@
     <div id="loading"><div class="spinner"></div></div>
     <div id="app"></div>
     <div id="race-tags"></div>
+    <div id="race-intro" hidden></div>
+    <div id="race-lights" aria-hidden="true"><i></i><i></i><i></i></div>
     <div id="race-pos" hidden>
       <div class="rb-nums"><span class="rb-rank" id="rp-rank">-</span><span class="rb-slash">/</span><span class="rb-total" id="rp-total">-</span></div>
     </div>
