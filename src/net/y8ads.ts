@@ -12,6 +12,11 @@
 // makes several AudioContexts (music, menu music, effects, one-shots), so on
 // this build the constructor is wrapped to track them, and all running ones are
 // suspended for the break and resumed after.
+// Loaded only when a break really plays: analytics touches the DOM on import, and
+// this module is also loaded headless by the tests.
+const track = (event: string, name: string, ms?: number) =>
+  void import('./analytics').then((a) => a.trackEvent(event, name, ms)).catch(() => {});
+
 declare const __BUILD_FLAVOR__: string;
 
 type Y8Sdk = {
@@ -79,10 +84,13 @@ export function y8Break(type: 'start' | 'next', name: string): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
     let started = false;
+    let startedAt = 0;
     const paused: AudioContext[] = [];
     const finish = () => {
       if (done) return;
       done = true;
+      // ad_end: time_ms is how long the break held the game; its slug is the break's name.
+      if (started) track('ad_end', name, Math.round(performance.now() - startedAt));
       for (const c of paused) void c.resume();
       resolve();
     };
@@ -95,6 +103,8 @@ export function y8Break(type: 'start' | 'next', name: string): Promise<void> {
           name,
           beforeAd: () => {
             started = true;
+            startedAt = performance.now();
+            track('ad_start', name);
             setSince(0); // an ad really played: the count starts again
             for (const c of contexts) {
               if (c.state !== 'running') continue;

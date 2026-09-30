@@ -50,32 +50,57 @@
         font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace; font-size: clamp(16px, 2.6vw, 24px); letter-spacing: 0.05em;
         text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7); }
       #race-intro[hidden], body:not(.pre-race) #race-intro, body.is-paused #race-intro, body.photo-mode #race-intro { display: none; }
-      /* THE START LIGHTS (Paul, 2026-09-21): the ceremony of a countdown without the
-         countdown. Three reds come on across one second while the cube sits on the grid,
-         then WAIT - the race still begins on the player's first input, as it always has,
-         and that input turns them green. It never holds anybody: an input during the
-         second starts the race then and there. A real 3-2-1 was decided against twice
-         over: the pack are recordings and leave on the exact frame of GO, so a human's
-         0.25s of reaction would hand every ghost a head start (the "they out-accelerate
-         me" of the same day), and three seconds before every race and every restart sit
-         exactly where a player decides whether to go again. CSS only, off the classes
-         main.ts and race.ts already keep on <body>: .pre-race is the grid, .race-live the
-         race. The rule that applies changes with them, which is what restarts the
-         sequence on every new grid. */
+      /* THE START LIGHTS. 2026-09-21 they came on red and WAITED for the player's first
+         input: a real 3-2-1 had been refused because the pack leaves on the exact frame of
+         GO and a human's reaction would hand it a head start. 2026-09-30 (Paul) the count
+         came back, fixed: main.ts counts 3, 2, 1, Slide! on its own, one red per beat, and
+         input HELD through the lights launches on the frame of GO, so waiting costs
+         nothing. A start that waited on a key read as a time trial with ghosts, and 59%
+         of newcomers' grids were never touched. Green on .race-live, as before. */
       #race-lights { position: fixed; top: 78px; left: 50%; transform: translateX(-50%); z-index: 24; display: none; gap: 10px; padding: 7px 12px;
         background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(255, 255, 255, 0.22); pointer-events: none; }
       #race-lights i { width: 18px; height: 18px; border-radius: 50%; background: #2a1414; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.5); }
       body.pre-race #race-lights, body.race-live #race-lights { display: flex; }
-      body.pre-race #race-lights i { animation: race-light-on 0.01s linear forwards; }
-      body.pre-race #race-lights i:nth-child(1) { animation-delay: 0.2s; }
-      body.pre-race #race-lights i:nth-child(2) { animation-delay: 0.6s; }
-      body.pre-race #race-lights i:nth-child(3) { animation-delay: 1s; }
-      @keyframes race-light-on { to { background: #ff3b30; box-shadow: 0 0 14px rgba(255, 59, 48, 0.85), inset 0 0 0 2px rgba(0, 0, 0, 0.25); } }
+      /* One red per beat of the count (race.ts sets data-lit), out at GO. */
+      #race-lights[data-lit="1"] i:nth-child(-n+1), #race-lights[data-lit="2"] i:nth-child(-n+2), #race-lights[data-lit="3"] i {
+        background: #ff3b30; box-shadow: 0 0 14px rgba(255, 59, 48, 0.85), inset 0 0 0 2px rgba(0, 0, 0, 0.25); }
       body.race-live #race-lights { animation: race-lights-away 0.35s ease 0.75s forwards; }
       body.race-live #race-lights i { background: #6cff9e; box-shadow: 0 0 16px rgba(108, 255, 158, 0.9), inset 0 0 0 2px rgba(0, 0, 0, 0.2); }
       @keyframes race-lights-away { to { opacity: 0; visibility: hidden; } }
       body.race-over #race-lights, body.is-paused #race-lights, body.photo-mode #race-lights { display: none; }
-      @media (prefers-reduced-motion: reduce) { body.pre-race #race-lights i { animation-delay: 0s !important; } }
+      /* "Click to race": the whole screen is the button (a thumb aimed at a small one on
+         a phone lands on the joystick). Under the top bar (50) so home, pause and sound
+         still answer. The label is docked under the controls box by race.ts, and the box
+         wears the label's colours (Paul): one card, then the thing to do with it. */
+      #race-await { position: fixed; inset: 0; z-index: 45; cursor: pointer; }
+      #race-await[hidden], body.is-paused #race-await { display: none; }
+      body.race-page .controls-hint { background: rgba(8, 16, 34, 0.7); border-color: rgba(111, 191, 216, 0.8); }
+      #race-click { position: absolute; left: 50%; top: calc(100% + 14px); transform: translateX(-50%); padding: 14px 30px;
+        font-family: 'Stalinist One', system-ui, sans-serif; font-size: clamp(16px, 2.6vh, 24px); color: #eaf2ff; white-space: nowrap;
+        background: rgba(8, 16, 34, 0.7); border: 2px solid rgba(111, 191, 216, 0.8); box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.4);
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
+      #race-click > span { animation: race-count-pulse 0.9s ease-in-out infinite alternate; }
+      body:not(.race-await) #race-click { display: none; }
+      #race-click .touch { display: none; }
+      @media (pointer: coarse) { #race-click .keys { display: none; } #race-click .touch { display: inline; } }
+      /* One thing at a time: the count, then "Slide!", own the screen. */
+      body.race-counting .controls-hint, body.race-counting #race-intro { display: none !important; }
+      /* THE COUNT (main.ts drives it through field.onCountdown): 3, 2, 1, Slide!, big and
+         centred, then "Press to drive" for as long as nothing has been pressed. */
+      #race-count { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 26; pointer-events: none;
+        font-family: 'Stalinist One', system-ui, sans-serif; color: #fff; text-align: center; white-space: nowrap;
+        text-shadow: 0 0 18px rgba(111, 191, 216, 0.9), 4px 4px 0 rgba(4, 8, 40, 0.6); }
+      #race-count[hidden], body.is-paused #race-count, body.race-over #race-count, body.photo-mode #race-count { display: none; }
+      #race-count.beat { font-size: clamp(72px, 16vh, 150px); animation: race-beat 0.65s ease-out forwards; }
+      #race-count.go { font-size: clamp(48px, 11vh, 110px); color: #6cff9e; text-shadow: 0 0 22px rgba(108, 255, 158, 0.9), 4px 4px 0 rgba(4, 8, 40, 0.6);
+        animation: race-slide 0.9s ease-out forwards; }
+      #race-count.nudge { font-size: clamp(18px, 3.4vh, 30px); max-width: calc(100vw - 32px); white-space: normal; animation: race-count-pulse 0.8s ease-in-out infinite alternate; }
+      #race-count .touch { display: none; }
+      @media (pointer: coarse) { #race-count .keys { display: none; } #race-count .touch { display: inline; } }
+      @keyframes race-beat { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { opacity: 1; } to { transform: translate(-50%, -50%) scale(1); opacity: 0.85; } }
+      @keyframes race-slide { from { transform: translate(-50%, -50%) scale(0.7); } 20% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; } to { transform: translate(-50%, -50%) scale(1.25); opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { #race-count.beat, #race-count.go { animation: none; } }
+      @keyframes race-count-pulse { from { opacity: 1; } to { opacity: 0.55; } }
       /* BIG, AND UNLABELLED (Paul): "#2 / 6" at the top of a race needs no caption, and
          it is the number the whole mode is about. Half as large again as the
          time-trial badge it borrows its diagonal from. */
@@ -382,6 +407,9 @@
     <div id="race-tags"></div>
     <div id="race-intro" hidden></div>
     <div id="race-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div id="race-count" hidden></div>
+    <div id="race-await" hidden></div>
+    <div id="race-click"><span class="keys">Click to race</span><span class="touch">Tap to race</span></div>
     <div id="race-pos" hidden>
       <div class="rb-nums"><span class="rb-rank" id="rp-rank">-</span><span class="rb-slash">/</span><span class="rb-total" id="rp-total">-</span></div>
     </div>

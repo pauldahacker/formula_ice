@@ -1,6 +1,6 @@
 // lint-exempt:size init() is one closure over 92 locals; RaceSession extraction is Phase 3 work.
 import { bootPage } from './boot';
-import { installFocusGate } from '../ui/focusgate';
+import { installFocusGate, keysReachUs } from '../ui/focusgate';
 import { currentMode } from '../data/mode';
 // createSurvival, the palette and the survival visuals (melt, snowflake, lava)
 // are loaded inside init()'s Promise.all, NOT here: each of them chains to
@@ -26,6 +26,7 @@ import { loadRecord, saveRecord } from '../data/records';
 import { submitRun, fetchRival, fetchLeaderboardAround, fetchFullLeaderboard, fetchGhostFor, fetchMyBest, fetchTimeDistribution, fetchFieldSize, trackSlug } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { trackEvent } from '../net/analytics';
+import { installErrorEvents } from '../net/blindspots';
 import {
   cgLoadingStart,
   cgLoadingStop,
@@ -40,13 +41,9 @@ import { goalLine } from '../ui/format';
 import { y8Break } from '../net/y8ads';
 import { meltRaceField, meltScale, meltScaleNow, isDrifting, createProgress, raceResult, RACE_COLORS } from '../sim/meltrace';
 import type { FieldEntry } from '../sim/meltrace';
-import { buildRaceRecording, roadFollower } from '../sim/racelap';
 import { createRaceBot } from '../sim/racebot';
-import { createFinishBanner } from '../render/finishbanner';
-import { createFinishCam } from '../render/finishcam';
 import { layoutRows, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
 import { stepPackMelt, freshRacer, doomOrder } from '../sim/packmelt';
-import { followTrackIndex } from '../sim/track';
 import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { loadTrainer, exportTrainer } from '../data/trainer';
@@ -80,6 +77,7 @@ import { PHYSICS_TIMESTEP, MAX_FRAME_DELTA, PLAYER_SIZE, DRIFT_BOOST_MAX_S } fro
 // this event is to be cheap and unconditional. Both pages fire it - the menu is a
 // visit to the game too, and CrazyGames counts it as one.
 trackEvent('arrive');
+installErrorEvents();
 
 
 // lint-exempt:fn One closure over 92 locals. Splitting it is the RaceSession
@@ -125,6 +123,10 @@ async function init() {
     { createSnowflakes },
     { createLava },
     { createWeather },
+    { createFinishBanner },
+    { createFinishCam },
+    { buildRaceRecording, roadFollower },
+    { followTrackIndex },
   ] = await Promise.all([
     import('three'),
     import('../sim/player'),
@@ -151,6 +153,11 @@ async function init() {
     import('../render/snowflake'),
     import('../render/lava'),
     import('../render/weather'),
+    // Grand Prix only, but each chains to three: static, they put it back on the home page.
+    import('../render/finishbanner'),
+    import('../render/finishcam'),
+    import('../sim/racelap'),
+    import('../sim/track'),
   ]);
 
   // The start screen carries only the controls; timer, board and gauges appear
@@ -607,6 +614,37 @@ async function init() {
 
   type RaceState = 'idle' | 'running';
   let raceState: RaceState = 'idle';
+  // GRAND PRIX COUNTS THE RACE IN (Paul, 2026-09-30): 3, 2, 1, Slide!, on its own,
+  // a second after the grid shows. Lights that go out read as a race against
+  // people; a start that waits for your first key read as a time trial with ghosts,
+  // and 59% of newcomers' grids were never touched. Held input launches on the frame
+  // of GO, the same frame the pack leaves, so a player holding the throttle gives
+  // away no reaction time (the pack's launch follows player.ts's own law). Never
+  // counted while paused, hidden or behind the focus gate: a race nobody can see
+  // or steer is not a race they lost. Time trial still starts on the first input.
+  const COUNT_BEAT_MS = 650; // 3, 2, 1: GO lands 1.95s after "3"
+  const SLIDE_MS = 900; // "Slide!" alone on screen before the lap banner and lessons
+  const NUDGE_AFTER_MS = 1500; // past GO with nothing pressed: say which key
+  let raceSerial = 0; // bumped per restart, so a timer from the last race stays quiet
+  let gridSince = -1; // when this grid was first drawn, -1 while not armed
+  let countFrom = -1; // when "3" showed, -1 while not counting
+  let goAt = -1; // when the lights went out
+  let firstGrid = true; // the page's first grid waits a second; a restart barely
+  let drove = false; // any input since GO: race_start, as before, means "they drove"
+  let shownBeat: number | null = null;
+  const showBeat = (b: number | null) => {
+    if (b === shownBeat) return;
+    shownBeat = b;
+    meltRace?.onCountdown?.(b);
+  };
+  const stopCountdown = () => {
+    gridSince = countFrom = -1;
+    showBeat(null);
+  };
+  // rAF stops in a hidden tab, and coming back to a count that "ran" meanwhile would start the race at once.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && raceState === 'idle') stopCountdown();
+  });
   // Lap the goal callout was last shown for, so lap 1 and lap 2 each get one
   // (warm-up, then the stakes) and later laps get none.
   let hintedLap = -1;
@@ -745,6 +783,9 @@ async function init() {
     applyRaceFlakes(); // after survival.reset() above laid its own
     lapIndex = 0; // restart means a standing start again
     raceState = 'idle';
+    stopCountdown();
+    drove = false;
+    raceSerial++;
     resetAutoDrive(); // restart waits for fresh input, not last lap's throttle
     elapsedMs = 0;
     accumulator = 0;
@@ -1027,6 +1068,36 @@ async function init() {
   // One callout per lap for the first two laps only. Silent afterwards - by then
   // the player knows what the pink cube is - and silent throughout for anyone
   // who has already beaten the trainer, for whom every line is just noise.
+  // What a start says: the lap, the drift lesson and the goal. At the first input in
+  // time trial; in a race, once "Slide!" has had the screen (SLIDE_MS after GO).
+  function announceStart() {
+    // EVERY LAP IS SAID, in the banner "Last lap!" uses (Paul): survival's own lap
+    // banner is hidden on the race page, so laps one and two passed unannounced
+    // and the final one arrived out of nowhere. The very first race says the
+    // drift rule here instead, once - a rule nobody is told is a rule nobody
+    // plays around - and that race's lap 1 goes without saying.
+    // "Lap 1/3", not "Lap 1" (Paul): how long a race is should not have to be found
+    // out. The drift rule used to take this banner's place in a player's first race,
+    // so the one race that most needed to say "1/3" never did; it follows it now.
+    if (meltRace) {
+      ui.flashLapText(lapBanner(0, meltRace.laps));
+      if (!driftHintSeen()) {
+        markDriftHint();
+        window.setTimeout(() => raceState === 'running' && !raceFinished && ui.flashLapText('Drifting melts you faster'), 2700);
+      }
+    }
+    // Not hidden outright on touch: the steering hint has done its job, and
+    // the drift half now gets its turn to say what it is.
+    // Survival forces it on the first survival run whatever the player has
+    // done in time trial - see hasDriftedSurvivalPref for why it is a
+    // separate lesson rather than the same one.
+    ui.flashDriftHint(!!survival && !hasDriftedSurvivalPref.get());
+    driftHintUp = true;
+    // Name the goal out loud - new players otherwise never learn the pink
+    // cube is their target.
+    announceGoal();
+  }
+
   function announceGoal() {
     // SURVIVAL SPEAKS TO EVERYONE, once, on lap one. The guards below are time
     // trial's: they go quiet for anyone who has already beaten the trainer,
@@ -1481,7 +1552,9 @@ async function init() {
       // Ahead of showPause rather than over it: the animation is a still moment on
       // the track, and a panel already open behind it would be the interruption
       // this exists instead of.
-      const owed = unshownMedal();
+      // Never in a race: its medals are the race page's, and survival's (a best
+      // from before Grand Prix, on the same track) played the reel on a race pause.
+      const owed = meltRace ? null : unshownMedal();
       if (owed) {
         // ONCE PER TIER PER MAP, and only here. The medal is marked shown the
         // moment it is celebrated, and unshownMedal() only answers with a tier
@@ -1580,23 +1653,46 @@ async function init() {
     timer.update(timestamp);
     const delta = Math.min(timer.getDelta(), MAX_FRAME_DELTA);
 
+    const input = moveInput.forward !== 0 || moveInput.turn !== 0;
+    let go = !meltRace && input;
+    if (meltRace && raceState === 'idle' && !raceFinished) {
+      const now = performance.now();
+      // Paused, before "Click to race" (race.ts: field.held) or behind the focus gate:
+      // the count waits, the second on the grid does not, so the click starts it at once.
+      if (paused || meltRace.held || !keysReachUs()) {
+        countFrom = -1;
+        showBeat(null);
+      }
+      // From the SECOND frame: the first is called by hand, not by rAF, and its
+      // render compiles every shader, which on a weak phone is most of that second.
+      else if (gridSince < 0) {
+        if (timestamp !== undefined) gridSince = now;
+      }
+      else if (countFrom < 0 && now - gridSince >= (firstGrid ? 1000 : 300)) countFrom = now;
+      if (countFrom >= 0) {
+        const beat = Math.floor((now - countFrom) / COUNT_BEAT_MS);
+        if (beat < 3) showBeat(3 - beat);
+        else go = true;
+      }
+    }
+    if (meltRace && raceState === 'running' && !drove && !raceFinished) {
+      if (input) {
+        drove = true;
+        showBeat(null);
+        trackEvent('race_start', trackSlug(MAP_URL));
+      } else if (!paused && performance.now() - goAt > NUDGE_AFTER_MS) showBeat(-1);
+    }
+
     if (!paused) {
-      if (raceState === 'idle' && !raceFinished && (moveInput.forward !== 0 || moveInput.turn !== 0)) {
+      if (raceState === 'idle' && !raceFinished && go) {
         raceState = 'running';
-        // EVERY LAP IS SAID, in the banner "Last lap!" uses (Paul): survival's own lap
-        // banner is hidden on the race page, so laps one and two passed unannounced
-        // and the final one arrived out of nowhere. The very first race says the
-        // drift rule here instead, once - a rule nobody is told is a rule nobody
-        // plays around - and that race's lap 1 goes without saying.
-        // "Lap 1/3", not "Lap 1" (Paul): how long a race is should not have to be found
-        // out. The drift rule used to take this banner's place in a player's first race,
-        // so the one race that most needed to say "1/3" never did; it follows it now.
         if (meltRace) {
-          ui.flashLapText(lapBanner(0, meltRace.laps));
-          if (!driftHintSeen()) {
-            markDriftHint();
-            window.setTimeout(() => raceState === 'running' && !raceFinished && ui.flashLapText('Drifting melts you faster'), 2700);
-          }
+          firstGrid = false;
+          countFrom = -1;
+          goAt = performance.now();
+          showBeat(0);
+          // Held through the lights: that is the perfect launch, and it is driving.
+          if (input) drove = true;
         }
         // The board is a lap result from here on: away for the lap, back at the
         // crossing (ui.revealBoard below).
@@ -1608,23 +1704,23 @@ async function init() {
         // Green across the gate ahead on the first input - the same pop a faster
         // lap gets, read here as the lights going out.
         world.flashStartLine(true);
-        // Not hidden outright on touch: the steering hint has done its job, and
-        // the drift half now gets its turn to say what it is.
-        // Survival forces it on the first survival run whatever the player has
-        // done in time trial - see hasDriftedSurvivalPref for why it is a
-        // separate lesson rather than the same one.
-        ui.flashDriftHint(!!survival && !hasDriftedSurvivalPref.get());
-        driftHintUp = true;
         document.body.classList.remove('pre-race');
         // Back to the two-row glance: mid-lap there is no reading a whole field,
         // and the rows stop being clickable the moment they'd be a distraction.
         ui.endPreRaceBoard();
         refreshLeaderboard();
         showGhosts();
-        trackEvent('race_start', trackSlug(MAP_URL));
-        // Name the goal out loud - new players otherwise never learn the pink
-        // cube is their target.
-        announceGoal();
+        // race_start keeps meaning "they drove": in a race it waits for the first
+        // input after GO (above), and race_go is the lights going out.
+        if (!meltRace || drove) trackEvent('race_start', trackSlug(MAP_URL));
+        if (meltRace) trackEvent('race_go', trackSlug(MAP_URL));
+        // ONE THING AT A TIME (Paul, 2026-09-30: "everything at once"): in a race GO
+        // is "Slide!" alone, and the lap, the lessons and the goal follow it.
+        if (meltRace) {
+          ui.hideControls();
+          const serial = raceSerial;
+          window.setTimeout(() => serial === raceSerial && !raceFinished && announceStart(), SLIDE_MS);
+        } else announceStart();
       }
 
       // The drift hint is asking to be acted on, so the answer dismisses it -

@@ -178,6 +178,16 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   tells you to re-run the script; until then the game searches, as before.
 - **On a portal an unclicked iframe hears no keys** (`ui/focusgate.ts`): the game asks
   for the keyboard at load and, where the browser refuses, says "Click to play".
+- **Grand Prix counts itself in** (`main.ts`, `field.onCountdown`, Paul 2026-09-30):
+  a page's first grid shows the controls and waits for "Click to race" (`race.ts`,
+  `field.held`; logged as `race_click`, time_ms = ms on the grid), then 3, 2, 1,
+  Slide!, then the lap banner and lessons (`announceStart`, after "Slide!"). A
+  restart skips the click. Never counted while paused, hidden or behind the focus
+  gate; the start card stands in for "Click to play" on that grid, so `focus_gate`
+  no longer fires there: the dashboard's gate rows should read `race_click` (not done yet). Input held
+  through the lights launches on the frame of GO, the frame the pack leaves, so the
+  count costs no reaction time. `race_go` is the lights going out; `race_start` still
+  means the first input, so "started a race" in the metrics keeps its meaning.
 - **The end screen's choice is tracked**: `race_again` (any restart from the finished
   card - button, R, pause panel), `race_next`, `race_menu`; whoever did none of them
   left. `grandprix.html` reads them as "What they did next". No migration: the events
@@ -259,8 +269,11 @@ and the reasoning is in comments at each site.
 - **`events.time_ms` is overloaded**: milliseconds on `lap_finish`, **metres** on
   `survival_end`, a **displayed lap** on `survival_medal`, the **three-lap race
   time** on `race_finish` (null if the cube melted) and **ms into the race** on
-  `race_quit`. Every metrics view states
-  which meaning it reads (migration 0042 header). Never mix them.
+  `race_quit` and `race_abandon`, **ms on the grid** on `grid_left`, the **line** on
+  `js_error` (whose `track_slug` is the error message, not a track), and the **ad's
+  length** on `ad_end` (slug: the break's name). Every metrics view states
+  which meaning it reads (migration 0042 header). Never mix them. The last four
+  are from `net/blindspots.ts` and `net/y8ads.ts`.
 - **Survival medal ladders live only in `data/tracks.ts`** (`survivalMedals?`), and
   `.ice` is the melt-ramp cap handed to `createSurvival`. A track with no ladder falls
   back to a geometric ceiling.

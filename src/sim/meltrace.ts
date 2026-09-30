@@ -33,7 +33,6 @@ export type MeltRaceRule = {
 // it, and a draft is anything inside roughly two cube lengths of road.
 export const DEFAULT_RULE: MeltRaceRule = { leadScale: 1.6, draftScale: 0.5, draftM: 14 };
 
-
 // DRIFTING MELTS YOU. The race had one verb (drift) and one resource (ice) and
 // they never met: the melt was a timer you waited out. Sliding now melts you
 // this much faster, so every corner is a question of HOW MUCH drift, not
@@ -183,6 +182,9 @@ export type MeltRaceField = {
   onFinish?: (r: RaceResult) => void;
   /** Every frame: where each ghost's name tag goes on screen, and whether it shows. */
   onTags?: (tags: { name: string; x: number; y: number; on: boolean; dist: number }[]) => void;
+  /** The count-in (main.ts): waits while `held` ("Click to race"); beats 3, 2, 1, 0 at GO, -1 = nothing pressed since, null = clear. */
+  held?: boolean;
+  onCountdown?: (beat: number | null) => void;
   /** Every restart, from any source (R, the pause panel, the card's Race again): back to the grid. */
   onReset?: () => void;
   /** Set by main.ts: a standing restart of the same race. */

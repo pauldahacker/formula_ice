@@ -16,6 +16,7 @@ import { playClimb } from '../ui/survivalclimb';
 import { goHome } from '../ui/topbar';
 import { y8Break, y8Due, y8NoteRace, MIN_RACES } from '../net/y8ads';
 import { trackEvent } from '../net/analytics';
+import { watchRace } from '../net/blindspots';
 import { trackSlug } from '../net/rest';
 import { points } from '../sim/raceladder';
 import { displayName } from '../data/tracks';
@@ -132,6 +133,62 @@ async function boot(): Promise<void> {
   const grid = () => entries.map((e) => ({ name: e.name, progress: 0, finishedMs: null }));
   // Declared before its callbacks exist: onReset reads field.entries, and runs once at boot.
   const field: MeltRaceField = { entries, rule, laps, meltOuts: rated ? packMeltOuts(ladder.rating, rankOf(ladder)) : 0 };
+  // CONTROLS, THEN A CLICK, THEN THE COUNT (Paul, 2026-09-30). A page's first grid
+  // shows the controls and waits for "Click to race": the count starts on the click
+  // (or Enter, Space, Up), which on a portal is also what gives the frame the keys.
+  // A restart goes straight to the count: that player knows the controls, and the
+  // go-again moment is no place for another click.
+  field.held = true;
+  document.body.classList.add('race-await');
+  const awaitEl = el('race-await');
+  awaitEl.hidden = false;
+  const shownAt = performance.now();
+  const begin = () => {
+    if (!field.held) return;
+    field.held = false;
+    document.body.classList.remove('race-await');
+    awaitEl.hidden = true;
+    try {
+      window.focus();
+    } catch {
+      // the click itself focuses the frame
+    }
+    trackEvent('race_click', trackSlug(track.url), Math.round(performance.now() - shownAt));
+  };
+  awaitEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    begin();
+  });
+  addEventListener('keydown', (e) => {
+    if (field.held && ['Enter', 'Space', 'ArrowUp'].includes(e.code) && !document.body.classList.contains('is-paused')) begin();
+  });
+  // The count-in (main.ts runs the clock): the centre of the screen and the lights.
+  const count = el('race-count');
+  const lights = el('race-lights');
+  let slideTimer = 0;
+  field.onCountdown = (beat) => {
+    clearTimeout(slideTimer);
+    lights.dataset.lit = beat !== null && beat > 0 ? String(4 - beat) : '0';
+    // The controls step aside for the count and "Slide!", then the race has the screen.
+    document.body.classList.toggle('race-counting', beat !== null && beat >= 0);
+    if (beat === null) {
+      count.hidden = true;
+      return;
+    }
+    // Class off, reflow, class on: 3 to 2 keeps the same class, and an unchanged
+    // animation would not play again.
+    count.className = '';
+    void count.offsetWidth;
+    count.className = beat > 0 ? 'beat' : beat === 0 ? 'go' : 'nudge';
+    count.innerHTML =
+      beat > 0 ? String(beat) : beat === 0 ? 'Slide!' : '<span class="keys">Press &uarr; to drive</span><span class="touch">Drag on the left to drive</span>';
+    count.hidden = false;
+    if (beat === 0)
+      slideTimer = window.setTimeout(() => {
+        count.hidden = true;
+        document.body.classList.remove('race-counting');
+      }, 900);
+  };
 
   // --- Tuning panel: folded to a tab by default, ` toggles it -----------------
   const panel = el('race-panel');
@@ -233,6 +290,11 @@ async function boot(): Promise<void> {
   const fmt = (n: number) => `${Math.round(n)}m`;
   let liveMs = 0; // how far into the race: a restart past FORFEIT_MS counts as melting out
   let liveRank = 0; // where the player stood, for race_quit
+  watchRace(trackSlug(track.url), () =>
+    document.body.classList.contains('race-live') && !document.body.classList.contains('race-over')
+      ? { ms: liveMs, fields: { position: liveRank, field: fieldSize, icicles: rated ? points(ladder.rating) : null } }
+      : null
+  );
   const onVerdict = (v: MeltVerdict, ghosts: GhostStanding[], clock: RaceClock) => {
     liveMs = clock.elapsedMs;
     liveRank = v.rank;
@@ -535,6 +597,16 @@ async function boot(): Promise<void> {
     onFinish({ position: place, field: fieldSize, timeMs, dnf, order });
   };
   if (import.meta.env.DEV) (window as unknown as { __race: MeltRaceField }).__race = field; // dev seam: tune or trigger from the console
+  // The label goes under the controls box, which main.ts's init builds after this
+  // import resolves: dock it when the box appears.
+  const dock = () => {
+    const hint = document.querySelector('.controls-hint');
+    if (hint) hint.append(el('race-click'));
+    return !!hint;
+  };
+  const docking = new MutationObserver(() => dock() && docking.disconnect());
+  docking.observe(document.body, { childList: true, subtree: true });
   await import('../core/main');
+  if (dock()) docking.disconnect();
   if (fake) fakeFinish();
 }

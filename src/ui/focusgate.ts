@@ -17,9 +17,14 @@
 // numbers says how many players needed it.
 import { trackEvent } from '../net/analytics';
 
+// A keyboard player only: on touch the first tap on the joystick is the focus.
+const keyboardPlayer = () => matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+/** Can this player's keys reach the game right now? False exactly while the sign is up. */
+export const keysReachUs = (): boolean => !keyboardPlayer() || document.hasFocus();
+
 export function installFocusGate(): void {
-  // A keyboard player only: on touch the first tap on the joystick is the focus.
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  if (!keyboardPlayer()) return;
   const gate = document.createElement('div');
   gate.id = 'focus-gate';
   gate.hidden = true;
@@ -27,7 +32,8 @@ export function installFocusGate(): void {
   document.body.appendChild(gate);
   let counted = false;
   const update = () => {
-    const need = !document.hasFocus();
+    // The race page's start card is a click too, and says so: one sign, not two.
+    const need = !document.hasFocus() && !document.body.classList.contains('race-await');
     if (need && gate.hidden && !counted) {
       counted = true; // once a page: a player who alt-tabs ten times is one player
       trackEvent('focus_gate');

@@ -45,12 +45,18 @@ const pub = (p) => JSON.parse(readFileSync(`${ROOT}public/${p}`, 'utf8'));
 let passed = 0;
 const failures = [];
 
+// Async checks are collected and awaited before the server closes: counting them
+// as passed on the spot let their loads race server.close() (a flaky crash) and
+// turned a real failure into an unnamed unhandled rejection.
+const pending = [];
 function check(name, fn) {
+  const fail = (err) => failures.push(`${name}\n    ${err.message}`);
   try {
-    fn();
-    passed++;
+    const r = fn();
+    if (r && typeof r.then === 'function') pending.push(r.then(() => passed++, fail));
+    else passed++;
   } catch (err) {
-    failures.push(`${name}\n    ${err.message}`);
+    fail(err);
   }
 }
 
@@ -1638,6 +1644,7 @@ check('ghost codec round-trips to the same frame count', () => {
   }
 });
 
+await Promise.all(pending);
 await server.close();
 
 const total = passed + failures.length;
