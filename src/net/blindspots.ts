@@ -28,9 +28,9 @@ export function installErrorEvents(): void {
 const IDLE_MS = 10000;
 
 /**
- * grid_idle: a grid still standing after IDLE_MS, once per grid. Since the count-in
- * (main.ts) a race grid ends on its own in ~3s, so this now means held there: the
- * focus gate unclicked, or paused. Whether they DROVE is race_go without race_start.
+ * grid_idle: still on the start screen after IDLE_MS, once per visit to it. In a race
+ * that is the LOBBY (race.ts), since the grid itself counts down on its own: a lobby
+ * nobody pressed a key in. Whether they DROVE is race_go without race_start.
  * grid_left: the page went away on a grid, time_ms how long it sat there.
  * race_abandon: the page went away mid-race, time_ms how far in (a Home press, a
  * reload, a closed tab: none of them is a restart, so none sent race_quit).

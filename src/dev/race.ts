@@ -60,12 +60,16 @@ if (!params.get('track') || allowed !== asked || params.get('mode') !== 'surviva
   });
 }
 
-const el = (id: string) => document.getElementById(id)!;
-const clockText = (ms: number) => {
+// Declarations, hoisted: boot() is called above, and since the lobby it reaches both
+// before its first await (as consts they threw "before initialization").
+function el(id: string): HTMLElement {
+  return document.getElementById(id)!;
+}
+function clockText(ms: number): string {
   const m = Math.floor(ms / 60000);
   const s = (ms % 60000) / 1000;
   return `${m}:${s.toFixed(2).padStart(5, '0')}`;
-};
+}
 
 async function boot(): Promise<void> {
   setMode('survival');
@@ -103,19 +107,14 @@ async function boot(): Promise<void> {
   const starter = !params.has('p') && firstHere && ORDER.indexOf(track.url) < SHIPPED_TRACKS ? fetchStarterPack(track, packRate(ladderAtLoad)) : null;
   const skipSeedWait = starter !== null && ladderAtLoad.races === 0;
   const seed = adoptSeed().catch(() => false);
-  const adopted = skipSeedWait ? false : await Promise.race([seed, new Promise<boolean>((r) => window.setTimeout(() => r(false), 1500))]);
-  let ladder = adopted ? loadLadder() : ladderAtLoad;
+  let ladder = ladderAtLoad;
   const rated = !params.has('p');
   // DEV: ?finish= fakes the result (see fakeFinish below). Known up here because a
   // faked race must not reach the metrics.
   const fake = import.meta.env.DEV ? params.get('finish') : null;
-  // At the slower of their icicles and their measured pace (sim/racepace.ts).
-  const percentile = rated ? packPercentile(packRate(ladder)) : num('p', 0.65);
   const want = Math.round(num('field', RACE_FIELD - 1));
-  // NEVER HANG ON THE PACK. The loading screen stays up until main.ts paints, so
-  // anything this awaits is a way to sit on a spinner for good (Paul: a slow
-  // search did exactly that). A budget and a catch: a short grid, or a solo run,
-  // beats a game that never starts.
+  // NEVER HANG ON THE PACK. A budget and a catch: a short grid, or a solo run, beats
+  // a game that never starts. (It used to hold the loading screen; now the lobby.)
   const PACK_BUDGET_MS = 8000;
   const NEWCOMER_RACES = 3;
   const fetchPack = (at: number) =>
@@ -124,43 +123,75 @@ async function boot(): Promise<void> {
       fetchEntryField(track.url, track.version ?? 1, at, want, recentOpponents(), rated && ladder.races < NEWCOMER_RACES ? NEWCOMER_SLOW_SPREAD : undefined).catch(() => [] as FieldEntry[]),
       new Promise<FieldEntry[]>((r) => window.setTimeout(() => r([]), PACK_BUDGET_MS)),
     ]);
-  // The pack that ships with the game, for that first race; anything short of a full grid and it is searched for after all.
-  const shipped = starter ? await starter : [];
-  let entries = shipped.length >= want ? shipped.slice(0, want) : await fetchPack(percentile);
-  if (starter) trackEvent(shipped.length >= want ? 'starter_pack' : 'starter_pack_miss', trackSlug(track.url));
-  rememberOpponents(entries.map((e) => e.userId).filter(Boolean) as string[]);
-  let fieldSize = entries.length + 1;
+  // THE LOBBY (Paul, 2026-09-30): the game boots at once onto the empty track, and
+  // the seed and the pack are searched for BEHIND it, while the controls are read.
+  // They used to be awaited before main.ts was even imported: a spinner for up to
+  // 1.5s of seed plus the search (or the 127 kB shipped pack) on every page load.
+  const packReady = (async () => {
+    const adopted = skipSeedWait ? false : await Promise.race([seed, new Promise<boolean>((r) => window.setTimeout(() => r(false), 1500))]);
+    if (adopted) ladder = loadLadder();
+    // At the slower of their icicles and their measured pace (sim/racepace.ts).
+    const percentile = rated ? packPercentile(packRate(ladder)) : num('p', 0.65);
+    // The pack that ships with the game, for that first race; anything short of a full grid and it is searched for after all.
+    const shipped = starter ? await starter : [];
+    const pack = shipped.length >= want ? shipped.slice(0, want) : await fetchPack(percentile);
+    if (starter) trackEvent(shipped.length >= want ? 'starter_pack' : 'starter_pack_miss', trackSlug(track.url));
+    return pack;
+  })();
+  let entries: FieldEntry[] = [];
+  let fieldSize = 1;
   const grid = () => entries.map((e) => ({ name: e.name, progress: 0, finishedMs: null }));
   // Declared before its callbacks exist: onReset reads field.entries, and runs once at boot.
-  const field: MeltRaceField = { entries, rule, laps, meltOuts: rated ? packMeltOuts(ladder.rating, rankOf(ladder)) : 0 };
-  // CONTROLS, THEN A CLICK, THEN THE COUNT (Paul, 2026-09-30). A page's first grid
-  // shows the controls and waits for "Click to race": the count starts on the click
-  // (or Enter, Space, Up), which on a portal is also what gives the frame the keys.
-  // A restart goes straight to the count: that player knows the controls, and the
-  // go-again moment is no place for another click.
-  field.held = true;
-  document.body.classList.add('race-await');
-  const awaitEl = el('race-await');
-  awaitEl.hidden = false;
-  const shownAt = performance.now();
-  const begin = () => {
-    if (!field.held) return;
-    field.held = false;
-    document.body.classList.remove('race-await');
-    awaitEl.hidden = true;
+  const field: MeltRaceField = { entries, rule, laps, meltOuts: 0, lobby: true };
+  // The lobby's card, under the controls: "Press any key to find a race". Any key, a
+  // click or a tap; a click is also what gives a portal's frame the keys, so while
+  // the frame has none the card says click. Then "Finding racers..." until the pack
+  // is in, and the grid is seated with a restart (main.ts fills it a cube at a time).
+  // Restarts never come back here: that player knows the controls.
+  const lobbyEl = el('race-lobby');
+  const findEl = el('race-find');
+  document.body.classList.add('race-lobby');
+  const lobbyAt = performance.now();
+  const paintFind = () => {
+    if (findEl.classList.contains('finding')) return;
+    findEl.classList.toggle('need-click', !document.hasFocus());
+  };
+  addEventListener('focus', paintFind);
+  addEventListener('blur', paintFind);
+  paintFind();
+  let asked = false;
+  const findRace = () => {
+    if (asked) return;
+    asked = true;
     try {
       window.focus();
     } catch {
       // the click itself focuses the frame
     }
-    trackEvent('race_click', trackSlug(track.url), Math.round(performance.now() - shownAt));
+    findEl.classList.add('finding');
+    trackEvent('race_click', trackSlug(track.url), Math.round(performance.now() - lobbyAt));
+    const askedAt = performance.now();
+    void packReady.then((pack) => {
+      field.meltOuts = rated ? packMeltOuts(ladder.rating, rankOf(ladder)) : 0;
+      field.entries = pack;
+      field.lobby = false;
+      document.body.classList.remove('race-lobby');
+      lobbyEl.hidden = true;
+      // time_ms: how long "Finding racers..." was up (0 when the pack was already in).
+      trackEvent('race_grid', trackSlug(track.url), Math.round(performance.now() - askedAt));
+      field.restart?.();
+      paintPanel();
+    });
   };
-  awaitEl.addEventListener('pointerdown', (e) => {
+  lobbyEl.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    begin();
+    findRace();
   });
+  const NOT_A_START = new Set(['Escape', 'Tab', 'Backquote', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight']);
   addEventListener('keydown', (e) => {
-    if (field.held && ['Enter', 'Space', 'ArrowUp'].includes(e.code) && !document.body.classList.contains('is-paused')) begin();
+    if (!field.lobby || NOT_A_START.has(e.code) || e.ctrlKey || e.metaKey) return;
+    if (document.body.classList.contains('is-paused')) return;
+    findRace();
   });
   // The count-in (main.ts runs the clock): the centre of the screen and the lights.
   const count = el('race-count');
@@ -232,11 +263,13 @@ async function boot(): Promise<void> {
   bind('draft', 'draftScale');
   bind('draftm', 'draftM');
   panel.hidden = !import.meta.env.DEV; // tuning is for the developer
-  if (!entries.length) {
-    verdictEl.textContent = 'no ghosts came back for this track - check the leaderboard and the percentile';
-  } else {
-    fieldEl.textContent = entries.map((e, i) => `${i + 1}. ${e.name.padEnd(14).slice(0, 14)} ${(e.timeMs / 1000).toFixed(3)}s`).join('\n');
-    verdictEl.textContent = `${entries.length} ghost${entries.length === 1 ? '' : 's'} loaded - move to start`;
+  function paintPanel() {
+    if (!entries.length) {
+      verdictEl.textContent = 'no ghosts came back for this track - check the leaderboard and the percentile';
+    } else {
+      fieldEl.textContent = entries.map((e, i) => `${i + 1}. ${e.name.padEnd(14).slice(0, 14)} ${(e.timeMs / 1000).toFixed(3)}s`).join('\n');
+      verdictEl.textContent = `${entries.length} ghost${entries.length === 1 ? '' : 's'} loaded`;
+    }
   }
 
   // --- Running order, top right: the grid before the start, then every racer by
@@ -518,11 +551,11 @@ async function boot(): Promise<void> {
     intro.textContent = !isClimb(rankOf(ladder))
       ? 'Ranked race: icicles at stake'
       : ladder.races === 0
-        ? `Race ${field.entries.length} real players. Finish top 3!`
+        ? `Race ${field.entries.length || want} real players. Finish top 3!`
         : misses > 0
           ? `Attempt ${misses + 1}: finish top 3 to advance`
           : 'Finish top 3 to advance';
-    intro.hidden = !rated || !field.entries.length;
+    intro.hidden = !rated || (!field.entries.length && !field.lobby);
     // main.ts has already seated whatever pack the field holds; the page's own
     // per-pack pieces follow it. The next race is rated again either way.
     ladderMoved = false;
@@ -597,16 +630,20 @@ async function boot(): Promise<void> {
     onFinish({ position: place, field: fieldSize, timeMs, dnf, order });
   };
   if (import.meta.env.DEV) (window as unknown as { __race: MeltRaceField }).__race = field; // dev seam: tune or trigger from the console
-  // The label goes under the controls box, which main.ts's init builds after this
-  // import resolves: dock it when the box appears.
+  // The lobby's card goes under the controls box, which main.ts's init builds after
+  // this import resolves: dock it when the box appears.
   const dock = () => {
     const hint = document.querySelector('.controls-hint');
-    if (hint) hint.append(el('race-click'));
+    if (hint) hint.append(findEl);
     return !!hint;
   };
   const docking = new MutationObserver(() => dock() && docking.disconnect());
   docking.observe(document.body, { childList: true, subtree: true });
   await import('../core/main');
   if (dock()) docking.disconnect();
-  if (fake) fakeFinish();
+  // A faked finish needs its grid: straight through the lobby.
+  if (fake) {
+    findRace();
+    void packReady.then(() => window.setTimeout(fakeFinish, 0));
+  }
 }

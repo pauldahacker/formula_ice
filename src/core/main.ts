@@ -127,6 +127,7 @@ async function init() {
     { createFinishCam },
     { buildRaceRecording, roadFollower },
     { followTrackIndex },
+    { createLobbyCam },
   ] = await Promise.all([
     import('three'),
     import('../sim/player'),
@@ -158,6 +159,7 @@ async function init() {
     import('../render/finishcam'),
     import('../sim/racelap'),
     import('../sim/track'),
+    import('../render/lobbycam'),
   ]);
 
   // The start screen carries only the controls; timer, board and gauges appear
@@ -290,6 +292,14 @@ async function init() {
   const finishBanner = meltRace ? createFinishBanner(scene, mapSystem.builtTrack) : null;
   const finishCam = meltRace ? createFinishCam() : null;
   if (meltRace) meltRace.restart = () => restartRace();
+  // THE LOBBY (race.ts): the camera rides the empty track while the pack is found.
+  // Leaving it seats the pack with a restart, and the cubes then arrive on the grid
+  // one by one (ARRIVE_STEP_MS apart) before the count: a grid filling, not a set piece.
+  const lobbyCam = meltRace && trainer ? createLobbyCam(trainer.recording.frames) : null;
+  let inLobby = !!meltRace?.lobby;
+  const ARRIVE_STEP_MS = 200;
+  let arriveAt = -1; // when the first cube arrives, -1 when none are due
+  let arrived = 0;
   // How long after the gate chime the buzzer lands on a lap that missed the
   // best. Long enough to be heard as a second thing (the gate sample is 0.54s,
   // so this overlaps its tail), short enough to still belong to the crossing.
@@ -778,6 +788,13 @@ async function init() {
       r.goneAt = -1;
       r.tracker.reset();
       r.ghost.show(r.race.recording); // resets its trail, or it streaks from the finish to the grid
+    }
+    // Out of the lobby: the grid fills a cube at a time (the loop shows them).
+    if (inLobby && meltRace && !meltRace.lobby) {
+      inLobby = false;
+      for (const r of raceGhosts) r.ghost.hide();
+      arrived = 0;
+      arriveAt = performance.now() + 250;
     }
     meltRace?.onReset?.();
     applyRaceFlakes(); // after survival.reset() above laid its own
@@ -1655,11 +1672,16 @@ async function init() {
 
     const input = moveInput.forward !== 0 || moveInput.turn !== 0;
     let go = !meltRace && input;
+    if (arriveAt >= 0) {
+      const due = Math.min(raceGhosts.length, Math.floor((performance.now() - arriveAt) / ARRIVE_STEP_MS) + 1);
+      for (; arrived < due; arrived++) raceGhosts[arrived].ghost.show(raceGhosts[arrived].race.recording);
+      if (arrived >= raceGhosts.length) arriveAt = -1;
+    }
     if (meltRace && raceState === 'idle' && !raceFinished) {
       const now = performance.now();
-      // Paused, before "Click to race" (race.ts: field.held) or behind the focus gate:
-      // the count waits, the second on the grid does not, so the click starts it at once.
-      if (paused || meltRace.held || !keysReachUs()) {
+      // Paused, in the lobby, while the grid fills, or behind the focus gate: the count
+      // waits, the second on the grid does not, so a click on the gate starts it at once.
+      if (paused || meltRace.lobby || arriveAt >= 0 || !keysReachUs()) {
         countFrom = -1;
         showBeat(null);
       }
@@ -1668,7 +1690,8 @@ async function init() {
       else if (gridSince < 0) {
         if (timestamp !== undefined) gridSince = now;
       }
-      else if (countFrom < 0 && now - gridSince >= (firstGrid ? 1000 : 300)) countFrom = now;
+      // A beat on the full grid (the lobby's cubes have just arrived), less on a restart.
+      else if (countFrom < 0 && now - gridSince >= (firstGrid ? 500 : 300)) countFrom = now;
       if (countFrom >= 0) {
         const beat = Math.floor((now - countFrom) / COUNT_BEAT_MS);
         if (beat < 3) showBeat(3 - beat);
@@ -2435,7 +2458,10 @@ async function init() {
       // isSliding alone, the bar went orange on a wall scrape that cost nothing (Paul).
       document.body.classList.toggle('ice-drift', isDrifting(playerState));
     }
-    updateCamera(camera, player, delta, Math.hypot(playerState.vx, playerState.vz));
+    // An empty track in the lobby: no cube of yours on it yet, and the camera rides.
+    player.visible = !meltRace?.lobby;
+    if (meltRace?.lobby && lobbyCam) lobbyCam.update(camera, paused ? 0 : delta);
+    else updateCamera(camera, player, delta, Math.hypot(playerState.vx, playerState.vz));
     finishBanner?.update(!!meltRace && !!survival && survival.state.lap >= meltRace.laps - 1, camera);
     // The finish shot overrides the chase camera for the cool-down lap.
     if (finishCam?.active()) finishCam.update(camera, player, playerState.vx, playerState.vz, paused ? 0 : delta);

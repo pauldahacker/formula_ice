@@ -182,8 +182,8 @@ export type MeltRaceField = {
   onFinish?: (r: RaceResult) => void;
   /** Every frame: where each ghost's name tag goes on screen, and whether it shows. */
   onTags?: (tags: { name: string; x: number; y: number; on: boolean; dist: number }[]) => void;
-  /** The count-in (main.ts): waits while `held` ("Click to race"); beats 3, 2, 1, 0 at GO, -1 = nothing pressed since, null = clear. */
-  held?: boolean;
+  /** Lobby (race.ts): no pack, the camera rides, nothing counts; cleared + restart() seats the grid. Count-in beats: 3, 2, 1, 0 = GO, -1 = nothing pressed since, null = clear. */
+  lobby?: boolean;
   onCountdown?: (beat: number | null) => void;
   /** Every restart, from any source (R, the pause panel, the card's Race again): back to the grid. */
   onReset?: () => void;

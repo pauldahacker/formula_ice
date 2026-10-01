@@ -68,21 +68,31 @@
       body.race-live #race-lights i { background: #6cff9e; box-shadow: 0 0 16px rgba(108, 255, 158, 0.9), inset 0 0 0 2px rgba(0, 0, 0, 0.2); }
       @keyframes race-lights-away { to { opacity: 0; visibility: hidden; } }
       body.race-over #race-lights, body.is-paused #race-lights, body.photo-mode #race-lights { display: none; }
-      /* "Click to race": the whole screen is the button (a thumb aimed at a small one on
-         a phone lands on the joystick). Under the top bar (50) so home, pause and sound
-         still answer. The label is docked under the controls box by race.ts, and the box
-         wears the label's colours (Paul): one card, then the thing to do with it. */
-      #race-await { position: fixed; inset: 0; z-index: 45; cursor: pointer; }
-      #race-await[hidden], body.is-paused #race-await { display: none; }
+      /* THE LOBBY (race.ts): the empty track, the camera riding it, the goal and the
+         controls, and under them "Press any key to find a race". The whole screen is the
+         button (a thumb aimed at a small one on a phone lands on the joystick), under the
+         top bar (50) so home, pause and sound still answer. The controls box wears the
+         card's colours (Paul): one card, then the thing to do with it. */
+      #race-lobby { position: fixed; inset: 0; z-index: 45; cursor: pointer; }
+      #race-lobby[hidden], body.is-paused #race-lobby { display: none; }
       body.race-page .controls-hint { background: rgba(8, 16, 34, 0.7); border-color: rgba(111, 191, 216, 0.8); }
-      #race-click { position: absolute; left: 50%; top: calc(100% + 14px); transform: translateX(-50%); padding: 14px 30px;
-        font-family: 'Stalinist One', system-ui, sans-serif; font-size: clamp(16px, 2.6vh, 24px); color: #eaf2ff; white-space: nowrap;
+      #race-find { position: absolute; left: 50%; top: calc(100% + 14px); transform: translateX(-50%); padding: 14px 30px;
+        font-family: 'Stalinist One', system-ui, sans-serif; font-size: clamp(14px, 2.4vh, 22px); color: #eaf2ff; white-space: nowrap;
         background: rgba(8, 16, 34, 0.7); border: 2px solid rgba(111, 191, 216, 0.8); box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.4);
         text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
-      #race-click > span { animation: race-count-pulse 0.9s ease-in-out infinite alternate; }
-      body:not(.race-await) #race-click { display: none; }
-      #race-click .touch { display: none; }
-      @media (pointer: coarse) { #race-click .keys { display: none; } #race-click .touch { display: inline; } }
+      #race-find > span { animation: race-count-pulse 0.9s ease-in-out infinite alternate; }
+      body:not(.race-lobby) #race-find { display: none; }
+      #race-find > span { display: none; }
+      #race-find:not(.finding):not(.need-click) .keys, #race-find.need-click:not(.finding) .click, #race-find.finding .finding { display: inline; }
+      @media (pointer: coarse) {
+        #race-find:not(.finding) .keys, #race-find:not(.finding) .click { display: none !important; }
+        #race-find:not(.finding) .touch { display: inline; }
+      }
+      /* The lobby is the track, not the race: none of the race's HUD, no cube of yours. */
+      body.race-lobby :is(#race-side, #race-pos, #race-lights, #race-tags, .sv, .boost-bar, .minimap, .leaderboard, .speed) { display: none !important; }
+      /* The grid is the race: the controls were the lobby's. (The drift lesson that
+         reuses the box comes after the start, when .pre-race is gone.) */
+      body.race-page.pre-race:not(.race-lobby) .controls-hint { display: none !important; }
       /* One thing at a time: the count, then "Slide!", own the screen. */
       body.race-counting .controls-hint, body.race-counting #race-intro { display: none !important; }
       /* THE COUNT (main.ts drives it through field.onCountdown): 3, 2, 1, Slide!, big and
@@ -94,7 +104,8 @@
       #race-count.beat { font-size: clamp(72px, 16vh, 150px); animation: race-beat 0.65s ease-out forwards; }
       #race-count.go { font-size: clamp(48px, 11vh, 110px); color: #6cff9e; text-shadow: 0 0 22px rgba(108, 255, 158, 0.9), 4px 4px 0 rgba(4, 8, 40, 0.6);
         animation: race-slide 0.9s ease-out forwards; }
-      #race-count.nudge { font-size: clamp(18px, 3.4vh, 30px); max-width: calc(100vw - 32px); white-space: normal; animation: race-count-pulse 0.8s ease-in-out infinite alternate; }
+      /* Lower than the count: by the time it shows, the lap banner holds the middle. */
+      #race-count.nudge { top: 54%; font-size: clamp(18px, 3.4vh, 30px); max-width: calc(100vw - 32px); white-space: normal; animation: race-count-pulse 0.8s ease-in-out infinite alternate; }
       #race-count .touch { display: none; }
       @media (pointer: coarse) { #race-count .keys { display: none; } #race-count .touch { display: inline; } }
       @keyframes race-beat { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { opacity: 1; } to { transform: translate(-50%, -50%) scale(1); opacity: 0.85; } }
@@ -408,8 +419,8 @@
     <div id="race-intro" hidden></div>
     <div id="race-lights" aria-hidden="true"><i></i><i></i><i></i></div>
     <div id="race-count" hidden></div>
-    <div id="race-await" hidden></div>
-    <div id="race-click"><span class="keys">Click to race</span><span class="touch">Tap to race</span></div>
+    <div id="race-lobby"></div>
+    <div id="race-find"><span class="keys">Press any key to find a race</span><span class="click">Click to find a race</span><span class="touch">Tap to find a race</span><span class="finding">Finding racers...</span></div>
     <div id="race-pos" hidden>
       <div class="rb-nums"><span class="rb-rank" id="rp-rank">-</span><span class="rb-slash">/</span><span class="rb-total" id="rp-total">-</span></div>
     </div>

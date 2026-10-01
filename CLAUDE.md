@@ -178,16 +178,20 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   tells you to re-run the script; until then the game searches, as before.
 - **On a portal an unclicked iframe hears no keys** (`ui/focusgate.ts`): the game asks
   for the keyboard at load and, where the browser refuses, says "Click to play".
-- **Grand Prix counts itself in** (`main.ts`, `field.onCountdown`, Paul 2026-09-30):
-  a page's first grid shows the controls and waits for "Click to race" (`race.ts`,
-  `field.held`; logged as `race_click`, time_ms = ms on the grid), then 3, 2, 1,
-  Slide!, then the lap banner and lessons (`announceStart`, after "Slide!"). A
-  restart skips the click. Never counted while paused, hidden or behind the focus
-  gate; the start card stands in for "Click to play" on that grid, so `focus_gate`
-  no longer fires there: the dashboard's gate rows should read `race_click` (not done yet). Input held
-  through the lights launches on the frame of GO, the frame the pack leaves, so the
-  count costs no reaction time. `race_go` is the lights going out; `race_start` still
-  means the first input, so "started a race" in the metrics keeps its meaning.
+- **Grand Prix opens on a lobby, then counts itself in** (Paul 2026-09-30). The
+  page boots at once onto the EMPTY track with the camera riding the trainer's lap
+  (`render/lobbycam.ts`), the goal and the controls, and "Press any key to find a
+  race" (`field.lobby`, `race.ts`). The seed and the pack are searched for behind
+  it (they used to hold the loading screen). A key, click or tap seats the pack
+  with a restart; the cubes arrive one by one, then 3, 2, 1, Slide! (`main.ts`,
+  `field.onCountdown`), then the lap banner and lessons (`announceStart`). Restarts
+  skip the lobby; "Next track" is a page load, so it shows it again. The count never
+  runs while paused, hidden or behind the focus gate, which the lobby replaces on its
+  own screen. Input held through the lights launches on the frame the pack leaves.
+  Events: `ready` is now the LOBBY painted, `race_click` the key (time_ms = ms in the
+  lobby), `race_grid` the pack seated (time_ms = ms of "Finding racers..."), `race_go`
+  the lights out; `race_start` still means the first input. The dashboard still reads
+  `ready` as the grid and `focus_gate` for the gate rows: both need `race_click`/`race_grid`.
 - **The end screen's choice is tracked**: `race_again` (any restart from the finished
   card - button, R, pause panel), `race_next`, `race_menu`; whoever did none of them
   left. `grandprix.html` reads them as "What they did next". No migration: the events

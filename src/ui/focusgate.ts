@@ -32,8 +32,8 @@ export function installFocusGate(): void {
   document.body.appendChild(gate);
   let counted = false;
   const update = () => {
-    // The race page's start card is a click too, and says so: one sign, not two.
-    const need = !document.hasFocus() && !document.body.classList.contains('race-await');
+    // The race page's lobby asks for the click itself ("Click to find a race"): one sign, not two.
+    const need = !document.hasFocus() && !document.body.classList.contains('race-lobby');
     if (need && gate.hidden && !counted) {
       counted = true; // once a page: a player who alt-tabs ten times is one player
       trackEvent('focus_gate');
