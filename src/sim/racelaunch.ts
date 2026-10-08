@@ -37,14 +37,15 @@ export function openingSpeed(rec: GhostRecording, dt = PHYSICS_TIMESTEP): number
 }
 export const isRolling = (rec: GhostRecording): boolean => openingSpeed(rec) > 3;
 
-export function standingLap(rec: GhostRecording, dt = PHYSICS_TIMESTEP, accel = ACCELERATION): GhostRecording {
+/** `from`: the speed the cube already has (a lap joined to a faster one, racelap.ts); 0 is a standing start. */
+export function standingLap(rec: GhostRecording, dt = PHYSICS_TIMESTEP, accel = ACCELERATION, from = 0): GhostRecording {
   const f = rec.frames;
   if (f.length < 3) return rec;
   const seg = (i: number) => Math.hypot(f[i + 1].x - f[i].x, f[i + 1].z - f[i].z);
   const out: GhostFrame[] = [{ ...f[0] }];
   let i = 0; // the recorded segment the cube is on
   let into = 0; // metres into it
-  let v = 0;
+  let v = Math.max(0, from);
   while (i < f.length - 2) {
     v += accel * Math.max(0, 1 - v / MAX_SPEED) * dt; // player.ts: the push fades toward top speed
     if (v >= seg(i) / dt) break; // as fast as it was driven here: the recording takes over

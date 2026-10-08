@@ -21,7 +21,7 @@ import { decodeGhost } from './ghostcodec';
 import type { FieldEntry } from '../sim/meltrace';
 import type { TrackDef } from '../data/tracks';
 
-type Stored = { track: string; version: number; /** The pack rate it was drawn at (raceladder.ts packPercentile): who it is for. */ rate?: number; entries: { userId?: string; name: string; timeMs: number; recording: string; flying?: string }[] };
+type Stored = { track: string; version: number; /** The pack rate it was drawn at (raceladder.ts packPercentile): who it is for. */ rate?: number; entries: { userId?: string; name: string; timeMs: number; recording: string; flying?: string; rivals?: { timeMs: number; recording: string }[] }[] };
 
 const BUDGET_MS = 2500; // a static file that takes longer than the search it replaces has lost its point
 
@@ -40,7 +40,7 @@ export function fetchStarterPack(track: TrackDef, rate: number): Promise<FieldEn
       if (!pack || pack.track !== track.url || pack.version !== (track.version ?? 1)) return [];
       if (Math.abs((pack.rate ?? rate) - rate) > PACK_TOLERANCE) return []; // a veteran's second race is not a race-1 winner's
       return pack.entries
-        .map((e) => ({ userId: e.userId, name: e.name, timeMs: e.timeMs, recording: decodeGhost(e.recording), flying: e.flying ? decodeGhost(e.flying) : undefined }))
+        .map((e) => ({ userId: e.userId, name: e.name, timeMs: e.timeMs, recording: decodeGhost(e.recording), flying: e.flying ? decodeGhost(e.flying) : undefined, rivals: e.rivals?.map((r) => ({ timeMs: r.timeMs, recording: decodeGhost(r.recording) })) }))
         .filter((e) => e.recording.frames.length > 0);
     })
     .catch(() => [] as FieldEntry[]);

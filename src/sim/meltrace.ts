@@ -165,7 +165,7 @@ export function raceResult(
 // THE SEAM race.html uses to hand main.ts a field. Null in the shipped game, so
 // nothing below the seam runs for a player; set before main.ts is imported.
 /** `recording` starts from rest. `flying`: the lap as driven, when it was a rolling one given a launch (sim/racelaunch.ts) - laps two and three use it as it is. */
-export type FieldEntry = { userId?: string; name: string; timeMs: number; recording: GhostRecording; flying?: GhostRecording };
+export type FieldEntry = { userId?: string; name: string; timeMs: number; recording: GhostRecording; flying?: GhostRecording; /** Candidate flying laps for laps 2 and 3, by lap ms (sim/rival.ts): the leader of a shipped pack. */ rivals?: { timeMs: number; recording: GhostRecording }[] };
 export type RaceClock = { lap: number; laps: number; elapsedMs: number; /** the player's metres along the race */ progress: number };
 /** A ghost in the running order: metres along the race, and its time once its laps are run. */
 export type GhostStanding = { name: string; progress: number; finishedMs: number | null; melted?: boolean };

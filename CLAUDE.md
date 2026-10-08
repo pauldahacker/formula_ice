@@ -176,8 +176,20 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   one; a portal login still can, so the seed is adopted late, before the first
   finish). The pack is for ONE version of the first track: bump the track and a test
   tells you to re-run the script; until then the game searches, as before.
+- **The leader of a shipped pack is a RIVAL that answers the player's lap one**
+  (`sim/rival.ts`): it ships with candidate flying laps (`makepack.mjs --rivals`), real
+  laps quicker than its own, and half a second before its own line (`rivalStep`, where
+  every variant is still the same frame) `main.ts` swaps its recording for the candidate
+  nearest what the player's first lap predicts, a hair slower (`HAIR`). The candidate's
+  opening is re-timed from the speed the cube has at the line by the launch law
+  (`buildRaceRecording(..., matchSpeed)`), never played at a jump. Measured before it:
+  27 of 35 newcomers won race one, the median by 13s. `race_rival` records the pick.
 - **On a portal an unclicked iframe hears no keys** (`ui/focusgate.ts`): the game asks
-  for the keyboard at load and, where the browser refuses, says "Click to play".
+  for the keyboard at load and, where the browser refuses, says "Click to play". A LIVE
+  RACE PAUSES while the sign is up and resumes on the click (`keys-lost`/`keys-back`): a
+  Y8 newcomer lost the keys 2s after GO and the race ran on without them. Focus taken
+  by a frame inside our own page (Y8's SDK appends a hidden sign-in iframe) is blurred
+  back at once (`focus_stolen`).
 - **Grand Prix opens on a lobby, then counts itself in** (Paul 2026-09-30). The
   page boots at once onto the EMPTY track with the camera riding the trainer's lap
   (`render/lobbycam.ts`), the goal and the controls, and "Press any key to find a
@@ -188,10 +200,14 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   skip the lobby; "Next track" is a page load, so it shows it again. The count never
   runs while paused, hidden or behind the focus gate, which the lobby replaces on its
   own screen. Input held through the lights launches on the frame the pack leaves.
-  Events: `ready` is now the LOBBY painted, `race_click` the key (time_ms = ms in the
+  Events: `race_boot` is the race page's code running (time_ms = ms since the page
+  started; an `arrive` without it never finished downloading), `ready` is the LOBBY
+  painted, `race_click` the key (time_ms = ms in the
   lobby), `race_grid` the pack seated (time_ms = ms of "Finding racers..."), `race_go`
-  the lights out; `race_start` still means the first input. The dashboard still reads
-  `ready` as the grid and `focus_gate` for the gate rows: both need `race_click`/`race_grid`.
+  the lights out; `race_start` still means the first input. The dashboard's "first ten
+  seconds" counts `race_click` as the click and sets AUTOMATED LOADS apart (two or more
+  ten-second no-input visits within two minutes on one portal: Y8's crawler comes by
+  one a minute).
 - **The end screen's choice is tracked**: `race_again` (any restart from the finished
   card - button, R, pause panel), `race_next`, `race_menu`; whoever did none of them
   left. `grandprix.html` reads them as "What they did next". No migration: the events

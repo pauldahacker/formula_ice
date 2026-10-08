@@ -52,6 +52,7 @@ export function createGhostRecorder(): GhostRecorder {
 export type Ghost = {
   // Start replaying this recording (called at the start of each lap).
   show(recording: GhostRecording): void;
+  swap(recording: GhostRecording): void; // another recording, identical up to this step: trail and hint carry on (sim/rival.ts)
   hide(): void;
   // Move the ghost to the current lap position; alpha is the render
   // interpolation factor between physics steps, same as the player's.
@@ -66,7 +67,6 @@ export type Ghost = {
   // ghost isn't visible (so the tag hides with it).
   anchor(): THREE.Vector3 | null;
 };
-
 // Defaults to the blue "own best" apparition; pass a style for a second,
 // visually distinct ghost (e.g. the pink leaderboard rival).
 /** `opacity`: time trial's ghosts are a hint at 0.45; a race's rivals are cubes you are fighting, so they come in solid (main.ts). */
@@ -101,7 +101,6 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
   wrapper.add(body);
   wrapper.visible = false;
   scene.add(wrapper);
-
   // Melt trail, no shadow (a solid shadow under a translucent ghost reads
   // oddly). Its velocity is synthesized from the recorded frames.
   const trail = createCubeEffects(scene, {
@@ -131,6 +130,7 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
       ghostHint = 0;
       trail.reset();
     },
+    swap(rec: GhostRecording) { recording = rec; },
     hide() {
       recording = null;
       wrapper.visible = false;

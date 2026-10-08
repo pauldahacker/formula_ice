@@ -203,7 +203,12 @@
       /* --- Name tags: the game's .ghost-tag, smaller and see-through, faded by
          distance in race.ts so only the cube you are fighting carries one. */
       #race-tags { position: fixed; inset: 0; pointer-events: none; }
-      #race-tags .ghost-tag { font-size: 11px; padding: 1px 6px; background: rgba(0, 0, 0, 0.38); text-shadow: none; }
+      #race-tags .ghost-tag { font-size: 12px; padding: 1px 7px 1px 5px; background: rgba(0, 0, 0, 0.45); text-shadow: none; }
+      /* The cube's place, in front of its name (Paul: "displayed clearly"): white and bold
+         against the name in the cube's own colour, so "3 Guest-48897" reads as a place and a
+         name rather than one word. Empty on the grid, so it takes no room there. */
+      #race-tags .gt-pos { color: #fff; font-size: 14px; font-weight: 700; margin-right: 6px; }
+      #race-tags .gt-pos:empty { display: none; }
 
       /* --- Result: the pause panel's ground, the badge's diagonal at scale, the
          real leaderboard rows with the player's row climbing, the ice buttons. */

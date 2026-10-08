@@ -9,7 +9,12 @@ import type { RaceFields } from './analytics';
 // line. A handful per page load: one broken frame must not become a flood.
 const MAX_ERRORS = 3;
 
+// Once per page: the race page installs it before its own code runs (dev/race.ts),
+// main.ts again for the menu page - a second install would report every error twice.
+let installed = false;
 export function installErrorEvents(): void {
+  if (installed) return;
+  installed = true;
   const seen = new Set<string>();
   const report = (message: string, line?: number) => {
     const text = (message || 'unknown').slice(0, 64);

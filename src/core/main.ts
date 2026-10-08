@@ -40,6 +40,7 @@ import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
 import { goalLine } from '../ui/format';
 import { y8Break } from '../net/y8ads';
 import { meltRaceField, meltScale, meltScaleNow, isDrifting, createProgress, raceResult, RACE_COLORS } from '../sim/meltrace';
+import { projectLap1, rivalTargetMs, pickRival } from '../sim/rival';
 import type { FieldEntry } from '../sim/meltrace';
 import { createRaceBot } from '../sim/racebot';
 import { layoutRows, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
@@ -224,6 +225,7 @@ async function init() {
   // alone at Snowflake, measured) - right where the player decides to go again.
   // The cubes are kept and handed new recordings; only the laps are new.
   const ghostPool: Ghost[] = [];
+  let playerLap1Ms = 0; // the player's first lap of this race, once run (sim/rival.ts)
   function seatPack(entries: FieldEntry[]) {
     const slots = entries.map((_, i) => ({ lat: i % 2 ? 2.4 : -2.4, back: i * 3.5 }));
     for (let i = slots.length - 1; i > 0; i--) {
@@ -240,9 +242,11 @@ async function init() {
       const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 0.85 }));
       const race = buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying, mapData.start);
       g.show(race.recording);
+      // THE RIVAL (sim/rival.ts): one recording per candidate, all the same up to lap 2.
+      const variants = entry.rivals?.map((rv) => ({ ms: rv.timeMs, race: buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), rv.recording, mapData.start, true) }));
       // `pack`: this ghost's own melt (sim/packmelt.ts). `goneAt`: the step a melted
       // ghost leaves the track, a second after it stops.
-      return { entry, ghost: g, race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1 };
+      return { entry, ghost: g, race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1, variants, picked: !variants };
     });
   }
   let seatedEntries = meltRace?.entries ?? [];
@@ -654,6 +658,19 @@ async function init() {
   // rAF stops in a hidden tab, and coming back to a count that "ran" meanwhile would start the race at once.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && raceState === 'idle') stopCountdown();
+  });
+  // The keys went elsewhere mid-race (ui/focusgate.ts): pause for them, and resume when they
+  // are back. Only a pause THIS took, never one the player asked for.
+  let pausedForKeys = false;
+  document.addEventListener('keys-lost', () => {
+    if (raceState === 'running' && !raceFinished && !paused && !document.hidden) {
+      pausedForKeys = true;
+      togglePause(false);
+    }
+  });
+  document.addEventListener('keys-back', () => {
+    if (pausedForKeys && paused) togglePause(false);
+    pausedForKeys = false;
   });
   // Lap the goal callout was last shown for, so lap 1 and lap 2 each get one
   // (warm-up, then the stakes) and later laps get none.
@@ -1786,6 +1803,7 @@ async function init() {
           }
           if (survival && !survival.state.over && !botDriving) {
             const lapBefore = survival.state.lap;
+            if (meltRace && lapBefore === 0) playerLap1Ms = survival.state.elapsedMs; // the clock at the moment lap 1 is run: read once lap >= 1
             if (meltRace && raceLapDistance) {
               raceStep++;
               for (const r of raceGhosts) {
@@ -1796,6 +1814,22 @@ async function init() {
                     r.goneAt = -1;
                   }
                   continue;
+                }
+                // THE RIVAL ANSWERS THE PLAYER'S LAP ONE, at the step its own lap 2 begins
+                // (sim/rival.ts): the candidate nearest what the player's first lap predicts, a
+                // hair slower. Taken half a second before the line (rivalStep): up to there every
+                // variant is the same frame, from there each bends toward its own lap 2.
+                if (!r.picked && r.variants && raceStep >= r.race.rivalStep) {
+                  r.picked = true;
+                  const lap1 = survival.state.lap >= 1 ? playerLap1Ms : null;
+                  const target = rivalTargetMs(projectLap1(survival.state.elapsedMs, survival.state.metres / Math.max(1, raceLapMetres), lap1));
+                  const k = pickRival(r.variants.map((v) => v.ms), target);
+                  if (k >= 0 && r.variants[k].race.finishMs < r.race.finishMs) {
+                    r.race = r.variants[k].race;
+                    r.ghost.swap(r.race.recording);
+                  }
+                  // race_rival: time_ms the lap the player's lap 1 predicted, position which candidate was picked (1 = fastest).
+                  trackEvent('race_rival', trackSlug(MAP_URL), Math.round(target), { position: k + 1, field: r.variants.length, icicles: null });
                 }
                 // Past the line it drives a cool-down lap (sim/racelap.ts), then is gone.
                 const frames = r.race.recording.frames;

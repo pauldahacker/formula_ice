@@ -16,7 +16,7 @@ import { playClimb } from '../ui/survivalclimb';
 import { goHome } from '../ui/topbar';
 import { y8Break, y8Due, y8NoteRace, MIN_RACES } from '../net/y8ads';
 import { trackEvent } from '../net/analytics';
-import { watchRace } from '../net/blindspots';
+import { watchRace, installErrorEvents } from '../net/blindspots';
 import { trackSlug } from '../net/rest';
 import { points } from '../sim/raceladder';
 import { displayName } from '../data/tracks';
@@ -29,6 +29,11 @@ import { fetchStarterPack, SHIPPED_TRACKS } from '../net/starterpack';
 import { packRate } from '../sim/racepace';
 import { submitStanding, adoptSeed } from '../net/gpboard';
 
+// FIRST, before any of this page's code can throw: main.ts installs the same reporter,
+// but main.ts is imported at the end of boot(), so a crash up here was invisible - on
+// Y8, 2026-10-05, two of four newcomers reached this page (arrive) and nothing after,
+// and the events could not say whether the code crashed or was still downloading.
+installErrorEvents();
 const params = new URLSearchParams(location.search);
 const num = (k: string, d: number) => {
   const v = Number(params.get(k));
@@ -72,6 +77,9 @@ function clockText(ms: number): string {
 }
 
 async function boot(): Promise<void> {
+  // race_boot: this page's code is running; time_ms is how long the download took. An
+  // `arrive` with no race_boot is a page whose chunks never finished loading.
+  trackEvent('race_boot', trackSlug(params.get('track') ?? ''), Math.round(performance.now()));
   setMode('survival');
   const track = TRACKS.find((t) => t.url === params.get('track')) ?? TRACKS[0];
   // The melt eases in with the ranks (meltrace.ts ruleForRank); ?lead= and friends
@@ -277,7 +285,7 @@ async function boot(): Promise<void> {
   // racer's laps are run. The lap and the race clock are its footer.
   const standings = el('race-standings');
   const paintStandings = (ghosts: GhostStanding[], you: { progress: number; finishedMs: number | null }) => {
-    const all = [...ghosts.map((g) => ({ ...g, you: false })), { name: 'you', ...you, melted: false, you: true }];
+    const all = [...ghosts.map((g, idx) => ({ ...g, you: false, idx })), { name: 'you', ...you, melted: false, you: true, idx: -1 }];
     // Finished (by time), then still racing (by distance), then melted (by how far they got).
     const band = (r: { finishedMs: number | null; melted?: boolean }) => (r.finishedMs !== null ? 0 : r.melted ? 2 : 1);
     all.sort((a, b) => band(a) - band(b) || (band(a) === 0 ? a.finishedMs! - b.finishedMs! : b.progress - a.progress));
@@ -297,6 +305,13 @@ async function boot(): Promise<void> {
       .join('');
     // The leader wears it, rather than saying it (race.html .tov-row.race-leader).
     if (started) standings.querySelector('.tov-row')?.classList.add('race-leader');
+    // EACH CUBE'S PLACE ON ITS NAME TAG (Paul, 2026-10-07): the board top-right is a list
+    // to read; the tag over the cube beside you is where the eye already is. Blank on the
+    // grid, where the order is the slots, not a race.
+    all.forEach((r, i) => {
+      const tag = r.idx >= 0 ? tagEls[r.idx] : undefined;
+      if (tag) (tag.firstElementChild as HTMLElement).textContent = started ? `${i + 1}` : '';
+    });
   };
   el('rl-laps').textContent = String(laps);
 
@@ -362,7 +377,12 @@ async function boot(): Promise<void> {
       const d = document.createElement('div');
       d.className = 'ghost-tag hidden';
       d.style.color = `#${RACE_COLORS[i % RACE_COLORS.length].toString(16).padStart(6, '0')}`;
-      d.textContent = e.name;
+      // The place (paintStandings fills it), then the name: textContent, as a name is the player's own text.
+      const pos = document.createElement('b');
+      pos.className = 'gt-pos';
+      const name = document.createElement('span');
+      name.textContent = e.name;
+      d.append(pos, name);
       return tagsEl.appendChild(d);
     });
   };

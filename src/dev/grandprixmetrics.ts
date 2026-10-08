@@ -113,13 +113,15 @@ function glance(races: Race[], visits: Row[] | null): string {
 // back (one line: dropsFirstVisit).
 const MENU_OPENED_A_TRACK = 0.886;
 function firstSeconds(rows: Row[]): string {
-  type Visit = { portal: string; device: string; at: string; dropped: boolean; gate: boolean; clicked: boolean; started: boolean; dropAt?: number; gridAt?: number; shipped: boolean };
+  type Visit = { portal: string; device: string; at: string; dropped: boolean; gate: boolean; clicked: boolean; started: boolean; dropAt?: number; gridAt?: number; shipped: boolean; lastAt: number };
   const visits = new Map<string, Visit>();
   for (const r of rows) {
     const id = String(r.session_id);
-    const v = visits.get(id) ?? { portal: portalOfHost(r.host), device: String(r.device ?? 'unknown'), at: String(r.created_at), dropped: false, gate: false, clicked: false, started: false, shipped: false };
+    const v = visits.get(id) ?? { portal: portalOfHost(r.host), device: String(r.device ?? 'unknown'), at: String(r.created_at), dropped: false, gate: false, clicked: false, started: false, shipped: false, lastAt: 0 };
     const t = new Date(String(r.created_at)).getTime();
+    v.lastAt = Math.max(v.lastAt, t);
     if (r.event === 'first_visit_drop') [v.dropped, v.dropAt] = [true, t];
+    if (r.event === 'race_click') v.clicked = true; // the lobby's own click (2026-09-30): the gate's successor for the first one
     if (r.event === 'ready' && v.dropAt !== undefined && v.gridAt === undefined) v.gridAt = t; // the first grid after the drop
     if (r.event === 'starter_pack') v.shipped = true;
     if (r.event === 'focus_gate') v.gate = true;
@@ -127,8 +129,16 @@ function firstSeconds(rows: Row[]): string {
     if (r.event === 'race_start') v.started = true;
     visits.set(id, v);
   }
-  const dropped = [...visits.values()].filter((v) => v.dropped && filter.has(v.portal));
-  if (!dropped.length) return '';
+  // AUTOMATED LOADS: a crawler or a portal's own preview opens the page, sits on the lobby
+  // for about ten seconds pressing nothing, and goes - and comes back a minute later as a
+  // new guest. Y8, 2026-10-05: four such visits at 06:48, 06:49, 06:50 and 06:51, all 11s
+  // to the second. A human who looks and leaves exists too, so one alone is kept; two or
+  // more of the same shape within two minutes on one portal are counted apart.
+  const all = [...visits.values()].filter((v) => v.dropped && filter.has(v.portal));
+  const shape = (v: Visit) => v.gridAt !== undefined && !v.clicked && !v.started && v.lastAt - v.dropAt! <= 13_000;
+  const auto = new Set(all.filter((v) => shape(v) && all.some((o) => o !== v && o.portal === v.portal && shape(o) && Math.abs(new Date(o.at).getTime() - new Date(v.at).getTime()) <= 120_000)));
+  const dropped = all.filter((v) => !auto.has(v));
+  if (!all.length) return '';
   // A portal's build asks for the keyboard from its first focus_gate on; before that it never did.
   const live = new Map<string, string>();
   for (const v of [...visits.values()].sort((a, b) => (a.at < b.at ? -1 : 1))) if (v.gate && !live.has(v.portal)) live.set(v.portal, v.at);
@@ -159,6 +169,7 @@ function firstSeconds(rows: Row[]): string {
         line('keyboard, new build: the browser gave us the keys', keys.filter((v) => asks(v) && !v.gate)),
         line('keyboard, new build: "Click to play" shown', shown, true),
         line('touch: a tap is the click', dropped.filter((v) => v.device === 'touch')),
+        line('automated loads (left out of everything above)', [...auto]),
       ])
   );
 }
@@ -291,7 +302,7 @@ async function render(since: string): Promise<string[]> {
   const from = parisMidnightParam(since);
   // The two heavy reads go one after the other (the statement timeout is 8s and they slow each other); the ladder is cheap.
   const events = await allRows('v_events_clean', `&event=in.(race_finish,race_quit,${CHOICES.join(',')})&created_at=gte.${from}&order=created_at.asc`, 'user_id,session_id,event,track_slug,time_ms,race_position,race_field,race_icicles,host,device,created_at');
-  const landing = await allRows('v_events_clean', `&or=(event.in.(first_visit_drop,focus_gate,focus_gate_click,starter_pack),and(event.in.(race_start,ready),mode.eq.grandprix))&created_at=gte.${from}&order=created_at.asc`, 'session_id,event,host,device,created_at');
+  const landing = await allRows('v_events_clean', `&or=(event.in.(first_visit_drop,focus_gate,focus_gate_click,starter_pack,race_click),and(event.in.(race_start,ready),mode.eq.grandprix))&created_at=gte.${from}&order=created_at.asc`, 'session_id,event,host,device,created_at');
   const visits = await allRows('v_visits', `&gp_races=gt.0&started_at=gte.${from}&order=started_at.asc`, 'source,mode,active_ms,gp_ms,gp_finishes');
   const [earned, ...seeded] = await Promise.all([
     view('gp_ladder', '&seeded=eq.false&order=icicles.desc&limit=1000'),

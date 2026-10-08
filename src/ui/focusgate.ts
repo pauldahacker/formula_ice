@@ -32,12 +32,32 @@ export function installFocusGate(): void {
   document.body.appendChild(gate);
   let counted = false;
   const update = () => {
+    // FOCUS TAKEN BY A FRAME INSIDE OUR OWN PAGE (Y8's SDK appends a hidden sign-in
+    // iframe to the body a few seconds after each page load, vite.config.ts): keys then
+    // go to that frame and hasFocus() still says yes, so no sign would show and the cube
+    // would just stop answering. It is our element, so it can be blurred: the keys come
+    // straight back, and nobody sees anything.
+    const active = document.activeElement;
+    if (active instanceof HTMLIFrameElement) {
+      active.blur();
+      try {
+        window.focus();
+      } catch {
+        // then the gate below says so, as for any other loss
+      }
+      trackEvent('focus_stolen');
+    }
     // The race page's lobby asks for the click itself ("Click to find a race"): one sign, not two.
     const need = !document.hasFocus() && !document.body.classList.contains('race-lobby');
     if (need && gate.hidden && !counted) {
       counted = true; // once a page: a player who alt-tabs ten times is one player
       trackEvent('focus_gate');
     }
+    // THE RACE WAITS FOR THE KEYS (Paul, 2026-10-05). A newcomer on Y8 lost the keyboard two
+    // seconds after GO and the race ran on without them: the cube coasted into a wall while
+    // "Click to play" sat over it. main.ts pauses a live race on keys-lost and resumes it on
+    // keys-back, so a stolen focus costs a click and nothing else.
+    if (need !== !gate.hidden) document.dispatchEvent(new CustomEvent(need ? 'keys-lost' : 'keys-back'));
     gate.hidden = !need;
   };
   gate.addEventListener('pointerdown', () => {

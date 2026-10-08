@@ -1335,6 +1335,16 @@ for (let i = 0; i < 2; i++) {
     const pack = pub(`packs/${slug}-newcomer.json`);
     eq([pack.track, pack.version], [track.url, track.version ?? 1], `made for the track, at its current version (else: node scripts/makepack.mjs ${i} ${pack.rate})`);
     eq(pack.entries.length, ladderMod.RACE_FIELD - 1, 'a full grid of five');
+    const rivals = pack.entries[0].rivals ?? [];
+    eq(rivals.length >= 4, true, `the leader ships its candidate laps (${rivals.length}; else: node scripts/makepack.mjs ${i} ${pack.rate} --rivals ...)`);
+    const leaderFlying = pack.entries[0].flying ? decodeGhost(pack.entries[0].flying).frames.length / 120 : null;
+    for (const rv of rivals) {
+      const rec = decodeGhost(rv.recording);
+      near(rec.frames.length / 120, rv.timeMs / 1000, 0.1, `candidate ${rv.name}: the lap it says`);
+      eq(isRolling(rec), true, `candidate ${rv.name}: a flying lap`);
+    }
+    for (let k = 1; k < rivals.length; k++) eq(rivals[k].timeMs > rivals[k - 1].timeMs, true, 'fastest first');
+    if (leaderFlying !== null) eq(rivals.at(-1).timeMs / 1000 < leaderFlying, true, 'every candidate is quicker than the leader\'s own lap: the swap can only make a race of it');
     for (const e of pack.entries) {
       const rec = decodeGhost(e.recording);
       near(rec.frames.length / 120, e.timeMs / 1000, 1.5, `${e.name}: the recording is the lap it says it is`);
@@ -1350,6 +1360,39 @@ for (let i = 0; i < 2; i++) {
     }
   });
 }
+
+// THE RIVAL (Paul, 2026-10-07; sim/rival.ts): the leader's lap 2 answers the player's lap 1,
+// joined at the line by the physics, never by a jump.
+check('a rival candidate joins the leader at the speed it has, and the variants agree up to lap 2', async () => {
+  const { projectLap1, rivalTargetMs, pickRival, HAIR, FLYING_OVER_FIRST } = await load('/src/sim/rival.ts');
+  near(rivalTargetMs(18000), 18000 * FLYING_OVER_FIRST * HAIR, 1e-9, 'an 18s first lap predicts a 16.2s flying lap; the rival gets 2% more');
+  eq(projectLap1(9000, 0.5, null), 18000, 'half a lap in 9s predicts 18s');
+  eq(projectLap1(2000, 0.05, null), 10000, 'under a fifth of a lap the estimate reads a fifth: never a 40s prediction from a slow start');
+  eq(projectLap1(9000, 0.5, 17500), 17500, 'once the lap is run, that is the number');
+  eq(pickRival([15500, 16500, 17500, 18500], 16600), 1, 'nearest');
+  eq(pickRival([15500, 16500, 17500, 18500], 17000), 2, 'a tie goes to the slower lap');
+  eq(pickRival([], 17000), -1, 'no candidates');
+  // A standing lap followed by a faster flying lap: the join accelerates by the law, no faster.
+  const dt = 1 / 120;
+  // A candidate begins where the lap ends (a flying lap starts at the line), one step on.
+  const line = (speed, n, z0 = 0) => Array.from({ length: n }, (_, i) => ({ x: 0, y: 0, z: z0 - i * speed * dt, heading: 0 }));
+  const standing = { frames: line(30, 600) };
+  const endZ = standing.frames[599].z;
+  const fast = { frames: line(45, 400, endZ - 45 * dt) };
+  const a = buildRaceRecording(standing, 3, dt, undefined, undefined, fast, undefined, true);
+  const b = buildRaceRecording(standing, 3, dt, undefined, undefined, { frames: line(36, 450, endZ - 36 * dt) }, undefined, true);
+  eq([a.secondLap, a.rivalStep], [600, 540], 'lap 2 begins where lap 1 ends; the switch is half a second before it');
+  for (let i = 0; i < a.rivalStep; i++) eq(a.recording.frames[i].z, b.recording.frames[i].z, `frame ${i}: the same frame whichever candidate follows, up to the switch`);
+  // Over six frames, as an eye sees it (the launch test measures the same way): the handover
+  // inside the re-timed opening is one frame at most half a step out, which is not a speed.
+  const sp6 = (r, i) => Math.abs(r.recording.frames[i].z - r.recording.frames[i - 6].z) * 20;
+  let worst = 0;
+  for (let i = a.secondLap - 60; i < a.secondLap + 240; i += 6) worst = Math.max(worst, sp6(a, i) - sp6(a, i - 6));
+  // 35 * (1 - 30/80) = 22 m/s^2 at 30 m/s: 1.1 m/s over six frames. A jump to the lap's 45 would read as 15.
+  eq(worst < 2.5, true, `through the join the speed never rises faster than the physics allows (worst ${worst.toFixed(2)} m/s per six frames)`);
+  eq(sp6(a, a.secondLap + 300) > 44, true, 'and it reaches the faster lap\'s speed');
+  eq(a.finishStep < b.finishStep, true, `the faster candidate finishes sooner (${a.finishStep} against ${b.finishStep} steps)`);
+});
 
 // THE CLIMB AND THE RANKED ZONE (Paul, 2026-09-21; sim/racepace.ts has the argument).
 check('the climb: top three advances, anything else is the same pack again, and nothing is lost', () => {

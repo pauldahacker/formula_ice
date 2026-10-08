@@ -11,6 +11,7 @@
 import type { GhostFrame, GhostRecording } from '../render/ghost';
 import { PHYSICS_TIMESTEP, PLAYER_SIZE } from '../core/constants';
 import { GRID_BLEND, gridStart, slotFromSpawn, smooth } from './racegrid';
+import { standingLap } from './racelaunch';
 import type { GridSlot } from './racegrid';
 
 export { gridStart, slotFromSpawn };
@@ -113,6 +114,10 @@ export type RaceRecording = {
   finishStep: number;
   /** finishStep x step, in ms: this ghost's race time. */
   finishMs: number;
+  /** The playback step at which lap 2's frames begin. */
+  secondLap: number;
+  /** The last step at which every variant of this recording is still the same frame: the seam blend bends the half second BEFORE the line toward what follows it, so a rival switches here, not at the line (sim/rival.ts). */
+  rivalStep: number;
 };
 
 // BACK ON THE ROAD. A grid slot and a seam both move a frame sideways or along
@@ -131,7 +136,7 @@ export function roadFollower(track: BuiltTrack): GroundAt {
 }
 
 /** `flown`: the flying lap to use, when the standing one was made from it (racelaunch.ts); else it is derived. `spawn`: where the player starts - slots are measured from there (racegrid.ts). */
-export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording, spawn?: { x: number; z: number }): RaceRecording {
+export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording, spawn?: { x: number; z: number }, matchSpeed = false): RaceRecording {
   const copy = (r: GhostRecording) => r.frames.map((f) => ({ ...f }));
   let frames = copy(standing);
   const flying = flown ?? flyingLap(standing, dt);
@@ -139,7 +144,19 @@ export function buildRaceRecording(standing: GhostRecording, laps: number, dt = 
   let raced = frames.length;
   for (let lap = 1; lap <= laps; lap++) {
     if (lap === laps) raced = frames.length; // what follows is the cool-down
-    const next = copy(flying);
+    // A FASTER LAP IS ENTERED AT THE SPEED THE CUBE HAS (Paul, 2026-10-07: "careful with
+    // the continuity between different laps"). A rival's chosen flying lap can be a
+    // second a lap quicker than the lap it follows, and crosses the line that much
+    // faster; played as recorded from the seam it would jump to that speed in a frame.
+    // Its opening is re-timed from the speed the cube actually has at the line, by the
+    // physics' own law (racelaunch.ts), so it speeds up as a cube can. ONLY for a rival's
+    // candidate (`matchSpeed`): a lap joined to its own flying lap is what every ghost has
+    // always been, and its line speeds differ by a few m/s that the blend has always
+    // covered - re-timing those moved every finish by a second and broke the tests that
+    // pin them. Slowing down is braking, which the blend covers.
+    const exit = Math.hypot(frames[frames.length - 1].x - frames[frames.length - 2].x, frames[frames.length - 1].z - frames[frames.length - 2].z) / dt;
+    const entry = Math.hypot(flying.frames[1].x - flying.frames[0].x, flying.frames[1].z - flying.frames[0].z) / dt;
+    const next = matchSpeed && entry > exit + 0.5 ? copy(standingLap(flying, dt, undefined, exit)) : copy(flying);
     joinSeam(frames, next);
     seams.push(frames.length);
     for (const f of next) frames.push(f);
@@ -157,5 +174,5 @@ export function buildRaceRecording(standing: GhostRecording, laps: number, dt = 
     });
   }
   const finishStep = raced + (frames.length - before); // a grid slot's wait comes first, and counts
-  return { recording: { frames }, finishStep, finishMs: finishStep * dt * 1000 };
+  return { recording: { frames }, finishStep, finishMs: finishStep * dt * 1000, secondLap: seams[0] + (frames.length - before), rivalStep: seams[0] + (frames.length - before) - SEAM_FRAMES };
 }
