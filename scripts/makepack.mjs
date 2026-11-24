@@ -5,8 +5,9 @@
 // what came back. Run from the repo root, once per shipped track:
 //     node scripts/makepack.mjs            # the first track, at a newcomer's rate
 //     node scripts/makepack.mjs 1 0.3      # the second, at a first-race winner's (200 + 80, less the ease)
-//     node scripts/makepack.mjs 0 --rivals 15.5,16.5,17.5,18.5,19.7   # ...and the leader's candidate laps (sim/rival.ts)
-// --rivals: one real flying lap near each lap time, for the leader to continue with after lap 1.
+//     node scripts/makepack.mjs 0 --leader 14.5 --rivals 12.5,13.5,...   # the leader a fast lap, and its candidate laps (sim/rival.ts)
+// --leader: the leader's own lap 1 is a real lap near this time (fast: a good player has company from the lights).
+// --rivals: one real flying lap near each lap time, slower and faster, for the leader to continue with after lap 1.
 // Re-run it if that track's `version` changes (the game ignores a pack made for another
 // version and searches as before), or to refresh the names.
 import { writeFileSync } from 'node:fs';
@@ -30,13 +31,24 @@ const { packRate } = await load('/src/sim/racepace.ts');
 const argv = process.argv.slice(2);
 const flagAt = argv.indexOf('--rivals');
 const rivalsArg = argv.find((a) => a.startsWith('--rivals='))?.slice(9) ?? (flagAt >= 0 ? argv[flagAt + 1] : null);
-const args = argv.filter((a, i) => !a.startsWith('--') && (flagAt < 0 || i !== flagAt + 1));
+const leaderAt = argv.indexOf('--leader');
+const leaderArg = argv.find((a) => a.startsWith('--leader='))?.slice(9) ?? (leaderAt >= 0 ? argv[leaderAt + 1] : null);
+const args = argv.filter((a, i) => !a.startsWith('--') && (flagAt < 0 || i !== flagAt + 1) && (leaderAt < 0 || i !== leaderAt + 1));
 if (args[1] !== undefined && !Number.isFinite(Number(args[1]))) throw new Error(`rate is not a number: ${args[1]}`);
 const track = TRACKS[Number(args[0] ?? 0)];
 const rate = args[1] !== undefined ? Number(args[1]) : packRate(freshLadder());
 const at = packPercentile(rate);
 const entries = await fetchEntryField(track.url, track.version ?? 1, at, 5, [], NEWCOMER_SLOW_SPREAD);
 console.log('percentile', at, 'entries', entries.map((e) => `${e.name} ${(e.timeMs / 1000).toFixed(2)}s${e.flying ? ' (converted)' : ''} frames ${e.recording.frames.length}`));
+// THE LEADER: a real lap near the asked time replaces the drawn leader, so a good player
+// has somebody beside them from the lights (the drawn pack's leader is a slow lap).
+if (leaderArg && entries.length === 5) {
+  const times = await fetchTimeDistribution(track.url, track.version ?? 1);
+  const want = Number(leaderArg);
+  const p = Math.max(0, Math.min(1, times.findIndex((t) => t >= want * 1000) / times.length));
+  const [lead] = await fetchEntryField(track.url, track.version ?? 1, p, 1, entries.map((e) => e.userId).filter(Boolean), 0.03);
+  if (lead) { entries[0] = lead; console.log(`leader near ${want}s: ${lead.name}, lap 1 ${(lead.timeMs / 1000).toFixed(2)}s`); } else console.log(`no lap near ${want}s for the leader`);
+}
 // THE RIVAL'S CANDIDATES: for each asked lap time, the board's nearest lap, as a FLYING lap
 // (a rolling recording already is one; a standing one is converted as the game does).
 let rivals;
@@ -57,10 +69,9 @@ if (rivalsArg && entries.length === 5) {
     rivals.push({ timeMs: Math.round((flying.frames.length / 120) * 1000), name: e.name, recording: encodeGhost(flying).b64 });
     console.log(`rival near ${want}s: ${e.name}, flying lap ${(flying.frames.length / 120).toFixed(2)}s`);
   }
-  // Only laps quicker than the leader's own flying lap: a slower one could never make a race of it.
+  // Both sides of the leader's own pace: faster for a strong player, slower for one it must let catch up.
   const own = (entries[0].flying ?? flyingLap(entries[0].recording)).frames.length / 120;
   console.log(`leader ${entries[0].name}: lap 1 ${(entries[0].timeMs / 1000).toFixed(2)}s, own flying lap ${own.toFixed(2)}s`);
-  rivals = rivals.filter((r) => r.timeMs / 1000 < own - 0.2);
   rivals.sort((a, b) => a.timeMs - b.timeMs);
 }
 if (entries.length === 5) {

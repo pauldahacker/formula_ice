@@ -1344,10 +1344,17 @@ for (let i = 0; i < 2; i++) {
       eq(isRolling(rec), true, `candidate ${rv.name}: a flying lap`);
     }
     for (let k = 1; k < rivals.length; k++) eq(rivals[k].timeMs > rivals[k - 1].timeMs, true, 'fastest first');
-    if (leaderFlying !== null) eq(rivals.at(-1).timeMs / 1000 < leaderFlying, true, 'every candidate is quicker than the leader\'s own lap: the swap can only make a race of it');
+    if (leaderFlying !== null) eq(rivals[0].timeMs / 1000 < leaderFlying && rivals.at(-1).timeMs / 1000 > leaderFlying, true, `candidates on both sides of the leader's own lap (${leaderFlying.toFixed(1)}s): it can keep going or ease off`);
+    // The slowest candidate must reach what a 36s first lap asks for (sim/rival.ts: the slow quarter of
+    // newcomers), the leader's lap 1 on the race clock being roughly its board time plus the launch.
+    const { rivalLapTargetMs } = await load('/src/sim/rival.ts');
+    const slowAsk = rivalLapTargetMs(36100, pack.entries[0].timeMs + 1500, 3, track.medals.bronze);
+    eq(rivals.at(-1).timeMs >= slowAsk - 1500, true, `the slowest candidate (${(rivals.at(-1).timeMs / 1000).toFixed(1)}s) answers a 36s first lap (asks ${(slowAsk / 1000).toFixed(1)}s): else the slowest newcomers race alone`);
+    eq(pack.entries[0].timeMs / 1000 < (i === 0 ? 16 : 15.5), true, `the leader's lap 1 is a fast lap (${(pack.entries[0].timeMs / 1000).toFixed(1)}s): company from the lights for a good player`);
     for (const e of pack.entries) {
       const rec = decodeGhost(e.recording);
-      near(rec.frames.length / 120, e.timeMs / 1000, 1.5, `${e.name}: the recording is the lap it says it is`);
+      // A converted rolling lap carries its launch, and a fast lap's launch is the longest (1.6s at 13.7s).
+      near(rec.frames.length / 120, e.timeMs / 1000, 2.0, `${e.name}: the recording is the lap it says it is`);
       eq(isRolling(rec), false, `${e.name}: from a standing start`);
     }
     // Who it is for: the first track's pack meets a newcomer; the second's a player who has just won race one.
@@ -1355,8 +1362,9 @@ for (let i = 0; i < 2; i++) {
     eq(Math.abs(pack.rate - arrives) <= PACK_TOLERANCE, true, `drawn at ${pack.rate}, for a player arriving at ${arrives.toFixed(2)}`);
     if (i === 0) {
       eq(readFileSync(`${ROOT}vite.config.ts`, 'utf8').includes(`'packs/${slug}-newcomer.json'`), true, 'and it is the file the first-visit preload asks for');
-      const laps = pack.entries.map((e) => e.timeMs / 1000).sort((a, b) => a - b);
-      eq(laps[0] > 19 && laps[4] < 30, true, `newcomer pace: every lap between 19s and 30s (${laps.map((t) => t.toFixed(1)).join(', ')})`);
+      // The four drawn cubes are newcomer pace; the leader (entry 0) is the fast rival, tested above.
+      const laps = pack.entries.slice(1).map((e) => e.timeMs / 1000).sort((a, b) => a - b);
+      eq(laps[0] > 19 && laps.at(-1) < 30, true, `newcomer pace: the drawn laps between 19s and 30s (${laps.map((t) => t.toFixed(1)).join(', ')})`);
     }
   });
 }
@@ -1364,8 +1372,23 @@ for (let i = 0; i < 2; i++) {
 // THE RIVAL (Paul, 2026-10-07; sim/rival.ts): the leader's lap 2 answers the player's lap 1,
 // joined at the line by the physics, never by a jump.
 check('a rival candidate joins the leader at the speed it has, and the variants agree up to lap 2', async () => {
-  const { projectLap1, rivalTargetMs, pickRival, HAIR, FLYING_OVER_FIRST } = await load('/src/sim/rival.ts');
-  near(rivalTargetMs(18000), 18000 * FLYING_OVER_FIRST * HAIR, 1e-9, 'an 18s first lap predicts a 16.2s flying lap; the rival gets 2% more');
+  const { projectLap1, rivalLapTargetMs, predictRaceMs, predictFlyingMs, pickRival, HAIR } = await load('/src/sim/rival.ts');
+  // THE CURVE IS MEASURED (sim/rival.ts header): first sessions on Short Circuit, trainer 17.6s,
+  // median flying lap by lap 1. Within a second everywhere, and never faster than measured below 20s.
+  const B = 17600;
+  for (const [lap1, flying] of [[15400, 14300], [17200, 15800], [18900, 16600], [21400, 17300], [26300, 18200], [36100, 19900]]) {
+    const got = predictFlyingMs(lap1, B);
+    eq(Math.abs(got - flying) < 1000, true, `a ${lap1 / 1000}s first lap predicts a ${(got / 1000).toFixed(1)}s flying lap (measured ${flying / 1000}s)`);
+    if (lap1 > 20000) eq(got >= flying - 200, true, 'a slow starter is predicted no quicker than measured: they still win narrowly');
+  }
+  near(predictRaceMs(18000, 3, B), 18000 + 2 * predictFlyingMs(18000, B), 1e-9, 'a race is lap 1 and two predicted flying laps');
+  eq(predictRaceMs(26300, 3, B) < 26300 * 2.8 - 8000, true, 'a 26s first lap no longer predicts a 74s race (really 64s)');
+  near(predictFlyingMs(18000), 18000 * 0.93, 1e-9, 'without a trainer lap, the quick starter\'s share');
+  // The rival drove a 14s lap 1: to finish 2% behind the predicted race it needs laps slower than its own, so the newcomer catches it.
+  near(rivalLapTargetMs(18000, 14000, 3, B), (predictRaceMs(18000, 3, B) * HAIR - 14000) / 2, 1e-6, 'a newcomer 4s down after lap 1 gets a rival that eases to be caught');
+  near(rivalLapTargetMs(13500, 14000, 3, B), (predictRaceMs(13500, 3, B) * HAIR - 14000) / 2, 1e-6, 'a fast player gets one that keeps going');
+  eq(rivalLapTargetMs(13500, 14000, 3, B) < rivalLapTargetMs(18000, 14000, 3, B), true, 'the faster the player, the faster the rival');
+  eq(rivalLapTargetMs(36100, 13700, 3, B) > 30000, true, `a 36s first lap asks for a ${(rivalLapTargetMs(36100, 13700, 3, B) / 1000).toFixed(1)}s candidate: the packs must carry one`);
   eq(projectLap1(9000, 0.5, null), 18000, 'half a lap in 9s predicts 18s');
   eq(projectLap1(2000, 0.05, null), 10000, 'under a fifth of a lap the estimate reads a fifth: never a 40s prediction from a slow start');
   eq(projectLap1(9000, 0.5, 17500), 17500, 'once the lap is run, that is the number');
@@ -1392,6 +1415,30 @@ check('a rival candidate joins the leader at the speed it has, and the variants 
   eq(worst < 2.5, true, `through the join the speed never rises faster than the physics allows (worst ${worst.toFixed(2)} m/s per six frames)`);
   eq(sp6(a, a.secondLap + 300) > 44, true, 'and it reaches the faster lap\'s speed');
   eq(a.finishStep < b.finishStep, true, `the faster candidate finishes sooner (${a.finishStep} against ${b.finishStep} steps)`);
+});
+
+// YOUR OWN BEST RUN IN THE PACK (Paul, 2026-10-12; data/bestrun.ts).
+check('your best run is kept when faster, placed in a slot whole, and never set to melt out', async () => {
+  const { placeRaceRecording } = await load('/src/sim/racelap.ts');
+  const { doomOrder } = await load('/src/sim/packmelt.ts');
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const { loadBestRun, saveBestRun } = await load('/src/data/bestrun.ts');
+  const dt = 1 / 120;
+  const run = (speed, n) => ({ recording: { frames: Array.from({ length: n }, (_, i) => ({ x: 0, y: 0, z: -i * speed * dt, heading: 0 })) }, finishStep: n - 240, finishMs: ((n - 240) / 120) * 1000, secondLap: n - 240, rivalStep: n - 240 });
+  eq(loadBestRun('maps/track2.json'), null, 'nothing stored: nothing seated');
+  eq(saveBestRun('maps/track2.json', run(30, 6240)), true, 'a first finished race is kept');
+  eq(saveBestRun('maps/track2.json', run(30, 6600)), false, 'a slower one is not');
+  eq(saveBestRun('maps/track2.json', run(30, 6000)), true, 'a faster one replaces it');
+  const back = loadBestRun('maps/track2.json');
+  eq([back.finishStep, back.recording.frames.length], [5760, 6000], 'and comes back whole: the finish, and the cool-down after it');
+  near(back.recording.frames[5759].z, -5759 * 30 * dt, 0.3, 'the frames are the drive (the codec keeps every second one and interpolates the rest)');
+  const placed = placeRaceRecording(back, { lat: 2.4, back: 7 });
+  const hold = placed.recording.frames.length - 6000;
+  eq(hold > 0 && placed.finishStep === 5760 + hold, true, `a slot further back starts later and finishes later by the same ${hold} steps`);
+  near(placed.recording.frames[0].x, 2.4, 1e-6, 'and sits in its slot');
+  eq(doomOrder([-1, 20000, 25000, 22000, 21000], 2), [undefined, undefined, 0.84, 0.93, undefined], 'with its lap time read as -1, your best is never among the slowest set to melt');
+  delete globalThis.localStorage;
 });
 
 // THE CLIMB AND THE RANKED ZONE (Paul, 2026-09-21; sim/racepace.ts has the argument).

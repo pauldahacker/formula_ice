@@ -89,23 +89,28 @@ export function createMusicPlayer(track: MusicTrack = TRIAL_TRACK, volume = 2.5)
     if (playlist[current] !== track) return;
 
     stopSource();
-    source = ctx.createBufferSource();
-    source.buffer = buffer;
+    // Held locally: `source` is shared, and a second play() that lands while this one is
+    // awaiting the context's resume replaces it - then both calls started the SAME node
+    // ("Cannot call start more than once", seen on itch 2026-10-11 as a js_error).
+    const src = ctx.createBufferSource();
+    source = src;
+    src.buffer = buffer;
     // A lone track loops on itself (gapless); a real playlist advances instead.
-    source.loop = playlist.length === 1;
+    src.loop = playlist.length === 1;
     // Loop the AUDIBLE span, not the file: mp3 encoders pad both ends with
     // silence (icetango decodes with a silent tail), and looping file-end to
     // file-start puts that padding into every pass as a dropout at the seam.
     // Trim to the first and last samples above a -50 dBFS floor.
-    if (source.loop) {
+    if (src.loop) {
       const [loopStart, loopEnd] = audibleSpan(buffer);
-      source.loopStart = loopStart;
-      source.loopEnd = loopEnd;
+      src.loopStart = loopStart;
+      src.loopEnd = loopEnd;
     }
-    source.connect(comp);
-    source.onended = () => playIndex(current + 1);
+    src.connect(comp);
+    src.onended = () => playIndex(current + 1);
     if (ctx.state === 'suspended') await ctx.resume();
-    source.start();
+    if (source !== src) return; // superseded while the context resumed: the newer one plays
+    src.start();
     started = true;
   }
 

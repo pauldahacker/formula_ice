@@ -40,7 +40,8 @@ import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
 import { goalLine } from '../ui/format';
 import { y8Break } from '../net/y8ads';
 import { meltRaceField, meltScale, meltScaleNow, isDrifting, createProgress, raceResult, RACE_COLORS } from '../sim/meltrace';
-import { projectLap1, rivalTargetMs, pickRival } from '../sim/rival';
+import { projectLap1, rivalLapTargetMs, pickRival } from '../sim/rival';
+import { placeRaceRecording } from '../sim/racelap';
 import type { FieldEntry } from '../sim/meltrace';
 import { createRaceBot } from '../sim/racebot';
 import { layoutRows, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
@@ -168,6 +169,7 @@ async function init() {
   document.body.classList.add('pre-race');
   const MAP_URL = track.url;
   const TRACK_VERSION = track.version ?? 1;
+  const TRAINER_MS = track.medals?.bronze; // bronze IS the trainer lap (data/tracks.ts): the rival's unit of pace
   trackEvent('view_track', trackSlug(MAP_URL));
 
   // Medal targets. An authored ladder (tracks.ts) wins outright inside
@@ -225,6 +227,17 @@ async function init() {
   // alone at Snowflake, measured) - right where the player decides to go again.
   // The cubes are kept and handed new recordings; only the laps are new.
   const ghostPool: Ghost[] = [];
+  // THE PLAYER'S OWN RACE, frame by frame (data/bestrun.ts): one frame per race step,
+  // like every ghost's, from the lights to two seconds past the line, then handed to
+  // the page, which keeps the fastest. A restart hands over whatever was driven.
+  const raceRecorder = createGhostRecorder();
+  let selfFinishStep = -1; // the step the player crossed the last line; -1 while racing
+  let selfDelivered = false;
+  const deliverRun = () => {
+    if (selfFinishStep < 0 || selfDelivered) return;
+    selfDelivered = true;
+    meltRace?.onRun?.({ recording: raceRecorder.takeRecording(), finishStep: selfFinishStep });
+  };
   let playerLap1Ms = 0; // the player's first lap of this race, once run (sim/rival.ts)
   function seatPack(entries: FieldEntry[]) {
     const slots = entries.map((_, i) => ({ lat: i % 2 ? 2.4 : -2.4, back: i * 3.5 }));
@@ -234,13 +247,15 @@ async function init() {
     }
     for (const g of ghostPool) g.hide();
     // Who is set to melt out this race, if anyone (sim/packmelt.ts).
-    const doom = doomOrder(entries.map((e) => e.timeMs), meltRace?.meltOuts ?? 0);
+    // Your own best is never the one set to melt out: it is the run you drove, not a pack cube.
+    const doom = doomOrder(entries.map((e) => (e.self ? -1 : e.timeMs)), meltRace?.meltOuts ?? 0);
     return entries.map((entry, i) => {
       // Near-solid, not a hint: these are the cubes you are racing (Paul could not
       // pick them out of the desert at time trial's 0.45).
       const color = RACE_COLORS[i % RACE_COLORS.length];
       const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 0.85 }));
-      const race = buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying, mapData.start);
+      // A race driven whole (your own best) is placed as it is; a lap is built into one.
+      const race = entry.race ? placeRaceRecording(entry.race, slots[i], roadFollower(mapSystem.builtTrack), mapData.start) : buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying, mapData.start);
       g.show(race.recording);
       // THE RIVAL (sim/rival.ts): one recording per candidate, all the same up to lap 2.
       const variants = entry.rivals?.map((rv) => ({ ms: rv.timeMs, race: buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), rv.recording, mapData.start, true) }));
@@ -786,6 +801,10 @@ async function init() {
     ghost.hide();
     rivalGhost.hide();
     lapStep = 0;
+    deliverRun(); // a restart before the cool-down ran out: the run is still the run
+    raceRecorder.reset();
+    selfFinishStep = -1;
+    selfDelivered = false;
     raceStep = 0;
     raceMeltScale = 1;
     raceFinished = false;
@@ -1739,6 +1758,9 @@ async function init() {
         ui.hideBoardForLap();
         music.start();
         lapStep = 0;
+        raceRecorder.reset();
+        selfFinishStep = -1;
+        selfDelivered = false;
         raceStep = 0;
         ghostRecorder.reset();
         // Green across the gate ahead on the first input - the same pop a faster
@@ -1790,6 +1812,8 @@ async function init() {
           // step's pickups, laps and refreezes all run, none of it melts.
           if (botDriving && meltRace && raceLapDistance) {
             raceStep++;
+            raceRecorder.capture(playerState);
+            if (selfFinishStep >= 0 && raceStep >= selfFinishStep + 240) deliverRun(); // two seconds past the line: the cool-down is in
             for (const r of raceGhosts) if (!r.pack.out) r.idx = Math.min(raceStep, r.race.recording.frames.length - 1);
             if (survival && !survival.state.over) {
               survival.step(playerState, PHYSICS_TIMESTEP, 0);
@@ -1806,6 +1830,7 @@ async function init() {
             if (meltRace && lapBefore === 0) playerLap1Ms = survival.state.elapsedMs; // the clock at the moment lap 1 is run: read once lap >= 1
             if (meltRace && raceLapDistance) {
               raceStep++;
+              raceRecorder.capture(playerState);
               for (const r of raceGhosts) {
                 // A melted ghost stays where it melted, then leaves the track.
                 if (r.pack.out) {
@@ -1816,15 +1841,15 @@ async function init() {
                   continue;
                 }
                 // THE RIVAL ANSWERS THE PLAYER'S LAP ONE, at the step its own lap 2 begins
-                // (sim/rival.ts): the candidate nearest what the player's first lap predicts, a
-                // hair slower. Taken half a second before the line (rivalStep): up to there every
+                // (sim/rival.ts): the candidate that brings it home a hair behind the race the
+                // player's first lap predicts, its own lap 1 counted. Taken half a second before the line (rivalStep): up to there every
                 // variant is the same frame, from there each bends toward its own lap 2.
                 if (!r.picked && r.variants && raceStep >= r.race.rivalStep) {
                   r.picked = true;
                   const lap1 = survival.state.lap >= 1 ? playerLap1Ms : null;
-                  const target = rivalTargetMs(projectLap1(survival.state.elapsedMs, survival.state.metres / Math.max(1, raceLapMetres), lap1));
+                  const target = rivalLapTargetMs(projectLap1(survival.state.elapsedMs, survival.state.metres / Math.max(1, raceLapMetres), lap1), (r.race.secondLap / 120) * 1000, meltRace.laps, TRAINER_MS); // its lap 1 on the race clock: launch and grid hold included, not the board's rolling time
                   const k = pickRival(r.variants.map((v) => v.ms), target);
-                  if (k >= 0 && r.variants[k].race.finishMs < r.race.finishMs) {
+                  if (k >= 0) { // slower as readily as faster: a rival that eases off is the point
                     r.race = r.variants[k].race;
                     r.ghost.swap(r.race.recording);
                   }
@@ -1891,6 +1916,7 @@ async function init() {
             if (meltRace && (survival.state.lap >= meltRace.laps || survival.state.over)) {
               raceFinished = true;
               const done = survival.state.lap >= meltRace.laps;
+              if (done) selfFinishStep = raceStep; // the player's own run, to be handed over after its cool-down
               // Finished: the bot takes the wheel. Melted: the cube stays where it died.
               if (done) {
                 botDriving = true;

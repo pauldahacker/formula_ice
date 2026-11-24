@@ -176,14 +176,31 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   one; a portal login still can, so the seed is adopted late, before the first
   finish). The pack is for ONE version of the first track: bump the track and a test
   tells you to re-run the script; until then the game searches, as before.
+- **Your own best run races in the pack** (`data/bestrun.ts`): the player's race is
+  captured frame by frame (`raceRecorder`, `main.ts`), handed to the page two seconds
+  past the line (`field.onRun`), kept per track when fastest, and from the next race
+  seated as "your best" in place of the slowest drawn cube - never the leader (the
+  rival's candidates ride on it), never the one set to melt out, placed whole by
+  `placeRaceRecording`. `race_self` says it was seated.
 - **The leader of a shipped pack is a RIVAL that answers the player's lap one**
-  (`sim/rival.ts`): it ships with candidate flying laps (`makepack.mjs --rivals`), real
-  laps quicker than its own, and half a second before its own line (`rivalStep`, where
-  every variant is still the same frame) `main.ts` swaps its recording for the candidate
-  nearest what the player's first lap predicts, a hair slower (`HAIR`). The candidate's
+  (`sim/rival.ts`): its lap 1 is a real FAST lap (`makepack.mjs --leader`, ~13.7s on
+  track2: a good player has company from the lights), it ships with candidate flying
+  laps on both sides of its own pace (`--rivals`, 12-21s), and half a second before its
+  own line (`rivalStep`, where every variant is still the same frame) `main.ts` swaps
+  its recording for the candidate that brings it home a hair (`HAIR`) behind the RACE
+  the player's lap 1 predicts, its own lap 1 (on the race clock) counted: a newcomer
+  who lost 5s in lap 1 gets a rival that eases off and is caught on lap 3; a fast
+  player keeps a fast one. The first version answered with laps 2-3 alone from a slow
+  lap 1, and a decent player raced alone (Paul, 2026-10-18). The candidate's
   opening is re-timed from the speed the cube has at the line by the launch law
   (`buildRaceRecording(..., matchSpeed)`), never played at a jump. Measured before it:
   27 of 35 newcomers won race one, the median by 13s. `race_rival` records the pick.
+  **The predicted race is a measured curve, not 2.8 x lap 1** (Paul, 2026-11-09: lap 1
+  is a standing start). Over 3,521 first sessions a 26s first lap is followed by 18s
+  laps and a 36s one by 20s laps: `predictFlyingMs` is the lesser of 0.93 x lap 1 and a
+  floor in units of the track's trainer lap (bronze), so a slow starter no longer gets a
+  rival aimed 11s behind their real race. The packs carry candidates out to ~32s laps
+  for it; a test asks the slowest to answer a 36s lap 1.
 - **On a portal an unclicked iframe hears no keys** (`ui/focusgate.ts`): the game asks
   for the keyboard at load and, where the browser refuses, says "Click to play". A LIVE
   RACE PAUSES while the sign is up and resumes on the click (`keys-lost`/`keys-back`): a

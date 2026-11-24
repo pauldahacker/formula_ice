@@ -26,6 +26,8 @@ import type { Outcome } from '../sim/raceladder';
 import { loadLadder, saveLadder, paintOutcome, isBrief } from './raceladderui';
 import { recentOpponents, rememberOpponents } from '../data/racemode';
 import { fetchStarterPack, SHIPPED_TRACKS } from '../net/starterpack';
+import { loadBestRun, saveBestRun } from '../data/bestrun';
+import type { GhostRecording } from '../render/ghost';
 import { packRate } from '../sim/racepace';
 import { submitStanding, adoptSeed } from '../net/gpboard';
 
@@ -148,6 +150,24 @@ async function boot(): Promise<void> {
   })();
   let entries: FieldEntry[] = [];
   let fieldSize = 1;
+  // YOUR OWN BEST RUN IN THE PACK (data/bestrun.ts): from the second race on a track,
+  // the fastest race you have finished here takes the place of the slowest drawn cube
+  // (never the leader, who may carry the rival's candidates). It is a race driven
+  // whole, so it needs no lap building, and it is never the cube set to melt out.
+  let bestRun = loadBestRun(track.url);
+  let lastPack: FieldEntry[] = []; // the pack as drawn, before your best is seated in it
+  const withSelf = (pack: FieldEntry[]): FieldEntry[] => {
+    if (!bestRun || pack.length < 2 || !rated) return pack;
+    let slowest = 1;
+    for (let i = 2; i < pack.length; i++) if (pack[i].timeMs > pack[slowest].timeMs) slowest = i;
+    const self: FieldEntry = { name: 'your best', timeMs: Math.round(bestRun.finishMs / laps), recording: { frames: [] }, race: bestRun, self: true };
+    return pack.map((e, i) => (i === slowest ? self : e));
+  };
+  const seat = (pack: FieldEntry[]) => {
+    lastPack = pack;
+    field.entries = withSelf(pack);
+    if (bestRun && pack.length >= 2) trackEvent('race_self', trackSlug(track.url), Math.round(bestRun.finishMs));
+  };
   const grid = () => entries.map((e) => ({ name: e.name, progress: 0, finishedMs: null }));
   // Declared before its callbacks exist: onReset reads field.entries, and runs once at boot.
   const field: MeltRaceField = { entries, rule, laps, meltOuts: 0, lobby: true };
@@ -181,7 +201,7 @@ async function boot(): Promise<void> {
     const askedAt = performance.now();
     void packReady.then((pack) => {
       field.meltOuts = rated ? packMeltOuts(ladder.rating, rankOf(ladder)) : 0;
-      field.entries = pack;
+      seat(pack);
       field.lobby = false;
       document.body.classList.remove('race-lobby');
       lobbyEl.hidden = true;
@@ -376,7 +396,7 @@ async function boot(): Promise<void> {
     return entries.map((e, i) => {
       const d = document.createElement('div');
       d.className = 'ghost-tag hidden';
-      d.style.color = `#${RACE_COLORS[i % RACE_COLORS.length].toString(16).padStart(6, '0')}`;
+      d.style.color = e.self ? '#9db8ff' : `#${RACE_COLORS[i % RACE_COLORS.length].toString(16).padStart(6, '0')}`; // your best wears the "you" blue
       // The place (paintStandings fills it), then the name: textContent, as a name is the player's own text.
       const pos = document.createElement('b');
       pos.className = 'gt-pos';
@@ -420,7 +440,7 @@ async function boot(): Promise<void> {
     const at = packPercentile(packRate(ladder));
     nextPack = fetchPack(at).then((next) => {
       // Nothing came back: the pack you just raced is still a race.
-      if (next.length) field.entries = next;
+      if (next.length) seat(next);
       field.meltOuts = packMeltOuts(ladder.rating, rankOf(ladder)); // seated with the pack, at the rank it was drawn for
     });
   };
@@ -600,7 +620,16 @@ async function boot(): Promise<void> {
   };
   onReset();
 
-  Object.assign(field, { onVerdict, onFinish, onTags, onReset });
+  // The run just driven, two seconds past the line: kept when it is the fastest here, and
+  // seated at once in whatever pack is waiting for the restart.
+  const onRun = (run: { recording: GhostRecording; finishStep: number }) => {
+    if (fake || !rated) return;
+    const race = { recording: run.recording, finishStep: run.finishStep, finishMs: (run.finishStep / 120) * 1000, secondLap: run.finishStep, rivalStep: run.finishStep };
+    if (!saveBestRun(track.url, race)) return;
+    bestRun = race;
+    if (ladderMoved && lastPack.length) field.entries = withSelf(lastPack);
+  };
+  Object.assign(field, { onVerdict, onFinish, onTags, onReset, onRun });
   // The button waits (briefly) for the new pack; R does not, and re-races this
   // one - the late pack is then seated on the restart after.
   const AGAIN_WAIT_MS = 3000;

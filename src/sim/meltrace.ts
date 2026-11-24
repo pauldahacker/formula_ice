@@ -13,6 +13,7 @@
 // metres along the race - lap * lapMetres + distance into the lap - the same
 // quantity survival scores.
 import type { GhostRecording } from '../render/ghost';
+import type { RaceRecording } from './racelap'; // the player's own best, placed whole
 
 // One colour per ghost, shared by the cube (main.ts) and its name tag (race.ts).
 // Seven ghosts in an eight-cube race, each apart from the player's pale blue.
@@ -28,7 +29,6 @@ export type MeltRaceRule = {
   /** The whole melt, scaled: below 1 the bar lasts longer. The pack melts by it too. Absent is 1. */
   rate?: number;
 };
-
 // Starting values, not measured ones: lead costs 60% more melt, a draft halves
 // it, and a draft is anything inside roughly two cube lengths of road.
 export const DEFAULT_RULE: MeltRaceRule = { leadScale: 1.6, draftScale: 0.5, draftM: 14 };
@@ -165,7 +165,7 @@ export function raceResult(
 // THE SEAM race.html uses to hand main.ts a field. Null in the shipped game, so
 // nothing below the seam runs for a player; set before main.ts is imported.
 /** `recording` starts from rest. `flying`: the lap as driven, when it was a rolling one given a launch (sim/racelaunch.ts) - laps two and three use it as it is. */
-export type FieldEntry = { userId?: string; name: string; timeMs: number; recording: GhostRecording; flying?: GhostRecording; /** Candidate flying laps for laps 2 and 3, by lap ms (sim/rival.ts): the leader of a shipped pack. */ rivals?: { timeMs: number; recording: GhostRecording }[] };
+export type FieldEntry = { userId?: string; name: string; timeMs: number; recording: GhostRecording; flying?: GhostRecording; /** A race driven whole, placed as it is (the player's own best, data/bestrun.ts): `recording` is then unused. */ race?: RaceRecording; self?: boolean; /** Candidate flying laps for laps 2 and 3, by lap ms (sim/rival.ts): the leader of a shipped pack. */ rivals?: { timeMs: number; recording: GhostRecording }[] };
 export type RaceClock = { lap: number; laps: number; elapsedMs: number; /** the player's metres along the race */ progress: number };
 /** A ghost in the running order: metres along the race, and its time once its laps are run. */
 export type GhostStanding = { name: string; progress: number; finishedMs: number | null; melted?: boolean };
@@ -187,8 +187,8 @@ export type MeltRaceField = {
   onCountdown?: (beat: number | null) => void;
   /** Every restart, from any source (R, the pause panel, the card's Race again): back to the grid. */
   onReset?: () => void;
-  /** Set by main.ts: a standing restart of the same race. */
-  restart?: () => void;
+  restart?: () => void; // set by main.ts: a standing restart of the same race
+  onRun?: (run: { recording: GhostRecording; finishStep: number }) => void; // the player's own race, to the line and a cool-down past it (data/bestrun.ts)
 };
 let field: MeltRaceField | null = null;
 export function setMeltRaceField(f: MeltRaceField | null): void {

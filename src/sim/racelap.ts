@@ -135,6 +135,17 @@ export function roadFollower(track: BuiltTrack): GroundAt {
   };
 }
 
+/** A race already driven whole (the player's own best, data/bestrun.ts), put in a grid slot like any other. */
+export function placeRaceRecording(race: RaceRecording, slot: GridSlot, groundAt?: GroundAt, spawn?: { x: number; z: number }): RaceRecording {
+  let frames = race.recording.frames.map((f) => ({ ...f }));
+  const before = frames.length;
+  frames = gridStart(frames, spawn ? slotFromSpawn(spawn, frames, slot) : slot);
+  const hold = frames.length - before;
+  if (groundAt) frames.forEach((f, i) => void (i < hold + GRID_BLEND && (f.y = groundAt(f.x, f.z))));
+  const ms = hold * PHYSICS_TIMESTEP * 1000;
+  return { recording: { frames }, finishStep: race.finishStep + hold, finishMs: race.finishMs + ms, secondLap: race.secondLap + hold, rivalStep: race.rivalStep + hold };
+}
+
 /** `flown`: the flying lap to use, when the standing one was made from it (racelaunch.ts); else it is derived. `spawn`: where the player starts - slots are measured from there (racegrid.ts). */
 export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording, spawn?: { x: number; z: number }, matchSpeed = false): RaceRecording {
   const copy = (r: GhostRecording) => r.frames.map((f) => ({ ...f }));
