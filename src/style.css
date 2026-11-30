@@ -898,12 +898,14 @@ body.callout-up .controls-hint {
    square of the lesson count and would silently show two labels the moment
    another was added. */
 .touch-steer,
-.touch-drift {
+.touch-drift,
+.touch-go {
   display: none;
 }
 
 .controls-hint.phase-steer .touch-steer,
-.controls-hint.phase-drift .touch-drift {
+.controls-hint.phase-drift .touch-drift,
+.controls-hint.phase-go .touch-go {
   display: block;
 }
 
@@ -967,9 +969,63 @@ body.callout-up .controls-hint {
 
 .controls-hint.phase-drift,
 .controls-hint.phase-pause,
-.controls-hint.phase-lift {
+.controls-hint.phase-lift,
+.controls-hint.phase-go {
   width: auto;
   min-width: 0;
+}
+
+/* "Press W to accelerate": the clock is running and the throttle is untouched.
+   Authored into the plate like the lift row, shown by its own phase alone. */
+.controls-hint .controls-go {
+  display: none;
+}
+
+.controls-hint.phase-go .controls-groups,
+.controls-hint.phase-go .controls-pause,
+.controls-hint.phase-go .auto-note {
+  display: none;
+}
+
+.controls-hint.phase-go .controls-go {
+  display: flex;
+}
+
+/* "Wrong way!": a state, not a callout - up for as long as it is true. Under the
+   callout stack and the plate, above the cube. Red is reserved for danger here. */
+.wrong-way {
+  position: absolute;
+  left: 50%;
+  top: max(34%, 150px);
+  transform: translateX(-50%);
+  padding: 8px 26px;
+  background: rgba(150, 18, 18, 0.82);
+  border: 2px solid rgba(255, 208, 200, 0.9);
+  box-shadow: 5px 5px 0 rgba(4, 8, 40, 0.4);
+  color: #fff4f0;
+  font-family: 'Stalinist One', system-ui, sans-serif;
+  font-size: min(26px, 5.2vw);
+  white-space: nowrap;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  animation: wrong-way-pulse 0.55s ease-in-out infinite alternate;
+}
+
+.wrong-way.hidden,
+body.is-paused .wrong-way,
+body.pre-race .wrong-way,
+body.race-over .wrong-way,
+body.photo-mode .wrong-way {
+  display: none;
+}
+
+@keyframes wrong-way-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.6; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrong-way { animation: none; }
 }
 
 /* Off with the move block it annotates. The auto-chip carries the same state
@@ -986,7 +1042,8 @@ body.callout-up .controls-hint {
    steer label took three, so the pair never matched and neither read as a
    phrase. An explicit break gives both the same two-line shape at every size. */
 .touch-steer,
-.touch-drift {
+.touch-drift,
+.touch-go {
   position: absolute;
   /* The one band on a touch screen that is nobody else's: clear of the parked
      joystick below and the timer above. (It also used to have to clear the
@@ -1039,7 +1096,8 @@ body.callout-up .controls-hint {
    two lines - so it balances the two-line drift label opposite it instead of one
    long line running out of its half. Centring only worked once it wrapped: on one
    line the label is wider than the screen edge allows at that position. */
-.touch-steer {
+.touch-steer,
+.touch-go {
   left: 96px;
   transform: translateX(-50%);
   /* Twice the distance to the screen edge, less a gutter, because the box is
@@ -3617,7 +3675,8 @@ body.survival-mode .track-name > .tn-sv {
      agreeing with input.ts's innerWidth / 2. Each label is placed on its own. */
 
   /* Follows the ring, which parks at 96px PLUS the notch. */
-  .touch-steer {
+  .touch-steer,
+  .touch-go {
     left: calc(96px + var(--safe-l));
   }
 
@@ -5484,46 +5543,8 @@ body.survival-mode .timer {
   background: linear-gradient(to top, #7ec8ff, #d8f2ff);
 }
 
-/* DESKTOP: a horizontal bar at the bottom centre instead of the column up the
-   left edge. The column sat outside the driver's field of view - eyes are on
-   the cube and the road ahead - and players melted with a resource they never
-   looked at (Paul). Bottom centre is the one strip nothing else claims: under
-   the cube, between the minimap (left) and the speed dial (right), and far from
-   the callouts and readouts at the top. Touch keeps the column - its bottom
-   band belongs to the thumbs. */
-@media (pointer: fine) {
-  .sv-ice {
-    left: 50%;
-    top: auto;
-    bottom: 22px;
-    transform: translateX(-50%);
-    flex-direction: row;
-    gap: 12px;
-  }
-
-  .sv-ice-track {
-    width: min(38vw, 520px);
-    height: 16px;
-  }
-
-  /* Drains from the right toward the label: what is left settles at the start. */
-  .sv-ice-fill {
-    top: 0;
-    height: 100%;
-    width: var(--ice-left, 100%);
-    background: linear-gradient(to right, #7ec8ff, #d8f2ff);
-  }
-
-  .sv-ice-name {
-    font-size: 12px;
-  }
-
-  .sv-rate {
-    font-size: 13px;
-    min-width: 3.2em;
-    text-align: left;
-  }
-}
+/* Every device gets the column (Paul, 2026-11-27): it reads more intense than
+   the bottom-centre bar desktop had, which was there so mouse players saw it. */
 
 /* The only state left on the bar: past two thirds gone it breathes. */
 .sv.melting .sv-ice-fill {

@@ -16,13 +16,16 @@
 // Pure. `finished` lives on the ladder; applyRace keeps it.
 import type { Ladder } from './raceladder';
 
-// By index in TRACKS: the first two are open to anyone, then a track at 3, 8, 15
-// and 25 races finished. Early ones come fast - the third is three races in, the
-// session a newcomer decides whether to stay - and the last is a goal for the
-// second day. A seventh track would ask for the last number too.
-export const TRACK_RACES = [0, 0, 3, 8, 15, 25];
+// A WIN OPENS THE NEXT ONE (Paul, 2026-11-30): each track opens on a 1st place on the
+// track before it, read off the ladder's best medal there ('gold'). The first is open to
+// anyone. Races finished opened them before; a ladder stored under that rule keeps what
+// it had (`opened`, counted once on load by LEGACY_TRACK_RACES), so nobody loses a track.
+export const LEGACY_TRACK_RACES = [0, 0, 3, 8, 15, 25];
 
 /** Races finished. A ladder stored before this was counted reads its races run: generous to a handful of old ladders, once. */
 export const finishedOf = (l: Ladder): number => l.finished ?? l.races;
-export const racesFor = (index: number): number => TRACK_RACES[Math.max(0, Math.min(TRACK_RACES.length - 1, index))];
-export const mapOpen = (index: number, l: Ladder): boolean => finishedOf(l) >= racesFor(index);
+/** How many tracks the races-finished rule had opened: what an old ladder keeps. */
+export const legacyOpened = (l: Ladder): number => LEGACY_TRACK_RACES.filter((n) => finishedOf(l) >= n).length;
+/** `order`: the track urls, in TRACKS order. */
+export const mapOpen = (index: number, l: Ladder, order: string[]): boolean =>
+  index <= 0 || index < (l.opened ?? 0) || l.medals[order[index - 1]] === 'gold';

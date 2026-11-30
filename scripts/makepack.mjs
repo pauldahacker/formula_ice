@@ -8,9 +8,10 @@
 //     node scripts/makepack.mjs 0 --leader 14.5 --rivals 12.5,13.5,...   # the leader a fast lap, and its candidate laps (sim/rival.ts)
 // --leader: the leader's own lap 1 is a real lap near this time (fast: a good player has company from the lights).
 // --rivals: one real flying lap near each lap time, slower and faster, for the leader to continue with after lap 1.
+//     node scripts/makepack.mjs 0 --add 30.5     # one more candidate into the SHIPPED pack, the rest untouched (a gap in the pool)
 // Re-run it if that track's `version` changes (the game ignores a pack made for another
 // version and searches as before), or to refresh the names.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'vite';
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
@@ -33,9 +34,34 @@ const flagAt = argv.indexOf('--rivals');
 const rivalsArg = argv.find((a) => a.startsWith('--rivals='))?.slice(9) ?? (flagAt >= 0 ? argv[flagAt + 1] : null);
 const leaderAt = argv.indexOf('--leader');
 const leaderArg = argv.find((a) => a.startsWith('--leader='))?.slice(9) ?? (leaderAt >= 0 ? argv[leaderAt + 1] : null);
-const args = argv.filter((a, i) => !a.startsWith('--') && (flagAt < 0 || i !== flagAt + 1) && (leaderAt < 0 || i !== leaderAt + 1));
+const addAt = argv.indexOf('--add');
+const addArg = argv.find((a) => a.startsWith('--add='))?.slice(6) ?? (addAt >= 0 ? argv[addAt + 1] : null);
+const args = argv.filter((a, i) => !a.startsWith('--') && (flagAt < 0 || i !== flagAt + 1) && (leaderAt < 0 || i !== leaderAt + 1) && (addAt < 0 || i !== addAt + 1));
 if (args[1] !== undefined && !Number.isFinite(Number(args[1]))) throw new Error(`rate is not a number: ${args[1]}`);
 const track = TRACKS[Number(args[0] ?? 0)];
+// --add: one candidate near each time, appended to the shipped pack's leader; nothing redrawn.
+if (addArg) {
+  const out = `public/packs/${track.url.split('/').pop().replace(/\.json$/, '')}-newcomer.json`;
+  const pack = JSON.parse(readFileSync(out, 'utf8'));
+  const times = await fetchTimeDistribution(track.url, track.version ?? 1);
+  const pool = pack.entries[0].rivals;
+  const seen = pack.entries.map((e) => e.userId).filter(Boolean);
+  for (const want of addArg.split(',').map(Number)) {
+    const p = Math.max(0, Math.min(1, times.findIndex((t) => t >= want * 1000) / times.length));
+    const near = await fetchEntryField(track.url, track.version ?? 1, p, 5, seen, 0.03);
+    let e, flying;
+    for (const c of near) { const f = c.flying ?? flyingLap(c.recording); if (isRolling(f) && !pool.some((r) => r.name === c.name)) { e = c; flying = f; break; } }
+    if (!e) { console.log(`no usable flying lap near ${want}s`); continue; }
+    seen.push(e.userId);
+    pool.push({ timeMs: Math.round((flying.frames.length / 120) * 1000), name: e.name, recording: encodeGhost(flying).b64 });
+    console.log(`added near ${want}s: ${e.name}, flying lap ${(flying.frames.length / 120).toFixed(2)}s`);
+  }
+  pool.sort((a, b) => a.timeMs - b.timeMs);
+  writeFileSync(out, JSON.stringify(pack));
+  console.log('wrote', out, Math.round(JSON.stringify(pack).length / 1024) + 'KB', pool.map((r) => (r.timeMs / 1000).toFixed(1)).join(', '));
+  await server.close();
+  process.exit(0);
+}
 const rate = args[1] !== undefined ? Number(args[1]) : packRate(freshLadder());
 const at = packPercentile(rate);
 const entries = await fetchEntryField(track.url, track.version ?? 1, at, 5, [], NEWCOMER_SLOW_SPREAD);

@@ -21,7 +21,7 @@ import { trackSlug } from '../net/rest';
 import { points } from '../sim/raceladder';
 import { displayName } from '../data/tracks';
 import { applyRace, packPercentile, packMeltOuts, rankOf, finishCall, isClimb, RACE_FIELD } from '../sim/raceladder';
-import { mapOpen, racesFor, finishedOf } from '../sim/racetracks';
+import { mapOpen } from '../sim/racetracks';
 import type { Outcome } from '../sim/raceladder';
 import { loadLadder, saveLadder, paintOutcome, isBrief } from './raceladderui';
 import { recentOpponents, rememberOpponents } from '../data/racemode';
@@ -50,7 +50,7 @@ const ladderAtLoad = loadLadder();
 params.delete('ladder'); // applied above; a redirect must not carry it
 const asked = Math.max(0, ORDER.indexOf(params.get('track') ?? ORDER[0]));
 let allowed = asked;
-while (allowed > 0 && !mapOpen(allowed, ladderAtLoad)) allowed--;
+while (allowed > 0 && !mapOpen(allowed, ladderAtLoad, ORDER)) allowed--;
 if (!params.get('track') || allowed !== asked || params.get('mode') !== 'survival' || params.get('unlock') !== 'all') {
   params.set('track', ORDER[allowed]);
   params.set('mode', 'survival');
@@ -86,11 +86,11 @@ async function boot(): Promise<void> {
   const track = TRACKS.find((t) => t.url === params.get('track')) ?? TRACKS[0];
   // The melt eases in with the ranks (meltrace.ts ruleForRank); ?lead= and friends
   // pin a value for tuning. ONE object, mutated: main.ts reads it every step.
-  const pinned = (rank: number): MeltRaceRule => {
-    const r = ruleForRank(rank);
-    return { ...r, leadScale: num('lead', r.leadScale), draftScale: num('draft', r.draftScale), draftM: num('draftm', r.draftM), rate: num('rate', r.rate ?? 1) };
+  const pinned = (rank: number, races: number): MeltRaceRule => {
+    const r = ruleForRank(rank, races); // a ladder's first two races melt at the old, gentler rate (meltrank.ts)
+    return { ...r, leadScale: num('lead', r.leadScale), draftScale: num('draft', r.draftScale), draftM: num('draftm', r.draftM), rate: num('rate', r.rate ?? 1), rowEveryS: num('rows', r.rowEveryS ?? 3.6) };
   };
-  const rule: MeltRaceRule = pinned(rankOf(ladderAtLoad));
+  const rule: MeltRaceRule = pinned(rankOf(ladderAtLoad), ladderAtLoad.races);
   const laps = Math.max(1, Math.round(num('laps', 3)));
   // Rated unless ?p forces a pace: the pack is fetched where the rating says.
   // A VETERAN'S SEED, ADOPTED HERE TOO. It was adopted on the menu only (ui/home.ts),
@@ -238,9 +238,8 @@ async function boot(): Promise<void> {
     // animation would not play again.
     count.className = '';
     void count.offsetWidth;
-    count.className = beat > 0 ? 'beat' : beat === 0 ? 'go' : 'nudge';
-    count.innerHTML =
-      beat > 0 ? String(beat) : beat === 0 ? 'Slide!' : '<span class="keys">Press &uarr; to drive</span><span class="touch">Drag on the left to drive</span>';
+    count.className = beat > 0 ? 'beat' : 'go';
+    count.textContent = beat > 0 ? String(beat) : 'Slide!'; // a still cube after GO is told which key by the controls plate (main.ts, ui.flashGoHint)
     count.hidden = false;
     if (beat === 0)
       slideTimer = window.setTimeout(() => {
@@ -287,10 +286,12 @@ async function boot(): Promise<void> {
     });
     input.addEventListener('change', () => input.blur()); // arrow keys steer
   };
+  bind('rate', 'rate');
+  bind('rows', 'rowEveryS'); // re-laid on the next restart (main.ts applyRaceFlakes)
   bind('lead', 'leadScale');
   bind('draft', 'draftScale');
   bind('draftm', 'draftM');
-  panel.hidden = !import.meta.env.DEV; // tuning is for the developer
+  panel.hidden = !(import.meta.env.DEV && new URLSearchParams(location.search).has('tune')); // dev only, ?tune=1: kept off screen recordings
   function paintPanel() {
     if (!entries.length) {
       verdictEl.textContent = 'no ghosts came back for this track - check the leaderboard and the percentile';
@@ -483,14 +484,15 @@ async function boot(): Promise<void> {
       field: r.field,
       icicles: rated ? points(ladder.rating) : null,
     });
+    // race_gap: time_ms = your time minus the best other finisher's, negative when you won (sim/rival.ts: aimed at a few seconds).
+    const best = r.order.find((o) => !o.you && o.timeMs !== null)?.timeMs ?? null;
+    if (!fake && !r.dnf && r.timeMs && best !== null) trackEvent('race_gap', trackSlug(track.url), Math.round(r.timeMs - best), { position: r.position, field: r.field, icicles: rated ? points(ladder.rating) : null });
     const playLadder = paintOutcome(
       el('rr-ladder'),
       rated ? outcome : null,
       {
         nextName: nextTrack ? displayName(nextTrack) : null,
-        nextOpen: nextTrack ? mapOpen(nextIndex, ladder) : false,
-        // How many more finishes open it (sim/racetracks.ts): the locked button says so.
-        nextAway: Math.max(1, racesFor(nextIndex) - finishedOf(ladder)),
+        nextOpen: nextTrack ? mapOpen(nextIndex, ladder, ORDER) : false,
         // Any track this race opened, not only the next one along: the news sends
         // them to the menu, where all of them are.
         justUnlocked: !!outcome?.unlocked,
@@ -581,7 +583,7 @@ async function boot(): Promise<void> {
         icicles: rated ? points(ladder.rating) : null,
       });
     }
-    Object.assign(rule, pinned(rankOf(ladder))); // the rank this race is driven at
+    Object.assign(rule, pinned(rankOf(ladder), ladder.races)); // the rank, and the race number, this race is driven at
     // A FIRST RACE SAYS WHAT IT IS. A newcomer is dropped straight onto this grid and
     // never sees the menu, whose subtitle was the only place the mode explained itself.
     // On the grid only (race.html hides it once they move), and only until a race is run.

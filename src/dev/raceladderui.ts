@@ -50,7 +50,7 @@ const tierClass = (rank: number) => `tier-${TIERS[rank].name.toLowerCase()}`;
 export function paintOutcome(
   host: HTMLElement,
   o: Outcome | null,
-  map: { nextName: string | null; nextOpen: boolean; justUnlocked: boolean; nextAway: number; /** Where they finished, for the breakdown's first line. */ place: number; dnf: boolean },
+  map: { nextName: string | null; nextOpen: boolean; justUnlocked: boolean; /** Where they finished, for the breakdown's first line. */ place: number; dnf: boolean },
   onNext: (() => void) | null
 ): (onActions?: () => void) => void {
   if (!o) {
@@ -87,7 +87,7 @@ export function paintOutcome(
     // points on; locked, it is the padlock the menu's tiles wear.
     // ...and the track's name beside it on hover (race.html .rr-tip), where Race again says what it does.
     next.innerHTML =
-      `<span class="rr-lbl">${map.nextOpen ? 'Next track' : `Next track: ${map.nextAway} more race${map.nextAway === 1 ? '' : 's'}`}</span>${map.nextOpen ? iconArrowRight : iconLock}` +
+      `<span class="rr-lbl">${map.nextOpen ? 'Next track' : 'Next track: win here first'}</span>${map.nextOpen ? iconArrowRight : iconLock}` +
       (map.nextName ? `<span class="rr-tip">${map.nextName}</span>` : '');
     next.setAttribute('aria-label', map.nextName ? `Next track: ${map.nextName}` : 'Next track');
     next.onclick = map.nextOpen && onNext ? () => (next.blur(), onNext()) : null;

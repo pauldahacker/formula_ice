@@ -36,7 +36,7 @@ export const medalForFinish = (position: number, dnf: boolean): RaceMedal | null
   dnf ? null : (RACE_MEDALS.find((x) => x.place === position)?.tier ?? null);
 
 /** `peak`: the highest rating ever reached - what unlocks read. `medals`: each track's best. `tier`: the rank held (heldRank). */
-export type Ladder = { rating: number; medals: Record<string, RaceMedal>; races: number; peak?: number; tier?: number; /** Misses in a row against the pack in front of them, and how much slower the next is drawn for it (racepace.ts). */ fails?: number; ease?: number; /** Per track url (sim/racestats.ts). */ tracks?: Record<string, TrackStats>; /** Icicles a veteran was placed at (racepace.ts seededLadder). */ seed?: number; /** Races driven to the line: what opens tracks (racetracks.ts). */ finished?: number };
+export type Ladder = { rating: number; medals: Record<string, RaceMedal>; races: number; peak?: number; tier?: number; /** Misses in a row against the pack in front of them, and how much slower the next is drawn for it (racepace.ts). */ fails?: number; ease?: number; /** Per track url (sim/racestats.ts). */ tracks?: Record<string, TrackStats>; /** Icicles a veteran was placed at (racepace.ts seededLadder). */ seed?: number; /** Races driven to the line. */ finished?: number; /** Tracks open under the old races-finished rule, kept (racetracks.ts). */ opened?: number };
 
 export const START_RATING = 0.2; // the icicles everyone starts with; the first pack is racepace.ts START_PACE
 // ICICLES BY FINISH, as a curve over the field rather than a straight line
@@ -178,9 +178,9 @@ export function applyRace(
   const medal = medalRank(won) > medalRank(ladder.medals[trackUrl]) ? won : null;
   const medals = medal ? { ...ladder.medals, [trackUrl]: medal } : ladder.medals;
   const b = heldRank(to, a);
-  const next: Ladder = { rating: to, medals, races: ladder.races + 1, peak: Math.max(peakOf(ladder), to), tier: b, fails, ease, seed: ladder.seed, finished: finishedOf(ladder) + (r.dnf ? 0 : 1),
+  const next: Ladder = { rating: to, medals, races: ladder.races + 1, peak: Math.max(peakOf(ladder), to), tier: b, fails, ease, seed: ladder.seed, finished: finishedOf(ladder) + (r.dnf ? 0 : 1), opened: ladder.opened,
     tracks: { ...ladder.tracks, [trackUrl]: statsAfter(ladder.tracks?.[trackUrl], r, points(to) - points(from)) } };
-  const opened = order.findIndex((_, i) => !mapOpen(i, ladder) && mapOpen(i, next));
+  const opened = order.findIndex((_, i) => !mapOpen(i, ladder, order) && mapOpen(i, next, order));
   return {
     ladder: next,
     from,

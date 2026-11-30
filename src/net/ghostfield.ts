@@ -17,6 +17,8 @@ import { currentUserId, guestId } from './identity';
 import { PHYSICS_TIMESTEP } from '../core/constants';
 import { isRolling, standingLap } from '../sim/racelaunch';
 import type { FieldEntry } from '../sim/meltrace';
+import { raceMsOf, raceTargets, centreRaceMs, pickByRace } from '../sim/packpick';
+import { dealPack } from '../sim/racedirector';
 
 // THE SPREAD. A single narrow band gave a pack within a few tenths of each other,
 // so the running order barely moved (Paul). The window is split into one slice
@@ -32,8 +34,9 @@ const SPREAD = 0.06; // the window reaches this share of the target lap time eit
 // who has never driven the game has cubes to catch and pass all race, and is as
 // good as certain not to finish last on the road - the two melt-outs already kept
 // them off the bottom of the RESULT, but watching cubes melt is not overtaking.
-export const NEWCOMER_SLOW_SPREAD = 0.2;
+export const NEWCOMER_SLOW_SPREAD = 0.08; // was 0.2: strung out 4-8s apart by the finish, alone (2026-11-30)
 const SLICE_ROWS = 200;
+const PER_SLICE = 3; // usable laps kept per slice, for the pick by race time (sim/packpick.ts)
 // CAPS, so a thin slice cannot turn into a stampede. At the fast end of a busy
 // board most rows are laps driven from the rolling restart, which are filtered
 // out here, and a search that just kept walking the slice fired 142 requests and
@@ -60,7 +63,8 @@ export async function fetchEntryField(
   percentile: number,
   n: number,
   avoid: string[] = [],
-  slowSpread = SPREAD
+  slowSpread = SPREAD,
+  laps = 3
 ): Promise<FieldEntry[]> {
   if (!leaderboardEnabled()) return [];
   const times = await fetchTimeDistribution(mapUrl, trackVersion);
@@ -101,17 +105,15 @@ export async function fetchEntryField(
       }
       const order = [...shuffle(pool.filter((r) => !recent.has(r.user_id))), ...shuffle(pool.filter((r) => recent.has(r.user_id)))];
       const rest = order.slice(0, CANDIDATES);
-      return { got: await firstUsable(rest, base, BATCH, seen), rest };
+      return { got: await usableUpTo(rest, base, BATCH, seen, PER_SLICE), rest };
     })
   );
 
-  const out: FieldEntry[] = [];
-  const taken = new Set<string>();
-  for (const { got } of searched) {
-    if (!got || taken.has(got.userId!)) continue; // two slices can land on one player at the seams
-    taken.add(got.userId!);
-    out.push(got);
-  }
+  // Every usable lap found, once (two slices can land on one player at the seams), chosen on its RACE.
+  const cands = [...new Map(searched.flatMap((x) => x.got).map((e) => [e.userId!, { e, timeMs: e.timeMs, raceMs: raceMsOf(e, laps) }])).values()];
+  const targets = raceTargets(centreRaceMs(target, cands), n, SPREAD, slowSpread);
+  const out: FieldEntry[] = pickByRace(cands, targets).map((c) => c.e);
+  const taken = new Set<string>(out.map((e) => e.userId!));
   // A slice whose candidates were all rolling-start laps leaves a gap; fill it
   // from what the other slices did not use, so the grid still fills up.
   if (out.length < n) {
@@ -148,7 +150,8 @@ export async function fetchEntryField(
       }
     }
   }
-  // Grid order: the pack lines up slowest to fastest, same as before.
+  // Laps 2 and 3 dealt so the race changes hands (sim/racedirector.ts). Grid order: slowest to fastest, as before.
+  dealPack(out, [...new Set([...cands.map((c) => c.e), ...out])], out.length === n ? targets : null, laps);
   return out.sort((a, b) => a.timeMs - b.timeMs);
 }
 
@@ -182,11 +185,10 @@ async function usableIn(rows: Row[], base: Record<string, string>, seen: Set<str
   return out;
 }
 
-// Downloads candidates' ghosts a few at a time and returns the first usable one.
-async function firstUsable(order: Row[], base: Record<string, string>, batch: number, seen: Set<string>): Promise<FieldEntry | null> {
-  for (let i = 0; i < order.length; i += batch) {
-    const got = await usableIn(order.slice(i, i + batch), base, seen);
-    if (got.length) return got[0];
-  }
-  return null;
+// Downloads candidates' ghosts a batch at a time until `want` usable ones are in hand.
+async function usableUpTo(order: Row[], base: Record<string, string>, batch: number, seen: Set<string>, want: number): Promise<FieldEntry[]> {
+  const out: FieldEntry[] = [];
+  for (let i = 0; i < order.length && out.length < want; i += batch) out.push(...(await usableIn(order.slice(i, i + batch), base, seen)));
+  return out.slice(0, want);
 }
+const firstUsable = async (order: Row[], base: Record<string, string>, batch: number, seen: Set<string>) => (await usableUpTo(order, base, batch, seen, 1))[0] ?? null;

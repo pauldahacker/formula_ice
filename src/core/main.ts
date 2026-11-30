@@ -40,11 +40,12 @@ import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
 import { goalLine } from '../ui/format';
 import { y8Break } from '../net/y8ads';
 import { meltRaceField, meltScale, meltScaleNow, isDrifting, createProgress, raceResult, RACE_COLORS } from '../sim/meltrace';
-import { projectLap1, rivalLapTargetMs, pickRival } from '../sim/rival';
+import { projectLap1, rivalLapTargetMs, pickRival, answerOver } from '../sim/rival';
+import { createWrongWay } from '../sim/wrongway';
 import { placeRaceRecording } from '../sim/racelap';
 import type { FieldEntry } from '../sim/meltrace';
 import { createRaceBot } from '../sim/racebot';
-import { layoutRows, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
+import { layoutRows, rowFractions, racePaceMs, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
 import { stepPackMelt, freshRacer, doomOrder } from '../sim/packmelt';
 import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
@@ -249,28 +250,39 @@ async function init() {
     // Who is set to melt out this race, if anyone (sim/packmelt.ts).
     // Your own best is never the one set to melt out: it is the run you drove, not a pack cube.
     const doom = doomOrder(entries.map((e) => (e.self ? -1 : e.timeMs)), meltRace?.meltOuts ?? 0);
+    // The rival and its two chasers answer lap 1 from the leader's pool of real laps (sim/rival.ts).
+    const pool = entries.find((e) => e.rivals?.length)?.rivals;
+    const over = answerOver(entries.map((e, i) => ({ timeMs: e.timeMs, hasPool: !!e.rivals?.length, whole: !!e.race, doomed: doom[i] !== undefined })));
     return entries.map((entry, i) => {
       // Near-solid, not a hint: these are the cubes you are racing (Paul could not
       // pick them out of the desert at time trial's 0.45).
       const color = RACE_COLORS[i % RACE_COLORS.length];
       const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 0.85 }));
       // A race driven whole (your own best) is placed as it is; a lap is built into one.
-      const race = entry.race ? placeRaceRecording(entry.race, slots[i], roadFollower(mapSystem.builtTrack), mapData.start) : buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.flying, mapData.start);
+      const race = entry.race ? placeRaceRecording(entry.race, slots[i], roadFollower(mapSystem.builtTrack), mapData.start) : buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.dealt ?? entry.flying, mapData.start, !!entry.dealt); // dealt laps join at the speed the cube has (sim/racedirector.ts)
       g.show(race.recording);
-      // THE RIVAL (sim/rival.ts): one recording per candidate, all the same up to lap 2.
-      const variants = entry.rivals?.map((rv) => ({ ms: rv.timeMs, race: buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), rv.recording, mapData.start, true) }));
+      // THE RIVAL AND ITS CHASERS (sim/rival.ts): the chosen lap is built at the pick, the same as `race` up to lap 2.
+      const slot = slots[i];
+      const answer = pool && over[i] !== undefined ? { over: over[i]!, pool, build: (lap: GhostRecording) => buildRaceRecording(entry.recording, meltRace!.laps, undefined, slot, roadFollower(mapSystem.builtTrack), lap, mapData.start, true) } : undefined;
       // `pack`: this ghost's own melt (sim/packmelt.ts). `goneAt`: the step a melted
-      // ghost leaves the track, a second after it stops.
-      return { entry, ghost: g, race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1, variants, picked: !variants };
+      // ghost leaves the track, a second after it stops. `base`: the race before the pick, back on a restart.
+      return { entry, ghost: g, race, base: race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1, answer, picked: !answer };
     });
   }
   let seatedEntries = meltRace?.entries ?? [];
   let raceGhosts = seatPack(seatedEntries);
-  // Rows of three across the road, back a few seconds after they are taken
-  // (sim/raceflakes.ts). They replace survival's scatter on every lap.
-  const raceFlakes = meltRace && raceLapDistance ? layoutRows(mapSystem.builtTrack, raceLapDistance, raceLapMetres) : null;
+  // Rows of three across the road, one every few seconds of a racing lap, back
+  // a moment after they are taken (sim/raceflakes.ts). They replace survival's scatter.
+  // Re-laid when the rank's spacing changes (race.ts mutates the rule between races): fewer rows from Ice.
+  const layRaceFlakes = () => (meltRace && raceLapDistance ? layoutRows(mapSystem.builtTrack, raceLapDistance, raceLapMetres, rowFractions(racePaceMs(MAP_URL, TRAINER_MS), meltRace.rule.rowEveryS)) : null);
+  let raceFlakes = layRaceFlakes();
+  let raceRowsEvery = meltRace?.rule.rowEveryS;
   const raceRespawn = createRespawner();
   function applyRaceFlakes() {
+    if (meltRace && meltRace.rule.rowEveryS !== raceRowsEvery) {
+      raceRowsEvery = meltRace.rule.rowEveryS;
+      raceFlakes = layRaceFlakes();
+    }
     if (!survival || !raceFlakes) return;
     for (const f of raceFlakes) f.taken = false;
     raceRespawn.reset();
@@ -653,13 +665,23 @@ async function init() {
   // or steer is not a race they lost. Time trial still starts on the first input.
   const COUNT_BEAT_MS = 650; // 3, 2, 1: GO lands 1.95s after "3"
   const SLIDE_MS = 900; // "Slide!" alone on screen before the lap banner and lessons
-  const NUDGE_AFTER_MS = 1500; // past GO with nothing pressed: say which key
+  const NUDGE_AFTER_MS = 1500; // the clock running this long with the throttle untouched: say which key
   let raceSerial = 0; // bumped per restart, so a timer from the last race stays quiet
   let gridSince = -1; // when this grid was first drawn, -1 while not armed
   let countFrom = -1; // when "3" showed, -1 while not counting
-  let goAt = -1; // when the lights went out
   let firstGrid = true; // the page's first grid waits a second; a restart barely
   let drove = false; // any input since GO: race_start, as before, means "they drove"
+  // PRESS W (Paul, 2026-11-27), both modes: the clock is running and the throttle has
+  // not been touched - a turn key started a time trial, or the lights went out on a
+  // still cube. The start plate's own keys say which one (ui.flashGoHint). It replaced
+  // the race's "Press up to drive" line under "Slide!", which no time trial ever saw.
+  let ranSince = -1; // when this run's clock started
+  let accelerated = false; // forward input seen since
+  let goHintUp = false;
+  // WRONG WAY (sim/wrongway.ts): fed every physics step, shown per frame.
+  const wrongWay = createWrongWay();
+  let wrongWayNow = false;
+  let wrongWayUp = false;
   let shownBeat: number | null = null;
   const showBeat = (b: number | null) => {
     if (b === shownBeat) return;
@@ -822,6 +844,8 @@ async function init() {
       r.idx = 0;
       r.pack = freshRacer(r.pack.doomAt); // the same race again: the same cubes are set to go
       r.goneAt = -1;
+      r.race = r.base; // and they answer this race's lap 1, not the last one's
+      r.picked = !r.answer;
       r.tracker.reset();
       r.ghost.show(r.race.recording); // resets its trail, or it streaks from the finish to the grid
     }
@@ -858,6 +882,10 @@ async function init() {
     ui.hidePause();
     ui.showControls();
     driftHintUp = false;
+    ranSince = -1;
+    accelerated = goHintUp = false;
+    wrongWay.reset();
+    wrongWayNow = false;
     // Back to the bare start screen: the HUD only appears once you're driving.
     document.body.classList.add('pre-race');
     document.body.classList.remove('is-paused');
@@ -1739,16 +1767,27 @@ async function init() {
         drove = true;
         showBeat(null);
         trackEvent('race_start', trackSlug(MAP_URL));
-      } else if (!paused && performance.now() - goAt > NUDGE_AFTER_MS) showBeat(-1);
+      }
+    }
+    if (raceState === 'running' && !raceFinished && !accelerated) {
+      if (moveInput.forward > 0) {
+        accelerated = true;
+        if (goHintUp) ui.dismissHint('go');
+        goHintUp = false;
+      } else if (!goHintUp && !paused && performance.now() - ranSince > NUDGE_AFTER_MS) {
+        goHintUp = true;
+        ui.flashGoHint();
+      }
     }
 
     if (!paused) {
       if (raceState === 'idle' && !raceFinished && go) {
         raceState = 'running';
+        ranSince = performance.now();
+        accelerated = moveInput.forward > 0;
         if (meltRace) {
           firstGrid = false;
           countFrom = -1;
-          goAt = performance.now();
           showBeat(0);
           // Held through the lights: that is the perfect launch, and it is driving.
           if (input) drove = true;
@@ -1806,6 +1845,10 @@ async function init() {
         while (accumulator >= PHYSICS_TIMESTEP) {
           accumulator -= PHYSICS_TIMESTEP;
           stepPlayer(playerState, mapSystem, botDriving && raceBot ? raceBot.drive(playerState) : moveInput, PHYSICS_TIMESTEP);
+          if (!raceFinished && playerState.lastTrackQuery) {
+            const road = mapSystem.builtTrack.samples[playerState.lastTrackQuery.index].tangent;
+            wrongWayNow = wrongWay.step(playerState.vx, playerState.vz, road.x, road.z, PHYSICS_TIMESTEP, playerState.heading);
+          }
           // The cool-down: the pack keeps running, the melt and the verdict stop.
           // The cube still drives, so it still collects - a flake it drives
           // through on the victory lap should go into it (Paul). Scale 0: the
@@ -1844,17 +1887,17 @@ async function init() {
                 // (sim/rival.ts): the candidate that brings it home a hair behind the race the
                 // player's first lap predicts, its own lap 1 counted. Taken half a second before the line (rivalStep): up to there every
                 // variant is the same frame, from there each bends toward its own lap 2.
-                if (!r.picked && r.variants && raceStep >= r.race.rivalStep) {
+                if (!r.picked && r.answer && raceStep >= r.race.rivalStep) {
                   r.picked = true;
                   const lap1 = survival.state.lap >= 1 ? playerLap1Ms : null;
-                  const target = rivalLapTargetMs(projectLap1(survival.state.elapsedMs, survival.state.metres / Math.max(1, raceLapMetres), lap1), (r.race.secondLap / 120) * 1000, meltRace.laps, TRAINER_MS); // its lap 1 on the race clock: launch and grid hold included, not the board's rolling time
-                  const k = pickRival(r.variants.map((v) => v.ms), target);
+                  const target = rivalLapTargetMs(projectLap1(survival.state.elapsedMs, survival.state.metres / Math.max(1, raceLapMetres), lap1), (r.race.secondLap / 120) * 1000, meltRace.laps, TRAINER_MS, r.answer.over); // its lap 1 on the race clock: launch and grid hold included, not the board's rolling time
+                  const k = pickRival(r.answer.pool.map((v) => v.timeMs), target);
                   if (k >= 0) { // slower as readily as faster: a rival that eases off is the point
-                    r.race = r.variants[k].race;
+                    r.race = r.answer.build(r.answer.pool[k].recording);
                     r.ghost.swap(r.race.recording);
                   }
-                  // race_rival: time_ms the lap the player's lap 1 predicted, position which candidate was picked (1 = fastest).
-                  trackEvent('race_rival', trackSlug(MAP_URL), Math.round(target), { position: k + 1, field: r.variants.length, icicles: null });
+                  // race_rival (the leader only): time_ms the lap the player's lap 1 predicted, position which candidate was picked (1 = fastest).
+                  if (r.entry.rivals) trackEvent('race_rival', trackSlug(MAP_URL), Math.round(target), { position: k + 1, field: r.answer.pool.length, icicles: null });
                 }
                 // Past the line it drives a cool-down lap (sim/racelap.ts), then is gone.
                 const frames = r.race.recording.frames;
@@ -2414,6 +2457,11 @@ async function init() {
       ui.setSpeed(Math.hypot(playerState.vx, playerState.vz));
     }
 
+    const againstRoad = raceState === 'running' && !raceFinished && wrongWayNow;
+    if (againstRoad !== wrongWayUp) {
+      wrongWayUp = againstRoad;
+      ui.setWrongWay(againstRoad);
+    }
     const alpha = accumulator / PHYSICS_TIMESTEP;
     syncPlayerObject(player, playerState, mapSystem, alpha, delta);
     // Pause freezes puddle aging/dropping (delta 0) but keeps the shadow glued.

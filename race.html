@@ -105,9 +105,6 @@
       #race-count.go { font-size: clamp(48px, 11vh, 110px); color: #6cff9e; text-shadow: 0 0 22px rgba(108, 255, 158, 0.9), 4px 4px 0 rgba(4, 8, 40, 0.6);
         animation: race-slide 0.9s ease-out forwards; }
       /* Lower than the count: by the time it shows, the lap banner holds the middle. */
-      #race-count.nudge { top: 54%; font-size: clamp(18px, 3.4vh, 30px); max-width: calc(100vw - 32px); white-space: normal; animation: race-count-pulse 0.8s ease-in-out infinite alternate; }
-      #race-count .touch { display: none; }
-      @media (pointer: coarse) { #race-count .keys { display: none; } #race-count .touch { display: inline; } }
       @keyframes race-beat { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { opacity: 1; } to { transform: translate(-50%, -50%) scale(1); opacity: 0.85; } }
       @keyframes race-slide { from { transform: translate(-50%, -50%) scale(0.7); } 20% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; } to { transform: translate(-50%, -50%) scale(1.25); opacity: 0; } }
       @media (prefers-reduced-motion: reduce) { #race-count.beat, #race-count.go { animation: none; } }
@@ -176,9 +173,9 @@
       /* !important on the fill only: survivalhud.ts writes an inline gradient on
          this element every frame (its own ice-to-fire warmth), and an inline
          style beats any ordinary rule. */
-      body.ice-fast .sv-ice .sv-ice-fill { background: linear-gradient(90deg, #cfe9ff, #ffc07a) !important; }
+      body.ice-fast .sv-ice .sv-ice-fill { background: linear-gradient(0deg, #cfe9ff, #ffc07a) !important; }
       body.ice-fast .sv-ice .sv-ice-name { color: #ffc98f; }
-      body.ice-drift .sv-ice .sv-ice-fill { background: linear-gradient(90deg, #ffd166, #ff3d00) !important;
+      body.ice-drift .sv-ice .sv-ice-fill { background: linear-gradient(0deg, #ffd166, #ff3d00) !important;
         box-shadow: 0 0 20px rgba(255, 61, 0, 0.95); animation: ice-drain 0.36s linear infinite; }
       body.ice-drift .sv-ice .sv-ice-name { color: #ff7a33; }
       body.ice-drift .sv-ice .sv-ice-track { border-color: rgba(255, 122, 51, 0.75); box-shadow: 0 0 10px rgba(255, 92, 28, 0.35); }
@@ -447,6 +444,8 @@
     <div id="race-panel" class="folded" hidden>
       <button class="tab" id="rp-tab">Melt race tuning</button>
       <div class="body">
+        <label>melt rate x<input id="rp-rate" type="range" min="0.5" max="4" step="0.05" /><output id="rp-rate-v"></output></label>
+        <label>row every s<input id="rp-rows" type="range" min="2" max="10" step="0.2" /><output id="rp-rows-v"></output></label>
         <label>lead melt x<input id="rp-lead" type="range" min="1" max="3" step="0.05" /><output id="rp-lead-v"></output></label>
         <label>draft melt x<input id="rp-draft" type="range" min="0" max="1" step="0.05" /><output id="rp-draft-v"></output></label>
         <label>draft reach m<input id="rp-draftm" type="range" min="4" max="40" step="1" /><output id="rp-draftm-v"></output></label>

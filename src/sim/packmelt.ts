@@ -87,7 +87,7 @@ export function stepPackMelt(
     }
     for (const f of flakes) {
       if (f.taken) continue;
-      if ((f.x - p.x) ** 2 + (f.z - p.z) ** 2 > reachSq) continue;
+      if ((f.x - p.x) ** 2 + (f.z - p.z) ** 2 > (f.reach ? f.reach * f.reach : reachSq)) continue;
       f.taken = true;
       f.byGhost = true;
       r.melt = 0;

@@ -90,18 +90,19 @@ const MELT_FULL_S_FOR_TEST = 20;
 const { survivalMedalFor, nextSurvivalTarget } = await load('/src/data/survivalmedals.ts');
 const { unlockGate, isUnlocked, unlockedCount, medalsAway, nextToMedal } = await load('/src/data/unlocks.ts');
 const { meltScale, meltScaleNow, isDrifting, DRIFT_MELT_MULT, createProgress, raceResult, DEFAULT_RULE } = await load('/src/sim/meltrace.ts');
-const { ruleForRank } = await load('/src/sim/meltrank.ts');
+const { ruleForRank, FIRST_RACES } = await load('/src/sim/meltrank.ts');
 const { createPlayerState, stepPlayer } = await load('/src/sim/player.ts');
 const { flyingLap, buildRaceRecording, gridStart, roadFollower } = await load('/src/sim/racelap.ts');
 const { followTrackIndex, sampleGroundHeight } = await load('/src/sim/trackquery.ts');
 const { standingLap, isRolling, openingSpeed } = await load('/src/sim/racelaunch.ts');
 const ladderMod = await load('/src/sim/raceladder.ts');
 const { packRate, marginBonus, seededLadder, MARGIN_CAPS, EASE_MAX, topTaper } = await load('/src/sim/racepace.ts');
-const { TRACK_RACES, mapOpen, racesFor, finishedOf } = await load('/src/sim/racetracks.ts');
+const { LEGACY_TRACK_RACES, mapOpen, legacyOpened, finishedOf } = await load('/src/sim/racetracks.ts');
 const gpcheck = await load('/supabase/functions/_shared/gpcheck.ts');
 const { createRaceBot } = await load('/src/sim/racebot.ts');
 const { stepPackMelt, freshRacer, doomOrder, DOOM_AT } = await load('/src/sim/packmelt.ts');
-const { layoutRows, createRespawner } = await load('/src/sim/raceflakes.ts');
+const { layoutRows, rowFractions, racePaceMs, flakeReach, RACE_REACH_M, createRespawner } = await load('/src/sim/raceflakes.ts');
+const { createWrongWay, WRONG_WAY_AFTER_S, WRONG_WAY_CLEAR_S } = await load('/src/sim/wrongway.ts');
 
 // Every shipped map paired with the trainer recorded on it.
 const MAPS = [
@@ -1051,10 +1052,10 @@ check('race ladder: position moves the rating, and the peak rank opens the maps'
   eq(tierOf(fresh.rating).name, 'Snowflake', 'everyone starts as a Snowflake');
   near(packPercentile(fresh.rating), 0.8, 1e-9, 'racing laps slower than 80% of the board');
   const order = ['a', 'b', 'c', 'd', 'e', 'f'];
-  // (Tracks opened on ranks here until 2026-09-18; they open on races finished now - racetracks.ts, tested below.)
+  // (Tracks opened on ranks until 2026-09-18, on races finished until 2026-11-30; on a win now - racetracks.ts, tested below.)
   const promoted = applyRace({ rating: 0.29, medals: {}, races: 0 }, 'a', { position: 1, field: 6, dnf: false }, order);
   eq(promoted.promoted, 'Frost', 'a win from 290 reaches Frost');
-  eq(promoted.unlocked, null, 'and a rank opens no track any more');
+  eq(promoted.unlocked, 'b', 'the WIN opens the next track; the rank itself opens none');
   // A rank, once reached, is never lost, and in the climb a melt costs nothing at all.
   const melt = { position: 6, field: 6, dnf: true };
   const melted = applyRace(promoted.ladder, 'a', melt, order);
@@ -1212,14 +1213,41 @@ check('grinding a wall is not a drift, and does not melt like one', () => {
 });
 
 check('the melt eases in with the ranks, and the pack melts by the same rule', () => {
-  const rules = [0, 1, 2, 3, 4].map(ruleForRank);
+  const rules = [0, 1, 2, 3, 4].map((rank) => ruleForRank(rank)); // not .map(ruleForRank): the index would be read as a race count
   for (let i = 1; i < rules.length; i++) {
     eq(rules[i].rate > rules[i - 1].rate && rules[i].leadScale > rules[i - 1].leadScale, true, `rank ${i} melts a little faster, and leading costs a little more, than the rank below`);
     eq(rules[i].draftScale, rules[0].draftScale, 'drafting is the same at every rank: it is the skill');
   }
-  near(20 / (rules[0].rate * rules[0].leadScale), 22.9, 0.1, "a Snowflake LEADING has 22.9s of bar, where the old rule gave everyone 12.5");
-  eq(rules[4].rate * rules[4].leadScale < 1.6, true, 'and the top rank is still gentler in front than the old rule was for anyone');
-  eq(ruleForRank(9).rate, 1, 'past the top reads the top');
+  near(20 / (rules[0].rate * rules[0].leadScale), 18.8, 0.1, "a Snowflake LEADING has 18.8s of bar, where the first rule gave everyone 12.5");
+  // The climb is where newcomers are, and 8 of 86 melted in their first race at 0.7: at
+  // 0.85 slow recorded laps still never melt in the pack, and at 1 they start to (meltrank.ts).
+  eq([rules[0].rate, rules[0].leadScale, rules[1].rate, rules[1].leadScale], [0.85, 1.25, 0.93, 1.3], 'Snowflake and Frost: a step harder, measured');
+  eq(rules[1].rate < 1, true, 'and the whole climb stays under the rate where slow laps melt in the pack');
+  // A ladder's first two races keep the rate the climb had before that step; the third does not.
+  eq(FIRST_RACES, 2, 'two races');
+  eq([ruleForRank(0, 0).rate, ruleForRank(0, 1).rate, ruleForRank(0, 2).rate], [0.7, 0.7, rules[0].rate], 'a newcomer: gentle, gentle, then the rank');
+  eq([ruleForRank(1, 0).rate, ruleForRank(1, 2).rate], [0.78, rules[1].rate], 'a veteran seeded at Frost starts on Frost as it was');
+  eq(ruleForRank(0, 0).rate < rules[0].rate && ruleForRank(1, 0).rate < rules[1].rate, true, 'and gentle means gentler');
+  for (const rank of [2, 3, 4]) eq(ruleForRank(rank, 0), rules[rank], `rank ${rank}: nothing is eased from Ice up`);
+  eq({ ...ruleForRank(0, 0), rate: 0 }, { ...rules[0], rate: 0 }, 'only the rate differs: the rows and the lead cost are the rank\'s');
+  // From Ice up it has to be felt, and still be driven: a leader crossing ONE gap between
+  // refills at a racing pace spends about a third of the bar at the top rank, and the six
+  // tracks ask the same of them to within a tenth (Bumpy Slide asked a fifth more, spaced on bronze).
+  const spends = [];
+  for (const t of TRACKS) {
+    const pace = racePaceMs(t.url, t.medals.bronze);
+    const gapS = (rank) => pace / 1000 / (rowFractions(pace, rules[rank].rowEveryS).length + 1);
+    const spent = (gapS(4) * rules[4].rate * rules[4].leadScale) / 20;
+    spends.push(spent);
+    eq(spent > 0.3 && spent <= 0.45, true, `${t.name}: a Blizzard leader spends ${(spent * 100).toFixed(0)}% of the bar per gap at racing pace`);
+    // A Snowflake can miss a row while leading at a newcomer's pace (1.6x a racing lap) and keep a third.
+    const missed = (2 * gapS(0) * 1.6 * rules[0].rate * rules[0].leadScale) / 20;
+    eq(missed < 0.67, true, `${t.name}: a slow Snowflake leader who misses a row has spent ${(missed * 100).toFixed(0)}% of the bar, and keeps a third`);
+    eq(gapS(0) < gapS(4), true, `${t.name}: the climb meets a refill more often than the ranked zone`);
+  }
+  eq(Math.max(...spends) / Math.min(...spends) < 1.12, true, `no track asks over a tenth more than another (${spends.map((x) => (x * 100).toFixed(0)).join(' ')}%)`);
+  eq(rules[2].rate >= 1 && rules[4].rate >= 1.4, true, 'Ice melts at the old top rate or faster, Blizzard 40% faster');
+  eq(ruleForRank(9).rate, rules[4].rate, 'past the top reads the top');
   eq(meltScaleNow(1.25, false, 0.7), 1.25 * 0.7, "the player's melt takes the rate");
   // The pack, at two rates: same position, same time, the bar differs by exactly the rate.
   const melted = (rate) => {
@@ -1235,7 +1263,7 @@ check('the melt eases in with the ranks, and the pack melts by the same rule', (
 // from the rank board - invisible from inside the game, so it is pinned here.
 check("the server's rank-board check accepts what the game can produce, and little else", () => {
   const { TIERS, DEMOTION_BUFFER, START_RATING, applyRace, freshLadder, rankOf, points } = ladderMod;
-  const mapOpenAll = (l) => [0, 1, 2, 3, 4, 5].filter((i) => mapOpen(i, l)).length;
+  const mapOpenAll = (l) => [0, 1, 2, 3, 4, 5].filter((i) => mapOpen(i, l, ['a', 'b', 'c', 'd', 'e', 'f'])).length;
   const { TIER_FROM, CEILING, START, MAX_PER_RACE, tierAllowed, checkStanding } = gpcheck;
   eq(TIER_FROM, TIERS.map((t) => points(t.from)), "the server's rank lines are the client's");
   eq(gpcheck.DEMOTION_BUFFER, points(DEMOTION_BUFFER), 'and its demotion buffer');
@@ -1271,7 +1299,7 @@ check("the server's rank-board check accepts what the game can produce, and litt
   // A VETERAN's pace is seeded; their icicles start at Frost (racepace.ts seededLadder, migration 0048).
   const vet = seededLadder(998);
   eq([vet.rating, vet.peak, vet.races, vet.seed], [0.3, 0.3, 0, 998], 'seeded at 998: starting at the Frost line with everything to win');
-  eq([mapOpenAll(vet), rankOf(vet)], [2, 1], 'Frost, and two tracks, like anyone: tracks open on races finished');
+  eq([mapOpenAll(vet), rankOf(vet)], [1, 1], 'Frost, and the first track, like anyone: tracks open on wins');
   eq(seededLadder(250).rating, 0.25, 'a seed under Frost starts at the seed');
   eq(seededLadder(90).rating, 0.2, "and never under a newcomer's 200, however slow the seed");
   const startOf = (seed) => Math.min(300, Math.max(200, seed)); // 0048's start_icicles: the same rule, server side
@@ -1368,6 +1396,97 @@ for (let i = 0; i < 2; i++) {
     }
   });
 }
+
+// THE RACE DIRECTOR (Paul, 2026-11-30; sim/racedirector.ts): laps 2 and 3 dealt so the race changes
+// hands. Before it, the lap-1 leader won 15 live packs of 15 and at most one pair in ten swapped.
+check('the race director: the lap-1 leader is caught, places change, and the finish stays where it was aimed', async () => {
+  const { direct, dealPack, MIN_SWAPS, MAX_SWAPS, MAX_ERR_MS, LEADER_HOLDS } = await load('/src/sim/racedirector.ts');
+  const lap1 = [16500, 17200, 17400, 17800, 18300];
+  const targets = [49000, 50200, 51400, 52600, 53800];
+  const pool = [15600, 15900, 16100, 16300, 16500, 16700, 16900, 17200, 17500, 17800];
+  let leaderWon = 0;
+  for (let seed = 0; seed < 40; seed++) {
+    let x = seed * 7919 + 1; const rng = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+    const d = direct(lap1, targets, pool, rng);
+    eq(d !== null, true, 'a pool this wide makes a race');
+    const fin = d.map((x) => x.finishMs);
+    if (fin[0] === Math.min(...fin)) leaderWon++;
+    let swaps = 0;
+    for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) if ((lap1[i] - lap1[j]) * (fin[i] - fin[j]) < 0) swaps++;
+    eq(swaps >= MIN_SWAPS && swaps <= MAX_SWAPS, true, `seed ${seed}: ${swaps} pairs change places`);
+    const sorted = [...fin].sort((a, b) => a - b);
+    sorted.forEach((f, k) => eq(Math.abs(f - targets[k]) <= MAX_ERR_MS, true, `seed ${seed}: finish ${k + 1} within ${MAX_ERR_MS}ms of its target`));
+    d.forEach((x, i) => eq(x.laps[0] !== x.laps[1], true, 'two different laps, not one lap twice'));
+  }
+  eq(leaderWon > 0 && leaderWon <= 40 * LEADER_HOLDS * 2, true, `the lap-1 leader won ${leaderWon} of 40: sometimes, never as a rule`);
+  eq(direct(lap1, targets, [16000], Math.random), null, 'no pool, no deal: the pack races as recorded');
+  eq(direct(lap1, targets, [11000, 11100], Math.random), null, 'a pool that cannot reach the targets: no deal');
+  // Real laps, built as seating builds them: the dealt race finishes where the director planned it.
+  const pack = pub('packs/track2-newcomer.json');
+  const es = pack.entries.map((x) => ({ name: x.name, timeMs: x.timeMs, recording: decodeGhost(x.recording), flying: x.flying ? decodeGhost(x.flying) : undefined }));
+  const extra = pack.entries[0].rivals.filter((r) => r.timeMs > 19000 && r.timeMs < 27000).map((r) => ({ recording: decodeGhost(r.recording), flying: decodeGhost(r.recording) }));
+  const out = es.slice(1);
+  dealPack(out, [...out, ...extra], [67000, 68500, 70000, 71500], 3, () => 0.5); // spaced as the search now spaces them (sim/packpick.ts)
+  eq(out.every((e) => e.dealt?.length === 2), true, 'every cube of a searched pack is dealt two laps');
+  for (const e of out) {
+    const built = buildRaceRecording(e.recording, 3, 1 / 120, undefined, undefined, e.dealt, undefined, true);
+    const planned = (e.recording.frames.length + e.dealt[0].frames.length + e.dealt[1].frames.length) / 120;
+    near(built.finishMs / 1000, planned, 1.0, `${e.name}: the built race is the dealt one (a faster lap entered at the speed it has costs a little)`);
+  }
+});
+
+// PICKED BY RACE TIME (Paul, 2026-11-30; sim/packpick.ts): a lap time said little about the race a slow
+// cube drives, and neighbours finished 4-8s apart. The pack is chosen on the race itself.
+check('a searched pack is chosen on race time: evenly spaced, and the estimate is the race the game builds', async () => {
+  const { raceMsOf, raceTargets, centreRaceMs, pickByRace } = await load('/src/sim/packpick.ts');
+  const t = raceTargets(50000, 5, 0.06, 0.06);
+  near(t[0], 50000 * (1 - 0.06 + 0.012), 1e-6, 'the fastest aims inside the window');
+  for (let k = 1; k < 5; k++) near(t[k] - t[k - 1], 50000 * 0.024, 1e-6, 'one even step between cubes');
+  near(centreRaceMs(16000, [{ timeMs: 15000, raceMs: 45000 }, { timeMs: 20000, raceMs: 62000 }, { timeMs: 17000, raceMs: 50000 }]), 16000 * 3, 1e-6, "the target lap at the median race-over-lap (2.94, 3.0, 3.1)");
+  const c = (raceMs) => ({ raceMs });
+  eq(pickByRace([c(61.8), c(63.2), c(65.5), c(73.2), c(73.6), c(64.0), c(66.9)], [62, 63.5, 65, 66.5, 68]).map((x) => x.raceMs), [61.8, 63.2, 65.5, 66.9, 64.0], 'nearest each target, each cube once: no 7s hole when a closer lap was found');
+  eq(pickByRace([c(50)], [49, 51]).length, 1, 'fewer candidates, fewer cubes: the search fills the rest');
+  for (let i = 0; i < 2; i++) {
+    const track = TRACKS[i];
+    const pack = pub(`packs/${track.url.split('/').pop().replace(/\.json$/, '')}-newcomer.json`);
+    for (const x of pack.entries) {
+      const e = { recording: decodeGhost(x.recording), flying: x.flying ? decodeGhost(x.flying) : undefined };
+      near(raceMsOf(e, 3) / 1000, buildRaceRecording(e.recording, 3, 1 / 120, undefined, undefined, e.flying).finishMs / 1000, 0.3, `${x.name}: the estimate is the race seating builds`);
+    }
+  }
+});
+
+// THE CHASERS (Paul, 2026-11-29; sim/rival.ts): the two fastest cubes left racing answer lap 1 from the
+// rival's pool, so a newcomer wins with the pack a few seconds back instead of 15-30s (the fixed laps did).
+check('the chasers are the fastest cubes left racing, and on the shipped packs they finish a few seconds behind', async () => {
+  const { answerOver, rivalLapTargetMs, predictRaceMs, pickRival, HAIR, CHASE } = await load('/src/sim/rival.ts');
+  const { doomOrder } = await load('/src/sim/packmelt.ts');
+  const e = (timeMs, o = {}) => ({ timeMs, hasPool: false, whole: false, doomed: false, ...o });
+  eq(answerOver([e(13000, { hasPool: true }), e(21000), e(22000), e(24000, { doomed: true }), e(26000, { doomed: true })]), [HAIR, CHASE[0], CHASE[1], undefined, undefined], 'the leader, then the two fastest not set to melt');
+  eq(answerOver([e(13000, { hasPool: true }), e(20000, { whole: true }), e(22000), e(21000)]), [HAIR, undefined, CHASE[1], CHASE[0]], 'your own best never chases: it is a race as driven');
+  eq(answerOver([e(21000), e(22000)]), [undefined, undefined], 'no pool, no answers: a searched pack races as recorded');
+  for (let i = 0; i < 2; i++) {
+    const track = TRACKS[i];
+    const slug = track.url.split('/').pop().replace(/\.json$/, '');
+    const pack = pub(`packs/${slug}-newcomer.json`);
+    const pool = pack.entries[0].rivals.map((r) => r.timeMs);
+    const doom = doomOrder(pack.entries.map((x) => x.timeMs), 2); // Snowflake's two melt-outs: the most a newcomer pack loses
+    const over = answerOver(pack.entries.map((x, k) => ({ timeMs: x.timeMs, hasPool: !!x.rivals, whole: false, doomed: doom[k] !== undefined })));
+    eq(over.filter((o) => o !== undefined && o !== HAIR).length, 2, `${slug}: two chasers`);
+    for (const lap1 of [15400, 18900, 21400, 26300, 36100]) {
+      const predicted = predictRaceMs(lap1, 3, track.medals.bronze);
+      pack.entries.forEach((x, k) => {
+        if (over[k] === undefined || over[k] === HAIR) return;
+        const own = buildRaceRecording(decodeGhost(x.recording), 3, 1 / 120, undefined, undefined, x.flying ? decodeGhost(x.flying) : undefined);
+        const lap1Race = (own.secondLap / 120) * 1000;
+        const pick = pool[pickRival(pool, rivalLapTargetMs(lap1, lap1Race, 3, track.medals.bronze, over[k]))];
+        const behind = (lap1Race + 2 * pick - predicted) / 1000;
+        // Two laps double any step in the pool: a gap at the slow end is filled with makepack.mjs --add.
+        eq(behind > 0.5 && behind < (over[k] === CHASE[0] ? 6 : 8), true, `${slug}, a ${lap1 / 1000}s lap 1: ${x.name} finishes ${behind.toFixed(1)}s behind the predicted race (${(predicted/1000).toFixed(1)}s; its lap 1 ${(lap1Race/1000).toFixed(1)}s, picked ${(pick/1000).toFixed(1)}s)`);
+      });
+    }
+  }
+});
 
 // THE RIVAL (Paul, 2026-10-07; sim/rival.ts): the leader's lap 2 answers the player's lap 1,
 // joined at the line by the physics, never by a jump.
@@ -1508,22 +1627,25 @@ check('winning by a margin pays, by rank, and a veteran starts at Frost', () => 
   for (let i = 1; i < gains.length; i++) eq(gains[i] <= gains[i - 1], true, `each rank up pays less (${gains.join(', ')})`);
 });
 
-check('tracks open on races finished', () => {
+check('each track opens on a win on the one before it, and an old ladder keeps what it had', () => {
   const { applyRace, freshLadder } = ladderMod;
   const order = ['a', 'b', 'c', 'd', 'e', 'f'];
-  const fin = (l, position = 3) => applyRace(l, 'a', { position, field: 6, dnf: false }, order);
-  // Tracks: by races FINISHED.
-  eq(TRACK_RACES, [0, 0, 3, 8, 15, 25], 'two open, then at 3, 8, 15 and 25 finishes');
+  const race = (l, track, position, dnf = false) => applyRace(l, track, { position, field: 6, dnf }, order);
   let n = freshLadder();
-  eq([0, 1, 2].map((i) => mapOpen(i, n)), [true, true, false], 'a newcomer has two');
-  n = applyRace(n, 'a', { position: 6, field: 6, dnf: true }, order).ladder;
-  eq([n.races, finishedOf(n)], [1, 0], 'a melt is a race run, and not a race finished');
-  let opened = null;
-  for (let i = 0; i < 3; i++) { const o = fin(n, 4); opened = o.unlocked ?? opened; n = o.ladder; }
-  eq([finishedOf(n), mapOpen(2, n), opened], [3, true, 'c'], 'three finishes, even in fourth, open the third track - and the race that did it says so');
-  eq(mapOpen(5, { rating: 0.95, medals: {}, races: 4, finished: 4, peak: 0.95 }), false, 'no rank opens a track any more, however high');
+  eq([0, 1].map((i) => mapOpen(i, n, order)), [true, false], 'a newcomer has the first track');
+  let o = race(n, 'a', 2);
+  eq([mapOpen(1, o.ladder, order), o.unlocked], [false, null], 'second is not a win');
+  o = race(o.ladder, 'a', 1);
+  eq([mapOpen(1, o.ladder, order), o.unlocked], [true, 'b'], 'a win opens the next track, and the race that did it says so');
+  n = o.ladder;
+  for (let i = 0; i < 30; i++) n = race(n, 'a', 1).ladder;
+  eq(mapOpen(2, n, order), false, 'winning the same track again opens nothing further');
+  eq(mapOpen(2, race(n, 'b', 1).ladder, order), true, 'a win on the second opens the third');
+  eq(race(race(n, 'b', 1).ladder, 'b', 4).ladder.medals.b, 'gold', 'a worse race later never takes a track back');
+  eq(LEGACY_TRACK_RACES, [0, 0, 3, 8, 15, 25], 'the old rule, kept only to count what old ladders had');
+  eq([legacyOpened({ rating: 0.4, medals: {}, races: 9 }), legacyOpened({ rating: 0.4, medals: {}, races: 2, finished: 2 })], [4, 2], 'nine races had opened four tracks; two had opened two');
+  eq([0, 1, 2, 3, 4].map((i) => mapOpen(i, { rating: 0.4, medals: {}, races: 9, opened: 4 }, order)), [true, true, true, true, false], 'an old ladder keeps those four, and the fifth asks for a win on the fourth');
   eq(finishedOf({ rating: 0.4, medals: {}, races: 9 }), 9, 'a ladder stored before finishes were counted reads its races');
-  eq(racesFor(9), 25, 'a seventh track would ask for the last number');
 });
 
 // A rolling lap's recording begins wherever that player crossed the line - measured
@@ -1716,6 +1838,116 @@ check('race flake rows sit on the road and come back after the delay', () => {
   eq(rows[0].taken, true, 'and just under the delay');
   re.step(rows, 14);
   eq(rows[0].taken, false, 'back after four seconds');
+});
+
+check('a race refill every few seconds on every track, and on every branch of a fork', () => {
+  const counts = [];
+  const climb = [];
+  const CLIMB_EVERY_S = ruleForRank(0).rowEveryS;
+  for (const t of TRACKS) {
+    const pace = racePaceMs(t.url, t.medals.bronze);
+    climb.push(rowFractions(pace, CLIMB_EVERY_S).length);
+    const slug = t.url.split('/').pop().replace('.json', '');
+    const sys = createMapSystem(pub(t.url.replace(/^\//, '')));
+    const trainer = { name: 't', timeMs: 1, rate: 1, recording: decodeGhost(String(pub(`tutors/${slug}_lap1.json`).blob)) };
+    const lapDistance = buildLapDistance(sys.builtTrack, trainer);
+    const fr = rowFractions(pace);
+    counts.push(fr.length);
+    // The line is a refill too, so n rows cut the lap into n + 1 equal waits.
+    const gapS = pace / 1000 / (fr.length + 1);
+    eq(gapS >= 3.4 && gapS <= 3.9, true, `${t.name}: ${gapS.toFixed(2)}s between refills at a racing pace`);
+    near(fr.at(-1), 1 - 1 / (fr.length + 1), 1e-9, `${t.name}: the last row is one whole gap before the line`);
+    for (const layout of [fr, rowFractions(pace, CLIMB_EVERY_S)]) {
+      const rows = layoutRows(sys.builtTrack, lapDistance, Math.max(...lapDistance), layout);
+      eq(rows.length % 3, 0, `${t.name}: rows of three`);
+      const perPath = sys.builtTrack.paths.map(() => 0);
+      for (const f of rows) {
+        const i = findContainingSampleIndex(sys.builtTrack, f.x, f.z, f.y, 3);
+        eq(i >= 0, true, `${t.name}: flake at ${f.x.toFixed(1)},${f.z.toFixed(1)} is over the road`);
+        perPath[sys.builtTrack.samples[i].pathIndex]++;
+        eq(f.reach >= RACE_REACH_M, true, `${t.name}: a flake never reaches less than the narrow-road 1.8m`);
+      }
+      // A ROW IS THE SAME TARGET ON EVERY ROAD: its three flakes are spread over the
+      // width they sit on, and together reach across 70-100% of it, wide or narrow.
+      for (let r = 0; r < rows.length; r += 3) {
+        const span = Math.hypot(rows[r + 2].x - rows[r].x, rows[r + 2].z - rows[r].z);
+        const width = rows[r].reach >= RACE_REACH_M + 1e-6 ? rows[r].reach / (0.8 / 6) : null; // the road, read back off the reach
+        if (width === null) continue; // narrow road: 1.8m each, and three of them all but fill it
+        const covered = Math.min(width, 6 * rows[r].reach);
+        eq(covered / width >= 0.7 && span < width, true, `${t.name}: a row reaches across ${((covered / width) * 100).toFixed(0)}% of a ${width.toFixed(0)}m road`);
+      }
+      // Two paths between the same two junctions are a fork: whichever you take, the same refills.
+      sys.builtTrack.paths.forEach((a, i) =>
+        sys.builtTrack.paths.forEach((b, j) => {
+          if (j > i && a.from === b.from && a.to === b.to) eq(perPath[i], perPath[j], `${t.name}: both sides of the fork ${a.from} to ${a.to} carry the same flakes (${layout.length} rows)`);
+        })
+      );
+      eq(rows.length >= layout.length * 3, true, `${t.name}: every row is laid`);
+    }
+  }
+  eq(counts, [3, 3, 4, 3, 8, 6], 'from Ice: three or four rows on the short tracks, eight and six on the long two');
+  eq(climb, [4, 4, 5, 4, 10, 7], 'in the climb: four or five on the short tracks, ten and seven on the long two');
+  eq(racePaceMs('maps/unlisted.json', 20000), 16400, 'a track with no measured pace reads 0.82 of its trainer lap');
+  eq([flakeReach(10), flakeReach(13.5), flakeReach(30)], [1.8, 1.8, 4], 'a flake reaches 1.8m on a narrow road and 2/15 of a wide one');
+  eq(ruleForRank(1).rowEveryS, CLIMB_EVERY_S, 'Frost is in the climb too');
+  eq(ruleForRank(2).rowEveryS, ruleForRank(4).rowEveryS, 'and Ice is where the rows thin out');
+  eq(rowFractions(undefined).length, 4, 'a track with no trainer lap keeps four rows a lap');
+});
+
+check('wrong way: travelling against the road for a moment, not a spin, a slide or a stop', () => {
+  const dt = 1 / 120;
+  const run = (w, vx, vz, seconds) => {
+    let on = false;
+    for (let i = 0; i < Math.round(seconds * 120); i++) on = w.step(vx, vz, 0, 1, dt); // the road runs +z
+    return on;
+  };
+  const w = createWrongWay();
+  eq(run(w, 0, 30, 5), false, 'with the road: never');
+  eq(run(w, 0, -30, WRONG_WAY_AFTER_S - 0.1), false, 'backwards for less than the hold (a spin passing through): not yet');
+  eq(run(w, 0, -30, 0.2), true, 'held past it: the sign goes up');
+  eq(run(w, 0, 0, 3), true, 'stopped facing it: still up');
+  eq(run(w, 30, 0, 1), true, 'a slide across the road does not clear it');
+  eq(run(w, 0, 30, WRONG_WAY_CLEAR_S - 0.1), true, 'nor a blink of forward travel');
+  eq(run(w, 0, 30, 0.2), false, 'driving on with the road takes it down');
+  eq(run(w, 30, -5, 5), false, 'sideways, drifting a little backwards: a slide, not a direction');
+  eq(run(w, 0, -3, 5), false, 'creeping back off a wall, under the speed floor: parked');
+  // REVERSING is never the wrong way (Paul, 2026-11-30): heading 0 faces -z in player.ts, so +z travel is backwards.
+  const rev = (w, vz, heading, seconds) => { let on = false; for (let i = 0; i < Math.round(seconds * 120); i++) on = w.step(0, vz, 0, -1, dt, heading); return on; };
+  const r = createWrongWay();
+  eq(rev(r, 30, 0, 3), false, 'facing with the road (-z) and reversing against it: no sign');
+  eq(rev(r, 30, Math.PI, 3), true, 'facing against the road and driving forward against it: the sign');
+  eq(rev(r, 30, 0, 0.1), false, 'and reversing takes it down at once');
+  run(w, 0, -30, 2);
+  w.reset();
+  eq(run(w, 0, 0, 1), false, 'a restart clears it');
+  // Interrupted before the hold, twice: the two halves do not add up.
+  run(w, 0, -30, WRONG_WAY_AFTER_S * 0.6);
+  run(w, 30, 0, 0.1);
+  eq(run(w, 0, -30, WRONG_WAY_AFTER_S * 0.6), false, 'two short spells do not add up to one long one');
+});
+
+check('wrong way: never on a trainer lap, almost always on the same lap driven backwards, on all six tracks', () => {
+  for (const [mapFile, tutFile] of MAPS) {
+    const sys = createMapSystem(pub(mapFile));
+    const frames = decodeGhost(String(pub(tutFile).blob)).frames;
+    const drive = (order) => {
+      const w = createWrongWay();
+      let hint = 0;
+      let on = 0;
+      for (let k = 1; k < order.length; k++) {
+        const a = frames[order[k - 1]];
+        const b = frames[order[k]];
+        hint = followTrackIndex(sys.builtTrack, b.x, b.z, hint);
+        const t = sys.builtTrack.samples[hint].tangent;
+        if (w.step((b.x - a.x) * 120, (b.z - a.z) * 120, t.x, t.z, 1 / 120)) on++;
+      }
+      return on / (order.length - 1);
+    };
+    const forward = frames.map((_, i) => i);
+    eq(drive(forward), 0, `${mapFile}: the trainer's own lap never reads as the wrong way`);
+    const share = drive([...forward].reverse());
+    eq(share > 0.9, true, `${mapFile}: the same lap backwards reads as the wrong way ${(share * 100).toFixed(0)}% of the time`);
+  }
 });
 
 // --- Ghost codec -----------------------------------------------------------

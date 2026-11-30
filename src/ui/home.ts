@@ -132,10 +132,10 @@ export function renderHome(tracks: TrackDef[]): void {
   list.className = 'track-list';
   list.addEventListener('track-locked', (e) => {
     const { track, away, race } = (
-      e as CustomEvent<{ track: TrackDef; gate: TrackDef; away: number; race: { races: number; away: number } | null }>
+      e as CustomEvent<{ track: TrackDef; gate: TrackDef; away: number; race: { after: TrackDef } | null }>
     ).detail;
     if (race) {
-      subtitle.textContent = `Finish ${race.away} more race${race.away === 1 ? '' : 's'} to unlock ${displayName(track)}`;
+      subtitle.textContent = `Win a race on ${displayName(race.after)} to unlock ${displayName(track)}`;
       subtitle.classList.add('hint');
       clearTimeout(hintTimer);
       hintTimer = window.setTimeout(paintProgress, 3500);

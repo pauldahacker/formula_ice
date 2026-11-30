@@ -28,6 +28,7 @@ export type MeltRaceRule = {
   draftM: number;
   /** The whole melt, scaled: below 1 the bar lasts longer. The pack melts by it too. Absent is 1. */
   rate?: number;
+  rowEveryS?: number; // seconds of a racing lap between refills (sim/raceflakes.ts rowFractions); absent is ROW_EVERY_S
 };
 // Starting values, not measured ones: lead costs 60% more melt, a draft halves
 // it, and a draft is anything inside roughly two cube lengths of road.
@@ -165,7 +166,7 @@ export function raceResult(
 // THE SEAM race.html uses to hand main.ts a field. Null in the shipped game, so
 // nothing below the seam runs for a player; set before main.ts is imported.
 /** `recording` starts from rest. `flying`: the lap as driven, when it was a rolling one given a launch (sim/racelaunch.ts) - laps two and three use it as it is. */
-export type FieldEntry = { userId?: string; name: string; timeMs: number; recording: GhostRecording; flying?: GhostRecording; /** A race driven whole, placed as it is (the player's own best, data/bestrun.ts): `recording` is then unused. */ race?: RaceRecording; self?: boolean; /** Candidate flying laps for laps 2 and 3, by lap ms (sim/rival.ts): the leader of a shipped pack. */ rivals?: { timeMs: number; recording: GhostRecording }[] };
+export type FieldEntry = { userId?: string; name: string; timeMs: number; recording: GhostRecording; flying?: GhostRecording; /** A race driven whole, placed as it is (the player's own best, data/bestrun.ts): `recording` is then unused. */ race?: RaceRecording; self?: boolean; /** Candidate flying laps for laps 2 and 3, by lap ms (sim/rival.ts): the leader of a shipped pack. */ rivals?: { timeMs: number; recording: GhostRecording }[]; /** Laps 2 and 3, dealt from the pack's flying laps (sim/racedirector.ts). */ dealt?: GhostRecording[] };
 export type RaceClock = { lap: number; laps: number; elapsedMs: number; /** the player's metres along the race */ progress: number };
 /** A ghost in the running order: metres along the race, and its time once its laps are run. */
 export type GhostStanding = { name: string; progress: number; finishedMs: number | null; melted?: boolean };
@@ -182,7 +183,7 @@ export type MeltRaceField = {
   onFinish?: (r: RaceResult) => void;
   /** Every frame: where each ghost's name tag goes on screen, and whether it shows. */
   onTags?: (tags: { name: string; x: number; y: number; on: boolean; dist: number }[]) => void;
-  /** Lobby (race.ts): no pack, the camera rides, nothing counts; cleared + restart() seats the grid. Count-in beats: 3, 2, 1, 0 = GO, -1 = nothing pressed since, null = clear. */
+  /** Lobby (race.ts): no pack, the camera rides, nothing counts; cleared + restart() seats the grid. Count-in beats: 3, 2, 1, 0 = GO, null = clear. */
   lobby?: boolean;
   onCountdown?: (beat: number | null) => void;
   /** Every restart, from any source (R, the pause panel, the card's Race again): back to the grid. */
@@ -194,6 +195,4 @@ let field: MeltRaceField | null = null;
 export function setMeltRaceField(f: MeltRaceField | null): void {
   field = f;
 }
-export function meltRaceField(): MeltRaceField | null {
-  return field;
-}
+export const meltRaceField = (): MeltRaceField | null => field;

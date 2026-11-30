@@ -368,7 +368,7 @@ const FLAKE_HOVER = 0.55;
 /** One pickup, in world space. Plain numbers: sim/ does not know about meshes.
  *  `byGhost`: taken by a melt-race ghost, so it vanishes rather than flying into
  *  the player's cube (render/snowflake.ts). */
-export type Flake = { x: number; y: number; z: number; taken: boolean; byGhost?: boolean };
+export type Flake = { x: number; y: number; z: number; taken: boolean; byGhost?: boolean; /** Its own pickup radius, metres: a race row on a wide road (sim/raceflakes.ts). Absent is the run's. */ reach?: number };
 
 /** The melt race's variant of the rule (race.html). `flatMelt`: no per-lap ramp
  *  - a three-lap race is decided by position, not by which lap you are on.
@@ -731,7 +731,7 @@ export function createSurvival(
         if (f.taken) continue;
         const dx = player.x - f.x;
         const dz = player.z - f.z;
-        if (dx * dx + dz * dz > reachSq) continue;
+        if (dx * dx + dz * dz > (f.reach ? f.reach * f.reach : reachSq)) continue;
         f.taken = true;
         state.flakesLeft--;
         // A FULL refill, not a top-up. Partial credit turns every flake into

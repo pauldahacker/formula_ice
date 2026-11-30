@@ -86,7 +86,17 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   next restart, reusing the ghost cubes. **There is no page reload between races**
   - there was, and it put a loading screen at the moment players decide to go again.
 - **Opponents are time-trial laps** (`net/ghostfield.ts`), drawn in slices of lap
-  time around a target pace. A pack is ALWAYS five: fast players' best laps are
+  time around a target pace, then CHOSEN ON RACE TIME (`sim/packpick.ts`, Paul
+  2026-11-30): each slice keeps three usable laps and one cube is taken nearest each
+  evenly spaced three-lap race. By lap time, packs at 300 icicles and below finished
+  4-8s apart; by race time, 1-2s. The newcomer slow spread is 0.08 (was 0.2).
+- **Laps 2 and 3 are DEALT** (`sim/racedirector.ts`, Paul 2026-11-30: "the leading
+  cube should get overtaken"). Each cube kept its own flying lap, so the lap-1 leader won
+  15 live packs of 15. Now each keeps its lap 1 and is dealt two different real flying
+  laps from the ones the search downloaded (`FieldEntry.dealt`), so its finish lands on
+  a target in an order that is not lap 1's: 3-6 pairs of ten change places and the lap-1
+  leader is caught 4 races in 5. Losers fade on lap 3, gainers charge. No deal possible
+  (a thin pool) and the pack races as recorded. Shipped first-race packs are not dealt. A pack is ALWAYS five: fast players' best laps are
   rolling-start laps, which used to be refused and left the top ranks with grids of
   3, 1 and 0. They are given a synthetic standing launch (`sim/racelaunch.ts`) and
   used as recorded for laps two and three. **Every cube on the grid has the same
@@ -125,8 +135,28 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
 - **The grid is measured from the player's spawn** (`sim/racegrid.ts` `slotFromSpawn`),
   not from a recording's first frame: a rolling lap begins wherever that player
   crossed the line, up to 9m to one side of the spawn and past it.
-- **Tracks open on races FINISHED** (`sim/racetracks.ts`), not on rank and not on
-  time trial's medal chain. Melting out or quitting is not a finish.
+- **Each track opens on a WIN on the track before it** (`sim/racetracks.ts`, Paul
+  2026-11-30), read off the ladder's best medal there; the first is open to anyone. It
+  was races finished; a ladder stored under that rule keeps what it had (`opened`,
+  counted once on load), so nobody loses a track.
+- **Race flakes are a refill every few seconds, not four a lap** (`sim/raceflakes.ts`
+  `rowFractions`, Paul 2026-11-27): the bar is seconds, so rows are spaced by seconds
+  of a RACING lap (`RACE_PACE_MS`, each board's 22nd percentile; spaced on bronze,
+  Bumpy Slide came out a fifth harder than the rest), the line counted as one. The
+  spacing is the rank's (`meltrank.ts` `rowEveryS`): 3.0s in the climb, 3.6s from Ice,
+  where the melt rate also rises (x1, x1.2, x1.4). Snowflake and Frost are 0.85 and
+  0.93 (were 0.7 and 0.78; 8 of 86 newcomers melted in race one at the old rate),
+  except a ladder's FIRST TWO RACES, which keep the old rate (`ruleForRank(rank, races)`).
+  **A flake reaches 2/15 of the road it sits on** (`flakeReach`, never under 1.8m) and
+  is drawn that much bigger, so a row covers ~80% of any road: at a fixed 1.8m a row
+  was a gate on a 13m road and three dots on a 30m one. A row inside a fork is laid on
+  EVERY branch (`acrossFork`); before, Snow Splits had half its rows on the road you
+  did not take. `main.ts` re-lays the rows when the rank's spacing changes.
+- **Two prompts in both modes** (`main.ts`): "press W to accelerate" on the controls
+  plate (`ui.flashGoHint`, phase `go`) when the clock has run 1.5s with no forward
+  input, and "Wrong way!" (`sim/wrongway.ts`, `ui.setWrongWay`) while VELOCITY, not
+  the nose, runs against the road's tangent for 0.7s, never while reversing (velocity
+  against the nose).
 - **Who melts out of the pack is decided, not rolled** (`sim/packmelt.ts`): the two
   slowest at Snowflake, one at Frost, none above; everyone else is capped below 1.
   Ghosts are not charged for drifting - a recording cannot tell a drift from a wall
@@ -195,6 +225,11 @@ mode** - the same loop, physics, melt and flakes. `data/mode.ts` still says
   opening is re-timed from the speed the cube has at the line by the launch law
   (`buildRaceRecording(..., matchSpeed)`), never played at a jump. Measured before it:
   27 of 35 newcomers won race one, the median by 13s. `race_rival` records the pick.
+  **The two fastest cubes left racing CHASE** (Paul, 2026-11-29): they answer lap 1 the
+  same way from the rival's pool (`CHASE`, 5% and 9% behind the predicted race, `answerOver`),
+  so a newcomer wins with the pack a few seconds back; the fixed laps finished 15-30s
+  out of sight. Picks are built at the pick, not at seating, and reset on a restart.
+  `race_gap` measures it: your time minus the best other finisher's.
   **The predicted race is a measured curve, not 2.8 x lap 1** (Paul, 2026-11-09: lap 1
   is a standing start). Over 3,521 first sessions a 26s first lap is followed by 18s
   laps and a 36s one by 20s laps: `predictFlyingMs` is the lesser of 0.93 x lap 1 and a
@@ -306,7 +341,7 @@ and the reasoning is in comments at each site.
 - **`events.time_ms` is overloaded**: milliseconds on `lap_finish`, **metres** on
   `survival_end`, a **displayed lap** on `survival_medal`, the **three-lap race
   time** on `race_finish` (null if the cube melted) and **ms into the race** on
-  `race_quit` and `race_abandon`, **ms on the grid** on `grid_left`, the **line** on
+  `race_quit` and `race_abandon`, **ms on the grid** on `grid_left`, **your time minus the best other finisher's** on `race_gap` (negative: you won), the **line** on
   `js_error` (whose `track_slug` is the error message, not a track), and the **ad's
   length** on `ad_end` (slug: the break's name). Every metrics view states
   which meaning it reads (migration 0042 header). Never mix them. The last four

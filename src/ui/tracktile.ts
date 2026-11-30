@@ -66,7 +66,7 @@ export function createTrackTile(
     const hint = document.createElement('span');
     hint.className = 'track-lock-hint';
     hint.textContent = raceLock
-      ? `Finish ${raceLock.away} more race${raceLock.away === 1 ? '' : 's'}`
+      ? `Win a race on ${displayName(raceLock.after)}`
       : `Win a medal on ${displayName(gate)}`;
     mapEl.appendChild(hint); // inside the drawing, centred where the padlock is
   }
@@ -101,7 +101,7 @@ export function createTrackTile(
   const best = document.createElement('span');
   best.className = 'track-best';
   // A locked tile prints its price: the medals still to win before it opens.
-  const away = raceLock ? raceLock.away : gate ? medalsAway(track) : 0;
+  const away = raceLock ? 0 : gate ? medalsAway(track) : 0;
   best.textContent = raceLock
     ? 'locked'
     : gate

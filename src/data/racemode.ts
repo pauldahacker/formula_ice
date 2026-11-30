@@ -6,7 +6,7 @@
 import { TRACKS } from './tracks';
 import type { TrackDef } from './tracks';
 import { freshLadder } from '../sim/raceladder';
-import { mapOpen, racesFor, finishedOf } from '../sim/racetracks';
+import { mapOpen, legacyOpened } from '../sim/racetracks';
 import type { Ladder, RaceMedal } from '../sim/raceladder';
 import { noStats } from '../sim/racestats';
 import type { TrackStats } from '../sim/racestats';
@@ -46,7 +46,10 @@ export function loadLadder(): Ladder {
     // A ladder stored under the old rules has neither, and is owed nothing; a new one starts with a newcomer's ease.
     const ease = raw ? (Number.isFinite(o.ease) ? Number(o.ease) : 0) : freshLadder().ease;
     const fails = Number.isFinite(o.fails) ? Number(o.fails) : 0;
-    return { rating, medals: o.medals ?? {}, races: Number(o.races ?? 0), peak: Math.max(Number(o.peak ?? 0), rating), tier, fails, ease, tracks: o.tracks ?? {}, finished: Number.isFinite(o.finished) ? Number(o.finished) : undefined, seed: Number.isFinite(o.seed) ? Number(o.seed) : undefined };
+    const l: Ladder = { rating, medals: o.medals ?? {}, races: Number(o.races ?? 0), peak: Math.max(Number(o.peak ?? 0), rating), tier, fails, ease, tracks: o.tracks ?? {}, finished: Number.isFinite(o.finished) ? Number(o.finished) : undefined, seed: Number.isFinite(o.seed) ? Number(o.seed) : undefined };
+    // A ladder from before a win opened tracks keeps the ones races finished had opened (sim/racetracks.ts).
+    l.opened = Number.isFinite(o.opened) ? Number(o.opened) : raw ? legacyOpened(l) : 0; // nothing stored: a newcomer, owed nothing
+    return l;
   } catch {
     return freshLadder();
   }
@@ -70,15 +73,15 @@ export function saveLadder(l: Ladder): void {
   }
 }
 
-/** Null when the track is open; otherwise how many races finished it needs (sim/racetracks.ts), and how many of those are still to drive. */
-export function raceGate(track: TrackDef, ladder = loadLadder()): { races: number; away: number } | null {
+/** Null when the track is open; otherwise the track a win on opens it (sim/racetracks.ts). */
+export function raceGate(track: TrackDef, ladder = loadLadder()): { after: TrackDef } | null {
   const i = RACE_ORDER.indexOf(track.url);
-  if (mapOpen(i, ladder)) return null;
-  return { races: racesFor(i), away: Math.max(1, racesFor(i) - finishedOf(ladder)) };
+  if (mapOpen(i, ladder, RACE_ORDER)) return null;
+  return { after: TRACKS[i - 1] };
 }
 
 export function raceOpenCount(ladder = loadLadder()): number {
-  return RACE_ORDER.filter((_, i) => mapOpen(i, ladder)).length;
+  return RACE_ORDER.filter((_, i) => mapOpen(i, ladder, RACE_ORDER)).length;
 }
 
 export const raceStats = (url: string, ladder = loadLadder()): TrackStats => ladder.tracks?.[url] ?? noStats();

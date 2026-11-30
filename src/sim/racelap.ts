@@ -146,14 +146,15 @@ export function placeRaceRecording(race: RaceRecording, slot: GridSlot, groundAt
   return { recording: { frames }, finishStep: race.finishStep + hold, finishMs: race.finishMs + ms, secondLap: race.secondLap + hold, rivalStep: race.rivalStep + hold };
 }
 
-/** `flown`: the flying lap to use, when the standing one was made from it (racelaunch.ts); else it is derived. `spawn`: where the player starts - slots are measured from there (racegrid.ts). */
-export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording, spawn?: { x: number; z: number }, matchSpeed = false): RaceRecording {
+/** `flown`: the flying lap to use, when the standing one was made from it (racelaunch.ts); else it is derived. A list is one per lap from lap 2, the last repeated (sim/racedirector.ts deals them). `spawn`: where the player starts - slots are measured from there (racegrid.ts). */
+export function buildRaceRecording(standing: GhostRecording, laps: number, dt = PHYSICS_TIMESTEP, slot?: GridSlot, groundAt?: GroundAt, flown?: GhostRecording | GhostRecording[], spawn?: { x: number; z: number }, matchSpeed = false): RaceRecording {
   const copy = (r: GhostRecording) => r.frames.map((f) => ({ ...f }));
   let frames = copy(standing);
-  const flying = flown ?? flyingLap(standing, dt);
+  const seq = Array.isArray(flown) ? flown : [flown ?? flyingLap(standing, dt)];
   const seams: number[] = [];
   let raced = frames.length;
   for (let lap = 1; lap <= laps; lap++) {
+    const flying = seq[Math.min(lap - 1, seq.length - 1)];
     if (lap === laps) raced = frames.length; // what follows is the cool-down
     // A FASTER LAP IS ENTERED AT THE SPEED THE CUBE HAS (Paul, 2026-10-07: "careful with
     // the continuity between different laps"). A rival's chosen flying lap can be a

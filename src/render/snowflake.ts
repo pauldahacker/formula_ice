@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Flake } from '../sim/survival';
+import { RACE_REACH_M } from '../sim/raceflakes';
 
 // Pixel art, one character per voxel, read as a grid. Six-fold symmetry does not
 // exist on a square grid, so this is the four-arms-plus-diagonals flake that
@@ -166,7 +167,7 @@ export function createSnowflakes(scene: THREE.Scene): Snowflakes {
             at.y + p.off.y * close,
             at.z + p.off.z * close
           );
-          p.mesh.scale.setScalar(Math.max(0.001, 1 - k * k));
+          p.mesh.scale.setScalar((f.reach ? f.reach / RACE_REACH_M : 1) * Math.max(0.001, 1 - k * k));
           // Brightening as it goes: the last frame of a flake is a flash inside
           // the cube, which is where the ice comes back from.
           p.mesh.rotation.y += dt * 14;
@@ -174,8 +175,9 @@ export function createSnowflakes(scene: THREE.Scene): Snowflakes {
           p.mat.opacity = 1;
         } else {
           p.mesh.position.set(f.x, f.y + Math.sin(t * 2 + i * 1.7) * 0.12, f.z);
-          // Breathing, so a flake in the distance is not mistaken for scenery.
-          p.mesh.scale.setScalar(1 + Math.sin(t * 3 + i) * 0.08);
+          // Breathing, so a flake in the distance is not mistaken for scenery. As big
+          // as its reach: a race flake on a wide road takes from further off, and has to look it.
+          p.mesh.scale.setScalar((f.reach ? f.reach / RACE_REACH_M : 1) * (1 + Math.sin(t * 3 + i) * 0.08));
           p.mat.opacity = 1;
           p.mat.emissiveIntensity = 0.9;
         }

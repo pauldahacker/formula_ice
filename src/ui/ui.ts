@@ -44,8 +44,8 @@ import { TRAINER_NAME } from '../data/trainer';
 
 // The mid-lap lessons the controls plate can carry, one at a time. Named rather
 // than boolean so answering one can never cancel another - see dismissHint.
-export type HintName = 'drift' | 'pause' | 'lift';
-const HINT_PHASES = ['phase-drift', 'phase-pause', 'phase-lift'];
+export type HintName = 'drift' | 'pause' | 'lift' | 'go';
+const HINT_PHASES = ['phase-drift', 'phase-pause', 'phase-lift', 'phase-go'];
 
 // The two floating name tags: 'player' over the yellow (own-best) ghost,
 // 'rival' over the pink (leaderboard rival) ghost.
@@ -164,6 +164,12 @@ export type GameUI = {
   // keyboard player - unlike drift, having done it by accident teaches nothing.
   // Never under auto-accelerate, which puts the coast state out of reach entirely.
   flashLiftHint(): void;
+  // "Press W to accelerate", in the start plate's own keys: the clock is running and
+  // the throttle has not been touched (Paul, 2026-11-27). Up at once and held until
+  // dismissHint('go') answers it; a lesson it displaces comes back afterwards.
+  flashGoHint(): void;
+  /** "Wrong way!", held for as long as the cube travels against the road (sim/wrongway.ts). */
+  setWrongWay(on: boolean): void;
   // Drop a mid-lap lesson because it was answered - and only that one. Answering
   // a lesson that isn't live is a no-op. Leaves the start screen's plate alone.
   dismissHint(which: HintName): void;
@@ -611,6 +617,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // is a lesson that will not go away - and with a lap landing every 15-30s an
   // unbounded re-queue meant "release W" was on screen more or less permanently.
   const replayed = new Set<HintName>();
+  // The lesson "press W" took the plate from, owed its run once that is answered.
+  let displaced: { phase: HintName; cap: number } | null = null;
 
   function clearPlate() {
     controlsEl.classList.add('hidden');
@@ -655,7 +663,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     const attempt = () => {
       // Held, not cancelled: the lesson is still owed, it just cannot be taught to
       // someone looking at the pause panel - or at the medal celebration.
-      if (uiPaused || celebrating) {
+      // "Press W" outranks every lesson: nothing else can be learned standing still.
+      if (uiPaused || celebrating || liveHint === 'go') {
         showTimer = window.setTimeout(attempt, 400);
         return;
       }
@@ -686,7 +695,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // after is worse than either - it is pulled and re-queued to run again in full
   // once the callouts are done.
   function calloutsTookOver() {
-    if (liveHint === null) return;
+    if (liveHint === null || liveHint === 'go') return; // "press W" holds the plate through any callout
     const phase = liveHint;
     const cap = liveHintCap;
     const shownFor = Date.now() - liveHintShownAt;
@@ -726,7 +735,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // to make the hint true again risks that regression.
   controlsEl.innerHTML = isTouch
     ? `<span class="touch-steer">Use joystick<br>to steer</span>` +
-      `<span class="touch-drift">Hold this side<br>to drift</span>`
+      `<span class="touch-drift">Hold this side<br>to drift</span>` +
+      `<span class="touch-go">Push the joystick<br>to drive</span>`
     : `<div class="controls-groups">` +
       // Named halves: mid-lap the plate keeps only the drift column (flashDriftHint).
       `<div class="controls-group move">` +
@@ -755,7 +765,11 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // plate is already teaching three of those. Hidden until phase-lift wants it.
       `<div class="controls-row controls-lift">` +
       `<span class="controls-label">release</span>${keyHtml(kb.forward)}` +
-      `<span class="controls-label">for more control</span></div>`;
+      `<span class="controls-label">for more control</span></div>` +
+      // The clock is running and the throttle is untouched: the one key that matters.
+      `<div class="controls-row controls-go">` +
+      `<span class="controls-label">press</span>${keyHtml(kb.forward)}` +
+      `<span class="controls-label">to accelerate</span></div>`;
   // PC only: with auto-accelerate enabled (home settings), the forward key
   // above is optional and the hint should say why.
 
@@ -776,6 +790,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   autoChip.style.display = !isTouch && autoAccelPref.get() ? '' : 'none';
   root.appendChild(autoChip);
   root.appendChild(controlsEl);
+
+  // "Wrong way!": its own sign, not a callout - it is a state, held while true.
+  const wrongWayEl = document.createElement('div');
+  wrongWayEl.className = 'wrong-way hidden';
+  wrongWayEl.textContent = 'Wrong way!';
+  root.appendChild(wrongWayEl);
 
   // Speed gauge: a 3/4 ring (gap at the bottom) that fills white with
   // speed/MAX_SPEED over a gray track, with the number in the transparent hole.
@@ -2026,14 +2046,14 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       renderLeaderboard();
       clearTimeout(showTimer);
       clearTimeout(hideTimer);
-      liveHint = pendingHint = null;
+      liveHint = pendingHint = displaced = null;
       controlsEl.classList.remove('hidden', ...HINT_PHASES);
       controlsEl.classList.add('phase-steer');
     },
     hideControls() {
       clearTimeout(showTimer);
       clearTimeout(hideTimer);
-      liveHint = pendingHint = null;
+      liveHint = pendingHint = displaced = null;
       controlsEl.classList.add('hidden');
       controlsEl.classList.remove('phase-steer', ...HINT_PHASES);
     },
@@ -2059,6 +2079,25 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // from a cap that never ran out.
       hintClearAt = Date.now();
       clearPlate();
+      // What "press W" interrupted gets its run now, owing no gap: it never had one.
+      if (which === 'go' && displaced) {
+        const d = displaced;
+        displaced = null;
+        hintClearAt = 0;
+        armHint(d.phase, 0, d.cap);
+      }
+    },
+    flashGoHint() {
+      if (liveHint === 'go') return;
+      clearTimeout(hideTimer);
+      displaced = liveHint ? { phase: liveHint, cap: liveHintCap } : null;
+      liveHint = 'go';
+      liveHintShownAt = Date.now();
+      controlsEl.classList.remove('hidden', 'phase-steer', ...HINT_PHASES);
+      controlsEl.classList.add('phase-go');
+    },
+    setWrongWay(on: boolean) {
+      wrongWayEl.classList.toggle('hidden', !on);
     },
     flashLiftHint() {
       // Not on touch, per the ask - and it would be wrong there anyway: the stick

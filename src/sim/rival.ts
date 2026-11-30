@@ -39,7 +39,10 @@
 export const FLYING_OVER_FIRST = 0.93; // a quick starter's flying lap over their first
 export const FLOOR_OF_TRAINER = 0.78; // the floor everyone else converges on: this much of the trainer lap...
 export const FLOOR_PER_FIRST = 0.19; // ...plus this share of their lap 1
-export const HAIR = 1.02; // the rival's lap over the player's predicted one
+export const HAIR = 1.02; // the rival's race over the player's predicted one
+// THE CHASERS (Paul, 2026-11-29): the next two cubes answer lap 1 too, from the rival's own pool of real laps,
+// so the player wins with the pack a few seconds behind, not 15-30s (measured: the fixed newcomer laps finished out of sight).
+export const CHASE = [1.05, 1.09]; // each chaser's race over the player's predicted one
 
 /** The player's lap 1, predicted mid-lap: time so far over the share of the lap covered. Known outright once run. */
 export function projectLap1(elapsedMs: number, lapFraction: number, lap1Ms: number | null): number {
@@ -54,9 +57,9 @@ export const predictFlyingMs = (lap1Ms: number, trainerMs?: number): number =>
 /** The player's whole race, predicted from their lap 1. */
 export const predictRaceMs = (lap1Ms: number, laps: number, trainerMs?: number): number => lap1Ms + (laps - 1) * predictFlyingMs(lap1Ms, trainerMs);
 
-/** The flying lap the rival needs for laps 2.. to finish HAIR behind the player, given the lap 1 it has already driven. */
-export function rivalLapTargetMs(playerLap1Ms: number, rivalLap1Ms: number, laps: number, trainerMs?: number): number {
-  const remaining = predictRaceMs(playerLap1Ms, laps, trainerMs) * HAIR - rivalLap1Ms;
+/** The flying lap a cube needs for laps 2.. to finish `over` (HAIR for the rival) behind the player, given the lap 1 it has already driven. */
+export function rivalLapTargetMs(playerLap1Ms: number, rivalLap1Ms: number, laps: number, trainerMs?: number, over = HAIR): number {
+  const remaining = predictRaceMs(playerLap1Ms, laps, trainerMs) * over - rivalLap1Ms;
   return Math.max(0, remaining / Math.max(1, laps - 1));
 }
 
@@ -72,4 +75,20 @@ export function pickRival(candidatesMs: number[], targetMs: number): number {
     }
   }
   return best;
+}
+
+/** What each cube answers with, by index: HAIR for the leader (the one carrying candidates), CHASE for the fastest cubes behind it
+ * that are not set to melt out and not a whole recorded race (your own best), undefined for the rest. */
+export function answerOver(entries: { timeMs: number; hasPool: boolean; whole: boolean; doomed: boolean }[]): (number | undefined)[] {
+  const out: (number | undefined)[] = entries.map(() => undefined);
+  const leader = entries.findIndex((e) => e.hasPool);
+  if (leader < 0) return out;
+  out[leader] = HAIR;
+  entries
+    .map((e, i) => ({ e, i }))
+    .filter(({ e, i }) => i !== leader && !e.whole && !e.doomed)
+    .sort((a, b) => a.e.timeMs - b.e.timeMs)
+    .slice(0, CHASE.length)
+    .forEach(({ i }, n) => (out[i] = CHASE[n]));
+  return out;
 }
