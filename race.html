@@ -5,9 +5,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Formula Ice</title>
-    <!-- DEV ONLY: the melt race prototype. Not a build input (vite.config.ts) -
-         it boots the real game through src/dev/race.ts with a field of ghosts
-         and the position-scaled melt switched on. No CrazyGames SDK here. -->
+    <!-- Grand Prix: a build input (vite.config.ts) that boots the real game through
+         src/dev/race.ts. CrazyGames SDK as on index.html: first visits land here, so
+         without it most CrazyGames play ran with no SDK. Stripped for itch and Y8. -->
+    <script defer src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
     <style>
       #loading { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
         background: radial-gradient(120% 120% at 50% 0%, #4a1a0a 0%, #160806 70%); transition: opacity 0.4s ease; }
