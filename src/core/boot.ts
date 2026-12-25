@@ -16,12 +16,17 @@ import { installEventSfx } from '../audio/oneshots';
 import { setKeyAutoAccel } from '../input/input';
 import { renderHome } from '../ui/menu';
 import { TRACKS } from '../data/tracks';
-import { selectedTrack, firstVisitTrack, bootTrack } from '../data/trackselect';
+import { selectedTrack, firstVisitTrack, bootTrack, devNewcomer } from '../data/trackselect';
 import { meltRaceField } from '../sim/meltrace';
 import { racePath } from '../data/racemode';
+import { firstRunPath } from '../data/mode';
 import { isUnlocked } from '../data/unlocks';
 import type { TrackDef } from '../data/tracks';
-import { hideLoading } from './loading';
+import { hideLoading, keepLoading, loadingAt } from './loading';
+import { watchSafeArea } from '../ui/safearea';
+import { offerFullWindow } from '../ui/fullwindow';
+
+watchSafeArea();
 
 // The track to build the 3D game for, or null when this page is finished with -
 // the home page, or one of the dev capture modes, both of which return having
@@ -31,11 +36,23 @@ import { hideLoading } from './loading';
 // as that build does - including keeping the menu for a desktop first visit. The typeof guard is for tests.
 declare const __BUILD_FLAVOR__: string;
 
+// This page takes `to` as its address without loading again. Only the game's own page can: false for another one's.
+function becomes(to: string): boolean {
+  if (/[^/]*$/.exec(to.split('?')[0])?.[0] !== 'index.html' || meltRaceField()) return false;
+  try {
+    history.replaceState(null, '', to);
+    return selectedTrack() !== null;
+  } catch {
+    return false; // a frame that may not touch its address
+  }
+}
+
 export async function bootPage(): Promise<TrackDef | null> {
   // One line, so which portal's zip a page came from is never a guess: the
   // three builds differ only in which SDK they carry, and from the outside
   // they look identical.
   console.info(`[formula ice] build: ${typeof __BUILD_FLAVOR__ === 'string' ? __BUILD_FLAVOR__ : 'dev'}`);
+  loadingAt(0.45, 3); // the first of the code is here, the rest is on its way
   const params = new URLSearchParams(location.search);
   void initCrazyGames(); // never awaited: a slow SDK must not delay the game
 
@@ -85,18 +102,23 @@ export async function bootPage(): Promise<TrackDef | null> {
   // existed still work for anyone who holds a medal on the map.
   // ...on the MENU's page. Grand Prix's page has its own lock and has already applied it
   // (trackselect.ts bootTrack has what happened when the medal chain was asked there too).
+  if (import.meta.env.DEV) devNewcomer(); // ?ladder=reset: a newcomer, so the drop below fires
   const chosen = bootTrack(selectedTrack(), meltRaceField() !== null, isUnlocked);
-  // A FIRST-TIME VISITOR STARTS IN THE FIRST GRAND PRIX RACE (trackselect.ts has who,
-  // and why not the menu). That is another page, so this one hands over and builds
-  // nothing: no menu, no scene, and the loading screen stays up across the hop.
-  // replace(), so Back does not land on a page whose only act was to leave.
+  // A FIRST-TIME VISITOR STARTS IN A RUN (trackselect.ts has who, and why not the menu): an endless one where that mode is open,
+  // on this very page, so the address changes and the boot goes on. It was a second page load, and the loading word blinked out
+  // between the two (2026-12-25). Grand Prix's first race is another page: there this one hands over and builds nothing.
   const first = chosen ? null : firstVisitTrack();
   if (first) {
     trackEvent('first_visit_drop', undefined);
-    location.replace(racePath(first.url));
-    return null;
+    const to = firstRunPath(racePath(first.url));
+    if (!becomes(to)) {
+      keepLoading();
+      location.replace(to); // replace(), so Back does not land on a page whose only act was to leave
+      return null;
+    }
   }
-  const track = chosen;
+  const track = chosen ?? (first && selectedTrack());
+  offerFullWindow();
   if (!track) {
     // Returning visitors only now. They have already been sold the game; picking
     // where to race is what they opened it for.

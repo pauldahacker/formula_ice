@@ -17,7 +17,7 @@ export function selectedTrack(): TrackDef | null {
 }
 
 // WHICH LOCK A ?track= LINK ANSWERS TO. Time trial's tracks open on medals
-// (unlocks.ts); Grand Prix's open on races finished (sim/racetracks.ts), and its
+// (unlocks.ts); Grand Prix's open on ranks (sim/racetracks.ts), and its
 // page has already enforced that before the game is loaded (dev/race.ts sends a
 // locked request to the furthest open track). So ON THE RACE PAGE THE MEDAL CHAIN
 // HAS NO SAY.
@@ -94,6 +94,23 @@ export function defaultTrack(): TrackDef {
 // switch - one function, and vite.config.ts's preload condition mirrors it.
 /** Whether a first-time visitor skips the menu. One function so there is one place to change it; it is tested. */
 export const dropsFirstVisit = (): boolean => true;
+
+// DEV: `?ladder=reset` MAKES THIS BROWSER A NEWCOMER, whole (Paul, 2026-12-18: he reset and
+// was shown the menu). It cleared the rank ladder alone (data/racemode.ts), which left
+// LAST_KEY, so the drop above did not fire, and the stage road's save, so it was not a
+// newcomer's road either. Now it clears every mark of having played Grand Prix, on either
+// page, before the drop is decided. Time trial's records, the name and the settings stay.
+export function devNewcomer(): void {
+  const url = new URL(location.href);
+  if (url.searchParams.get('ladder') !== 'reset') return;
+  try {
+    for (const key of [LAST_KEY, 'race.ladder.v1', 'race.recentOpponents', 'webcube.stages', 'webcube.locker', 'webcube.driftMeltHint', 'webcube.hasDrifted', 'webcube.hasDriftedSurvival', 'webcube.hasPaused', 'webcube.liftHintSeen', 'webcube.visitHintsFired']) localStorage.removeItem(key);
+  } catch {
+    // no storage: nothing to forget
+  }
+  url.searchParams.delete('ladder'); // once: left in the address, every reload would wipe again
+  history.replaceState(null, '', url);
+}
 
 export function firstVisitTrack(): TrackDef | null {
   if (!dropsFirstVisit()) return null;

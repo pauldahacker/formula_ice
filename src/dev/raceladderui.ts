@@ -50,7 +50,7 @@ const tierClass = (rank: number) => `tier-${TIERS[rank].name.toLowerCase()}`;
 export function paintOutcome(
   host: HTMLElement,
   o: Outcome | null,
-  map: { nextName: string | null; nextOpen: boolean; justUnlocked: boolean; /** Where they finished, for the breakdown's first line. */ place: number; dnf: boolean },
+  map: { nextName: string | null; nextOpen: boolean; /** The rank that opens the next track, said on the locked button. */ nextRank: string; /** How many tracks this race opened. */ unlocked: number; /** Where they finished, for the breakdown's first line. */ place: number; dnf: boolean },
   onNext: (() => void) | null
 ): (onActions?: () => void) => void {
   if (!o) {
@@ -87,18 +87,20 @@ export function paintOutcome(
     // points on; locked, it is the padlock the menu's tiles wear.
     // ...and the track's name beside it on hover (race.html .rr-tip), where Race again says what it does.
     next.innerHTML =
-      `<span class="rr-lbl">${map.nextOpen ? 'Next track' : 'Next track: win here first'}</span>${map.nextOpen ? iconArrowRight : iconLock}` +
+      `<span class="rr-lbl">${map.nextOpen ? 'Next track' : `Next track: reach ${map.nextRank}`}</span>${map.nextOpen ? iconArrowRight : iconLock}` +
       (map.nextName ? `<span class="rr-tip">${map.nextName}</span>` : '');
     next.setAttribute('aria-label', map.nextName ? `Next track: ${map.nextName}` : 'Next track');
     next.onclick = map.nextOpen && onNext ? () => (next.blur(), onNext()) : null;
   }
-  // A TRACK JUST WON is said beside "Menu", pulsing: the menu is where a new track
+  // TRACKS JUST OPENED (a new rank's) are said beside "Menu", pulsing: the menu is where a new track
   // is chosen, so the news belongs with the way there. A line, not a button. Hidden
   // here and shown by the sequence below, AFTER the promotion has had the screen
   // (Paul): up from the start, it was old news by the time the rank that won it
   // was announced.
   const won = document.getElementById('rr-unlocked');
   if (won) won.hidden = true;
+  const wonLine = won?.querySelector('span');
+  if (wonLine) wonLine.textContent = map.unlocked > 1 ? `${map.unlocked} new tracks unlocked!` : 'New track unlocked!';
 
   // THE END SCREEN IN THREE BEATS (Paul): everything at once was a card to be read;
   // in turn, each thing gets looked at.
@@ -184,7 +186,7 @@ export function paintOutcome(
             // The takeover holds 2.6s and is gone by 3.2s (celebratePromotion): the buttons,
             // and the track it opened, are the next thing, once the screen is the card's again.
             window.setTimeout(() => {
-              if (won && map.justUnlocked) won.hidden = false;
+              if (won && map.unlocked > 0) won.hidden = false;
               actions();
             }, o.promoted ? PROMOTION_MS : 0);
           }, o.promoted ? BAR_HOLD_MS : SETTLE_MS);

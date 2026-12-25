@@ -185,7 +185,8 @@ export type MeltRaceField = {
   onTags?: (tags: { name: string; x: number; y: number; on: boolean; dist: number }[]) => void;
   /** Lobby (race.ts): no pack, the camera rides, nothing counts; cleared + restart() seats the grid. Count-in beats: 3, 2, 1, 0 = GO, null = clear. */
   lobby?: boolean;
-  onCountdown?: (beat: number | null) => void;
+  noMelt?: boolean; // a stage that does not melt (sim/stages.ts): no flakes on the road, no melt lessons
+  onCountdown?: (beat: number | null) => void; solid?: 'hold' | 'dodge'; // solid: DEV, ?solid=1 or =dodge, opponents you can hit (sim/solidpack.ts)
   /** Every restart, from any source (R, the pause panel, the card's Race again): back to the grid. */
   onReset?: () => void;
   restart?: () => void; // set by main.ts: a standing restart of the same race

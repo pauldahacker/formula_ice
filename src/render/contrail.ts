@@ -20,6 +20,7 @@
 //
 // PURELY COSMETIC. Reads PlayerState.boost through its caller; writes nothing.
 import * as THREE from 'three';
+import { pointScale } from './pointscale';
 import { PLAYER_SIZE } from '../core/constants';
 
 const R = PLAYER_SIZE / 2;
@@ -52,14 +53,14 @@ const ALPHA_LOW = 1;
 const ALPHA_HIGH = 0.12;
 
 const VERTEX = `
-  attribute float size;
-  attribute float alpha;
+  attribute float size, alpha;
+  uniform float uPoint;
   varying float vAlpha;
   void main() {
     vAlpha = alpha;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     // Perspective size: a puff shrinks with distance like the thing it came off.
-    gl_PointSize = size * (320.0 / max(0.001, -mv.z));
+    gl_PointSize = size * uPoint * (320.0 / max(0.001, -mv.z));
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -92,13 +93,11 @@ export function createContrail(scene: THREE.Scene): Contrail {
   const alphas = new Float32Array(MAX_PUFFS);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-  geometry.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
+  geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1)).setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
   geometry.setDrawRange(0, 0);
 
   const material = new THREE.ShaderMaterial({
-    vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
+    uniforms: { uPoint: pointScale }, vertexShader: VERTEX, fragmentShader: FRAGMENT,
     transparent: true,
     depthWrite: false, // mist never occludes the road or the cube
   });

@@ -51,7 +51,7 @@ export const packRate = (l: Ladder): number => Math.min(PACK_CEILING, Math.max(F
 // 980 in three races - handed the top rank, not climbing to it.
 export const BIG_MARGIN = 0.1; // 10% of the race: on a 60s race, six seconds clear
 const MARGIN_PER = 1000; // icicles per unit of margin share: 1% is 10
-export const MARGIN_CAPS = [120, 40, 25, 15, 10]; // by rank held, Snowflake .. Blizzard
+export const MARGIN_CAPS = [100, 40, 25, 15, 10]; // by rank held, Snowflake .. Blizzard; 120 until a Snowflake win became 100: the server takes 200 a race (gpcheck.ts)
 const byRank = (caps: number[], rank: number): number => caps[Math.max(0, Math.min(caps.length - 1, Math.round(rank)))];
 export const marginBonus = (place: number, dnf: boolean, margin = 0, rank = 0): number =>
   dnf || place !== 1 ? 0 : Math.round(Math.min(byRank(MARGIN_CAPS, rank), Math.max(0, margin) * MARGIN_PER));
@@ -75,5 +75,5 @@ export const topTaper = (rating: number): number => (rating <= PACK_CEILING ? 1 
 export const VETERAN_START = 0.3;
 export function seededLadder(icicles: number): Ladder {
   const rating = Math.min(VETERAN_START, Math.max(0.2, Math.round(icicles) / 1000));
-  return { rating, medals: {}, races: 0, peak: rating, seed: Math.round(icicles) };
+  return { rating, medals: {}, races: 0, peak: rating, seed: Math.round(icicles), kept: 0 }; // kept: a new ladder, owed no track from an older rule (racetracks.ts)
 }

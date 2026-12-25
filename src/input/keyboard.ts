@@ -66,7 +66,19 @@ function charKey(key: string): string {
   return 'ch:' + (key.length === 1 ? key.toLowerCase() : key);
 }
 
+// A KEY WHOSE RELEASE NEVER REACHES THE PAGE IS HELD FOR EVER (Paul, 2026-12-25: Cmd+Shift+5 to record, and the cube drifted
+// at every turn: the Mac's recorder had taken the Shift's release). So: leaving the window lets go of everything, a shortcut
+// with Cmd is not driving, and Shift is only down while the browser itself says so on the next key.
+function letGo(): void {
+  for (const k of Object.keys(keys)) keys[k] = false;
+  updateFromKeys();
+}
+const cmdDrives = () => DRIVING_KEYS.some((k) => k.startsWith('Meta')); // someone may have bound it
+
+globalThis.addEventListener('blur', letGo);
 globalThis.addEventListener('keydown', (e) => {
+  if (e.metaKey && !cmdDrives()) return letGo();
+  if (!e.shiftKey) keys.ShiftLeft = keys.ShiftRight = false;
   keys[e.code] = true;
   keys[charKey(e.key)] = true;
   if (keyAutoAccel && (DRIVING_KEYS.includes(e.code) || DRIVING_KEYS.includes(charKey(e.key)))) keyArmed = true;
@@ -75,6 +87,7 @@ globalThis.addEventListener('keydown', (e) => {
 globalThis.addEventListener('keyup', (e) => {
   keys[e.code] = false;
   keys[charKey(e.key)] = false;
+  if (!e.shiftKey) keys.ShiftLeft = keys.ShiftRight = false;
   updateFromKeys();
 });
 

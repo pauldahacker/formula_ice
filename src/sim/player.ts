@@ -19,6 +19,9 @@
 // to verify it. The THREE.js object is just a puppet: syncPlayerObject
 // copies the state onto it for rendering and never feeds anything back.
 
+import { glideOff, glideLimit } from './glide';
+import { stepAir, settle, LOOSE } from './jump';
+import type { Air, Touchdown } from './jump';
 import {
   ACCELERATION,
   BRAKE_SCALE,
@@ -91,6 +94,15 @@ export type PlayerState = {
   /** Seconds the button has been down this press - the commitment gate. */
   driftHeld: number;
   boost: number;
+  /** ENDLESS ONLY (core/endlessrun.ts): the engine's push and the top speed, times this. Unset everywhere else, which is 1:
+   * no lap, ghost or record is driven with it. */
+  pace?: number;
+  /** ENDLESS ONLY: walls turn the cube along them instead of stopping it (see the wall code in stepPlayer). Unset everywhere else. */
+  glide?: boolean;
+  /** ENDLESS ONLY (sim/jump.ts): in the air over the jump; seconds of a landing left, without steering; the landing just made, for the page to read. */
+  air?: Air;
+  landing?: number;
+  touchdown?: Touchdown;
   // Wall contact from last step. The impact cost fires only on the first
   // frame of a contact, and grip is told not to push into a touched wall.
   touchingWall: boolean;
@@ -152,6 +164,7 @@ export function resetPlayerState(state: PlayerState, start: Start) {
   state.wallNx = 0;
   state.wallNz = 0;
   state.lastTrackQuery = null;
+  state.air = state.landing = state.touchdown = undefined;
   snapPlayerPrev(state);
 }
 
@@ -269,6 +282,8 @@ function spendBoost(state: PlayerState, vForward: number, dt: number, speed: num
 // Advances the simulation by exactly dt seconds (always PHYSICS_TIMESTEP).
 export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: MoveInput, dt: number) {
   snapPlayerPrev(state);
+  if (state.air) return stepAir(state, mapSystem, dt); // ENDLESS ONLY (sim/jump.ts): in the air nothing below runs
+  const loose = state.landing ? ((moveInput = settle(state, moveInput, dt)), LOOSE) : 1; // and landing, it slides without steering. Unset, this is 1.
 
   const speed = Math.hypot(state.vx, state.vz);
 
@@ -291,10 +306,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   const vForwardNow = state.vx * -Math.sin(state.heading) + state.vz * -Math.cos(state.heading);
   const vLateralNow = state.vx * Math.cos(state.heading) + state.vz * -Math.sin(state.heading);
   const slipNow = Math.atan2(Math.abs(vLateralNow), Math.abs(vForwardNow)) * (180 / Math.PI);
-  const rotationSpeed =
-    ROTATION_SPEED *
-    driftYawScale(drift, slipNow) *
-    (moveInput.forward <= 0 ? COAST_ROTATION_MULTIPLIER : 1);
+  const rotationSpeed = ROTATION_SPEED * driftYawScale(drift, slipNow) * (moveInput.forward <= 0 ? COAST_ROTATION_MULTIPLIER : 1);
   const steerSign = vForwardNow < -REVERSE_STEER_MIN_SPEED ? -1 : 1;
   state.heading += steerSign * moveInput.turn * rotationSpeed * turnAuthority * dt;
 
@@ -375,7 +387,8 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // Braking (pushing against current motion) is never faded.
   const poweringForward =
     moveInput.forward !== 0 && (vForwardPrev === 0 || Math.sign(moveInput.forward) === Math.sign(vForwardPrev));
-  const throttleCurve = poweringForward ? Math.max(0, 1 - Math.abs(vForwardPrev) / MAX_SPEED) : 1;
+  const pace = state.pace ?? 1, topSpeed = MAX_SPEED * pace;
+  const throttleCurve = poweringForward ? Math.max(0, 1 - Math.abs(vForwardPrev) / topSpeed) : 1;
   // Braking is asking to slow down while actually rolling FORWARD. Pressing
   // forward while rolling backwards opposes motion too, but it's throttle, not
   // brake - scaling it left ~0.6s of dead pedal when pulling out of a reverse.
@@ -387,13 +400,13 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // cornering demand visibly eats into throttle - see git history.)
   // Braking gets only BRAKE_SCALE of the engine; everything else (powering,
   // reversing from a standstill, pulling out of a reverse) is full strength.
-  const throttleRequest = moveInput.forward * ACCELERATION * throttleCurve * (braking ? BRAKE_SCALE : 1);
+  const throttleRequest = moveInput.forward * ACCELERATION * pace * throttleCurve * (braking ? BRAKE_SCALE : 1);
   let lateralRequest =
     -Math.sign(vLateralPrev) * Math.min(Math.abs(vLateralPrev) / Math.max(dt, 1e-6), TIRE_GRIP_MAX);
 
   // Holding drift keeps the tires from clawing the slide back - without this
   // the slide dies in a fraction of a second however long the key is held.
-  lateralRequest *= lerp(1, DRIFT_HELD_GRIP_SCALE, drift);
+  lateralRequest *= lerp(1, DRIFT_HELD_GRIP_SCALE, drift) * loose;
 
   lateralRequest = wallSuppressed(lateralRequest, state, rx, rz);
   const requestMag = Math.abs(throttleRequest) + Math.abs(lateralRequest);
@@ -416,7 +429,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // and merely glides at COAST_DRAG when the throttle is just released.
   // Holding drift unloads the tires sideways, so the sideways scrub eases off
   // too - otherwise it alone kills a held slide in well under a second.
-  const lateralFriction = FRICTION * lerp(1, DRIFT_HELD_GRIP_SCALE, drift);
+  const lateralFriction = FRICTION * lerp(1, DRIFT_HELD_GRIP_SCALE, drift) * loose;
   vLateral *= Math.max(0, 1 - lateralFriction * dt);
 
   // Spin guard: a held drift can't slip past DRIFT_MAX_SLIP_DEG, so holding the
@@ -438,8 +451,8 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   state.vx = fx * vForward + rx * vLateral;
   state.vz = fz * vForward + rz * vLateral;
   const newSpeed = Math.hypot(state.vx, state.vz);
-  if (newSpeed > MAX_SPEED) {
-    const clampScale = MAX_SPEED / newSpeed;
+  if (newSpeed > topSpeed) {
+    const clampScale = topSpeed / newSpeed;
     state.vx *= clampScale;
     state.vz *= clampScale;
   }
@@ -457,7 +470,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
   // grind drag while touching.
   const sample = mapSystem.builtTrack.samples[groundQuery.index];
   const offset = lateralOffset(mapSystem.builtTrack, groundQuery.index, state.x, state.z);
-  const limit = sample.width / 2 - PLAYER_SIZE / 2;
+  const limit = state.glide ? glideLimit(sample.width, Math.hypot(sample.right.x, sample.right.z), PLAYER_SIZE) : sample.width / 2 - PLAYER_SIZE / 2;
   // An edge marked "open" has no wall there (that part of the boundary sits
   // on more road, e.g. inside a hairpin) - the cube drives straight through.
   const edgeOpen = offset >= 0 ? sample.rightWallOpen : sample.leftWallOpen;
@@ -485,7 +498,8 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
     state.z -= nz * (excess / rightXZLen);
 
     const vInto = state.vx * nx + state.vz * nz;
-    if (vInto > 0) {
+    if (state.glide) glideOff(state, nx, nz, sample.tangent.x, sample.tangent.z, dt);
+    else if (vInto > 0) {
       const speedBefore = Math.hypot(state.vx, state.vz);
       state.vx -= nx * vInto;
       state.vz -= nz * vInto;
@@ -497,7 +511,7 @@ export function stepPlayer(state: PlayerState, mapSystem: MapSystem, moveInput: 
       }
     }
 
-    const grind = Math.max(0, 1 - WALL_GRIND_FRICTION * dt);
+    const grind = state.glide ? 1 : Math.max(0, 1 - WALL_GRIND_FRICTION * dt);
     state.vx *= grind;
     state.vz *= grind;
     state.touchingWall = true;

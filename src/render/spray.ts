@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PLAYER_SIZE } from '../core/constants';
+import { pointScale } from './pointscale';
 
 // Ice-spray particles: a rooster-tail of frozen flecks kicked from the cube's
 // contact patch while sliding. Additive points so bloom makes them sparkle.
@@ -27,11 +28,12 @@ const BASE_ALPHA = 0.85; // opacity at birth, faded to 0 over the life
 const VERTEX_SHADER = `
   attribute float alpha;
   attribute float size;
+  uniform float uPoint;
   varying float vAlpha;
   void main() {
     vAlpha = alpha;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = size * (1.0 / -mv.z);
+    gl_PointSize = size * uPoint * (1.0 / -mv.z);
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -67,7 +69,7 @@ export function createSpray(scene: THREE.Scene): Spray {
   geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
   const material = new THREE.ShaderMaterial({
-    uniforms: { color: { value: new THREE.Color(SPRAY_COLOR) } },
+    uniforms: { uPoint: pointScale, color: { value: new THREE.Color(SPRAY_COLOR) } },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
     transparent: true,

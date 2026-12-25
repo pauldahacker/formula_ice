@@ -79,9 +79,10 @@ export async function loadMap(url: string): Promise<MapData> {
   return (await response.json()) as MapData;
 }
 
-export function createMapSystem(map: MapData): MapSystem {
+// `built`: the track already built from this map, where the caller had to build it first (the endless road: 0.1s not spent twice).
+export function createMapSystem(map: MapData, built?: BuiltTrack): MapSystem {
   const paths = mapPaths(map);
-  const builtTrack = buildTracks(paths);
+  const builtTrack = built ?? buildTracks(paths);
   const lap = createLapValidator(builtTrack, paths, map.closedLoop);
 
   // Nearest-sample search hint: persists across frames since a player moves

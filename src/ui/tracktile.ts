@@ -46,8 +46,7 @@ export function createTrackTile(
   // The track that has to be cleared first, or null (unlocks.ts). A locked tile
   // keeps its shape and its medal slots - it is a promise of what is there - but
   // dims the drawing, wears a padlock and does not navigate.
-  // In Grand Prix the chain is the race's (three top-3 finishes open the next
-  // map, data/racemode.ts), not the medal chain.
+  // In Grand Prix a track opens on a rank (sim/racetracks.ts), not on the medal chain.
   const raceLock = survival ? raceGate(track) : null;
   const gate = survival ? (raceLock ? track : null) : unlockGate(track);
   const item = document.createElement('button');
@@ -66,7 +65,7 @@ export function createTrackTile(
     const hint = document.createElement('span');
     hint.className = 'track-lock-hint';
     hint.textContent = raceLock
-      ? `Win a race on ${displayName(raceLock.after)}`
+      ? `Reach ${raceLock.rank}`
       : `Win a medal on ${displayName(gate)}`;
     mapEl.appendChild(hint); // inside the drawing, centred where the padlock is
   }

@@ -18,7 +18,7 @@ export type Weather = { update(cx: number, cy: number, cz: number, dt: number): 
 export function createWeather(scene: THREE.Scene, ember: boolean): Weather {
   // Snow is much sparser than embers on Paul's call (twice) - a light drift.
   const full = ember ? 220 : 70;
-  const count = deviceTier() >= 1 ? Math.round(full / 2) : full;
+  const count = deviceTier() >= 2 ? Math.round(full / 2) : full;
   const pos = new Float32Array(count * 3);
   const vel = new Float32Array(count * 3);
   const phase = new Float32Array(count);

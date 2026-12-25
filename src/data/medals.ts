@@ -55,18 +55,3 @@ export function medalFor(timeMs: number, targets: MedalTargets): MedalTier | nul
   if (timeMs <= targets.bronze) return 'bronze';
   return null;
 }
-
-// The next unbeaten target above `timeMs` (null time = nothing beaten yet).
-export function nextTarget(
-  timeMs: number | null,
-  targets: MedalTargets
-): { tier: MedalTier; ms: number } | null {
-  const current = timeMs === null ? null : medalFor(timeMs, targets);
-  const start = current === null ? 0 : MEDAL_ORDER.indexOf(current) + 1;
-  for (let i = start; i < MEDAL_ORDER.length; i++) {
-    const tier = MEDAL_ORDER[i];
-    const ms = targets[tier];
-    if (ms) return { tier, ms };
-  }
-  return null;
-}

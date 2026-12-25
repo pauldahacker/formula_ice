@@ -40,8 +40,9 @@ export function parkJoystick() {
   if (!joystickEl) return;
   // env(), not a measured number: on an iPhone in landscape the notch sits over
   // this corner, and the parked ring has to clear it. Zero on every other device.
-  joystickEl.style.left = `calc(${JOYSTICK_HOME_X - JOYSTICK_RADIUS}px + env(safe-area-inset-left, 0px))`;
-  joystickEl.style.top = `calc(${globalThis.innerHeight - JOYSTICK_HOME_Y - JOYSTICK_RADIUS}px - env(safe-area-inset-bottom, 0px))`;
+  joystickEl.style.left = `calc(${JOYSTICK_HOME_X - JOYSTICK_RADIUS}px + var(--safe-l))`;
+  // Not lifted for the home bar, which is drawn in the last 13px: the ring ends 34px up, and lifted it stood under its own label.
+  joystickEl.style.top = `${globalThis.innerHeight - JOYSTICK_HOME_Y - JOYSTICK_RADIUS}px`;
   joystickEl.classList.add('idle');
   joystickEl.classList.remove('coasting');
   moveKnob(0);

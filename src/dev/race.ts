@@ -11,7 +11,7 @@ import { setMeltRaceField, RACE_COLORS } from '../sim/meltrace';
 import { ruleForRank } from '../sim/meltrank';
 import type { FieldEntry, MeltRaceField, MeltRaceRule, MeltVerdict, RaceClock, RaceResult, GhostStanding } from '../sim/meltrace';
 import { rowHtml } from '../ui/boardhtml';
-import { iconRestart } from '../ui/icons';
+import { iconRestart, iconHome } from '../ui/icons';
 import { playClimb } from '../ui/survivalclimb';
 import { goHome } from '../ui/topbar';
 import { y8Break, y8Due, y8NoteRace, MIN_RACES } from '../net/y8ads';
@@ -21,11 +21,15 @@ import { trackSlug } from '../net/rest';
 import { points } from '../sim/raceladder';
 import { displayName } from '../data/tracks';
 import { applyRace, packPercentile, packMeltOuts, rankOf, finishCall, isClimb, RACE_FIELD } from '../sim/raceladder';
-import { mapOpen } from '../sim/racetracks';
 import type { Outcome } from '../sim/raceladder';
 import { loadLadder, saveLadder, paintOutcome, isBrief } from './raceladderui';
-import { recentOpponents, rememberOpponents } from '../data/racemode';
+import { recentOpponents, rememberOpponents, trackOpen, rankThatOpens } from '../data/racemode';
 import { fetchStarterPack, SHIPPED_TRACKS } from '../net/starterpack';
+import { fetchStagePack } from '../net/stagepack';
+import { STAGES } from '../sim/stages';
+import { paintStage, bandLayout, stageIntro, stageCall, cubeBetween } from './racestage';
+import { devNewcomer } from '../data/trackselect';
+import { roadOpen, currentStage } from '../data/stageprogress';
 import { loadBestRun, saveBestRun } from '../data/bestrun';
 import type { GhostRecording } from '../render/ghost';
 import { packRate } from '../sim/racepace';
@@ -37,21 +41,55 @@ import { submitStanding, adoptSeed } from '../net/gpboard';
 // and the events could not say whether the code crashed or was still downloading.
 installErrorEvents();
 const params = new URLSearchParams(location.search);
+if (import.meta.env.DEV) devNewcomer(); // ?ladder=reset: every Grand Prix save, before any is read
+// SOLID GHOSTS (dev prototype, sim/solidpack.ts): ?solid=1 or =dodge turns them on and it
+// STICKS for the browser tab, ?solid=0 turns them off. It used to live in the address
+// alone: "Next stage" and the menu's Race load a new address, the flag was gone, and the
+// opponents (opaque now, flag or not) could be driven through "as if they were not there"
+// (Paul). A tag in the corner says which it is.
+function solidMode(): 'hold' | 'dodge' | undefined {
+  if (!import.meta.env.DEV) return undefined;
+  const KEY = 'webcube.dev.solid';
+  let mode: string | null = null;
+  try {
+    const asked = params.get('solid');
+    if (asked !== null) sessionStorage.setItem(KEY, asked === '0' ? '' : asked === 'dodge' ? 'dodge' : 'hold');
+    mode = sessionStorage.getItem(KEY);
+  } catch {
+    mode = params.has('solid') && params.get('solid') !== '0' ? 'hold' : null; // storage blocked: the address alone
+  }
+  const tag = document.createElement('div');
+  tag.id = 'solid-tag'; // race.html hides it under the end screen, where it sat on the result
+  tag.textContent = mode ? `solid ghosts: ON (${mode})` : 'solid ghosts: off';
+  tag.style.cssText = `position:fixed;left:8px;top:78px;z-index:70;padding:3px 8px;font:12px Menlo,monospace;color:#fff;background:${mode ? 'rgba(20,120,60,.85)' : 'rgba(120,30,30,.85)'};pointer-events:none`;
+  document.body.appendChild(tag);
+  return mode === 'dodge' ? 'dodge' : mode ? 'hold' : undefined;
+}
 const num = (k: string, d: number) => {
   const v = Number(params.get(k));
   return Number.isFinite(v) && params.has(k) ? v : d;
 };
 
 // A bare visit lands on the first track, in survival. `unlock=all` only opens
-// the GAME's medal chain; the race has its own, on ranks (sim/raceladder.ts),
+// the GAME's medal chain; the race has its own, on ranks (sim/racetracks.ts),
 // and a locked map sends you to the furthest one you have opened.
 const ORDER = TRACKS.map((t) => t.url);
 const ladderAtLoad = loadLadder();
 params.delete('ladder'); // applied above; a redirect must not carry it
-const asked = Math.max(0, ORDER.indexOf(params.get('track') ?? ORDER[0]));
+// THE STAGE ROAD IS GRAND PRIX NOW (sim/stages.ts; Paul, 2026-12-17): this page runs a
+// STAGE - its track, its laps, its shipped pack, melting or not - and the end screen pays
+// its medal and cash. ?stage=N names it; without one it is the stage the menu would offer
+// (data/stageprogress.ts). A stage not opened yet falls back to that one too, except in
+// DEV, where any stage can be looked at. The rank ladder is hidden, not removed: ?ranked=1
+// (and the dev previews ?p= and ?icicles=) still run it, and a stage never touches it.
+const ranked = params.has('ranked') || params.has('p') || params.has('icicles');
+const askedStage = Math.round(num('stage', 0));
+const stageNo = ranked ? 0 : STAGES[askedStage - 1] && (import.meta.env.DEV || roadOpen(askedStage - 1)) ? askedStage : currentStage() + 1;
+const stage = STAGES[stageNo - 1] ?? null;
+const asked = stage ? stage.track : Math.max(0, ORDER.indexOf(params.get('track') ?? ORDER[0]));
 let allowed = asked;
-while (allowed > 0 && !mapOpen(allowed, ladderAtLoad, ORDER)) allowed--;
-if (!params.get('track') || allowed !== asked || params.get('mode') !== 'survival' || params.get('unlock') !== 'all') {
+while (!stage && allowed > 0 && !trackOpen(allowed, ladderAtLoad)) allowed--;
+if (params.get('track') !== ORDER[allowed] || params.get('mode') !== 'survival' || params.get('unlock') !== 'all') {
   params.set('track', ORDER[allowed]);
   params.set('mode', 'survival');
   params.set('unlock', 'all');
@@ -63,7 +101,7 @@ if (!params.get('track') || allowed !== asked || params.get('mode') !== 'surviva
     console.error('[race]', e);
     const v = document.getElementById('rp-verdict');
     if (v) v.textContent = 'the race could not start - reload to try again';
-    document.getElementById('loading')?.classList.add('hidden');
+    document.getElementById('loading')?.remove();
   });
 }
 
@@ -87,11 +125,11 @@ async function boot(): Promise<void> {
   // The melt eases in with the ranks (meltrace.ts ruleForRank); ?lead= and friends
   // pin a value for tuning. ONE object, mutated: main.ts reads it every step.
   const pinned = (rank: number, races: number): MeltRaceRule => {
-    const r = ruleForRank(rank, races); // a ladder's first two races melt at the old, gentler rate (meltrank.ts)
-    return { ...r, leadScale: num('lead', r.leadScale), draftScale: num('draft', r.draftScale), draftM: num('draftm', r.draftM), rate: num('rate', r.rate ?? 1), rowEveryS: num('rows', r.rowEveryS ?? 3.6) };
+    const r = stage ? ruleForRank(0, 2) : ruleForRank(rank, races); // a ladder's first two races melt at the old, gentler rate (meltrank.ts); a stage, at Snowflake's
+    return { ...r, leadScale: num('lead', r.leadScale), draftScale: num('draft', r.draftScale), draftM: num('draftm', r.draftM), rate: stage && !stage.melt ? 0 : num('rate', r.rate ?? 1), rowEveryS: num('rows', r.rowEveryS ?? 3.6) };
   };
   const rule: MeltRaceRule = pinned(rankOf(ladderAtLoad), ladderAtLoad.races);
-  const laps = Math.max(1, Math.round(num('laps', 3)));
+  const laps = stage ? stage.laps : Math.max(1, Math.round(num('laps', 3)));
   // Rated unless ?p forces a pace: the pack is fetched where the rating says.
   // A VETERAN'S SEED, ADOPTED HERE TOO. It was adopted on the menu only (ui/home.ts),
   // and since 2026-09-19 a first visit skips the menu and lands on this page - so a
@@ -114,11 +152,11 @@ async function boot(): Promise<void> {
   // A portal login can still make this browser a veteran: the seed is asked for, just not
   // waited on, and lands before the first finish, which is when it matters (`late` below).
   const firstHere = !ladderAtLoad.tracks?.[track.url] && ladderAtLoad.seed === undefined;
-  const starter = !params.has('p') && firstHere && ORDER.indexOf(track.url) < SHIPPED_TRACKS ? fetchStarterPack(track, packRate(ladderAtLoad)) : null;
+  const starter = !stage && !params.has('p') && firstHere && ORDER.indexOf(track.url) < SHIPPED_TRACKS ? fetchStarterPack(track, packRate(ladderAtLoad)) : null;
   const skipSeedWait = starter !== null && ladderAtLoad.races === 0;
   const seed = adoptSeed().catch(() => false);
   let ladder = ladderAtLoad;
-  const rated = !params.has('p');
+  const rated = !params.has('p') && !stage;
   // DEV: ?finish= fakes the result (see fakeFinish below). Known up here because a
   // faked race must not reach the metrics.
   const fake = import.meta.env.DEV ? params.get('finish') : null;
@@ -138,6 +176,7 @@ async function boot(): Promise<void> {
   // They used to be awaited before main.ts was even imported: a spinner for up to
   // 1.5s of seed plus the search (or the 127 kB shipped pack) on every page load.
   const packReady = (async () => {
+    if (stage) return (await fetchStagePack(stageNo, track)).slice(0, want); // fixed, shipped: no seed, no search
     const adopted = skipSeedWait ? false : await Promise.race([seed, new Promise<boolean>((r) => window.setTimeout(() => r(false), 1500))]);
     if (adopted) ladder = loadLadder();
     // At the slower of their icicles and their measured pace (sim/racepace.ts).
@@ -170,7 +209,9 @@ async function boot(): Promise<void> {
   };
   const grid = () => entries.map((e) => ({ name: e.name, progress: 0, finishedMs: null }));
   // Declared before its callbacks exist: onReset reads field.entries, and runs once at boot.
-  const field: MeltRaceField = { entries, rule, laps, meltOuts: 0, lobby: true };
+  const field: MeltRaceField = { entries, rule, laps, meltOuts: 0, lobby: true, noMelt: !!stage && !stage.melt, solid: solidMode() };
+  document.body.classList.toggle('stage-race', !!stage);
+  document.body.classList.toggle('no-melt', !!field.noMelt); // race.html: no ice bar on a stage that does not melt
   // The lobby's card, under the controls: "Press any key to find a race". Any key, a
   // click or a tap; a click is also what gives a portal's frame the keys, so while
   // the frame has none the card says click. Then "Finding racers..." until the pack
@@ -424,6 +465,8 @@ async function boot(): Promise<void> {
   const result = el('race-result');
   const board = el('rr-board');
   const againBtn = el('rr-again') as HTMLButtonElement;
+  el('rr-home').innerHTML = iconHome; // a symbol, not a word (Paul 2026-12-17)
+  if (stage) bandLayout(result); // end screen A (racestage.ts), before anything below reads a label
   // The ladder moves once per race, here; a new pace needs a new pack. It used
   // to come from a page reload, which put the loading screen and a 2.8s pack
   // search (measured at Snowflake; the budget is 8s) between every two races,
@@ -492,10 +535,11 @@ async function boot(): Promise<void> {
       rated ? outcome : null,
       {
         nextName: nextTrack ? displayName(nextTrack) : null,
-        nextOpen: nextTrack ? mapOpen(nextIndex, ladder, ORDER) : false,
-        // Any track this race opened, not only the next one along: the news sends
-        // them to the menu, where all of them are.
-        justUnlocked: !!outcome?.unlocked,
+        nextOpen: nextTrack ? trackOpen(nextIndex, ladder) : false,
+        nextRank: rankThatOpens(nextIndex),
+        // Every track this race opened (a new rank can open two), not only the next
+        // one along: the news sends them to the menu, where all of them are.
+        unlocked: outcome?.unlocked.length ?? 0,
         place: r.position,
         dnf: r.dnf,
       },
@@ -506,9 +550,10 @@ async function boot(): Promise<void> {
           })
         : null
     );
+    const stageMedal = stage ? paintStage(result, stageNo, track, r, !fake) : null;
     el('rr-rank').textContent = `#${r.position}`; // melting out is last place, so it has a number too
     const call = el('rr-call');
-    call.textContent = finishCall(r.position, r.field, r.dnf);
+    call.textContent = stage ? stageCall(stageMedal, r.position, r.dnf) : finishCall(r.position, r.field, r.dnf);
     call.classList.toggle('win', !r.dnf && r.position === 1);
     call.style.animation = 'none'; // replay the entrance on every finish
     void call.offsetWidth;
@@ -525,6 +570,10 @@ async function boot(): Promise<void> {
     document.body.classList.add('race-over');
     window.setTimeout(() => {
       result.hidden = false;
+      // The cube rides between the standings and the band. Asked while the screen is up, not
+      // once: it opens in beats, and the gap asked for at the first beat was not the last one's.
+      window.clearInterval(aimTimer);
+      aimTimer = window.setInterval(() => cubeBetween(result), 250);
       // Fitted at its FULL size, then staged: the card opens as the result alone
       // and grows into the rest (raceladderui.ts), and a scale worked out from the
       // small first beat would let the last one run off the screen.
@@ -546,12 +595,13 @@ async function boot(): Promise<void> {
   // landscape phone and past a narrow portrait one (measured at 667x375 and
   // 375 wide). Scaled down to fit, never up.
   const card = result.querySelector('.card') as HTMLElement;
+  let aimTimer = 0;
   function fitCard() {
     card.style.transform = '';
     const k = Math.min(1, (innerWidth - 24) / card.offsetWidth, (innerHeight - 24) / card.offsetHeight);
     card.style.transform = k < 1 ? `scale(${k.toFixed(3)})` : '';
   }
-  addEventListener('resize', () => !result.hidden && fitCard());
+  addEventListener('resize', () => !result.hidden && (fitCard(), cubeBetween(result)));
   // Anyone in a hurry: a click anywhere brings the whole card up at once. The tile
   // still plays what it was playing; nothing is lost but the waiting. (R restarts
   // at any point, as ever.)
@@ -590,14 +640,16 @@ async function boot(): Promise<void> {
     const intro = el('race-intro');
     // ...and EVERY race says what it is for (Paul, 2026-09-21): the goal is the game now.
     const misses = ladder.fails ?? 0;
-    intro.textContent = !isClimb(rankOf(ladder))
+    intro.innerHTML = stage
+      ? stageIntro(stageNo)
+      : !isClimb(rankOf(ladder))
       ? 'Ranked race: icicles at stake'
       : ladder.races === 0
         ? `Race ${field.entries.length || want} real players. Finish top 3!`
         : misses > 0
           ? `Attempt ${misses + 1}: finish top 3 to advance`
           : 'Finish top 3 to advance';
-    intro.hidden = !rated || (!field.entries.length && !field.lobby);
+    intro.hidden = (!rated && !stage) || (!field.entries.length && !field.lobby);
     // main.ts has already seated whatever pack the field holds; the page's own
     // per-pack pieces follow it. The next race is rated again either way.
     ladderMoved = false;
@@ -611,6 +663,8 @@ async function boot(): Promise<void> {
     document.body.classList.remove('race-live', 'race-over');
     result.classList.remove('on');
     result.hidden = true;
+    window.clearInterval(aimTimer);
+    cubeBetween(null);
     el('rp-rank').textContent = '#-';
     el('rp-total').textContent = String(fieldSize);
     el('rl-lap').textContent = '1';
@@ -679,6 +733,7 @@ async function boot(): Promise<void> {
     const timeMs = dnf ? null : 45000 + (place - 1) * 900 - 450;
     const order = [...others.slice(0, place - 1), { name: 'you', timeMs, you: true }, ...others.slice(place - 1)];
     onFinish({ position: place, field: fieldSize, timeMs, dnf, order });
+    if (!dnf) (window as unknown as { __finishShot?: () => void }).__finishShot?.(); // main.ts: the real finish camera behind the faked card
   };
   if (import.meta.env.DEV) (window as unknown as { __race: MeltRaceField }).__race = field; // dev seam: tune or trigger from the console
   // The lobby's card goes under the controls box, which main.ts's init builds after
@@ -692,9 +747,13 @@ async function boot(): Promise<void> {
   docking.observe(document.body, { childList: true, subtree: true });
   await import('../core/main');
   if (dock()) docking.disconnect();
-  // A faked finish needs its grid: straight through the lobby.
-  if (fake) {
+  // A faked finish needs its grid: straight through the lobby - once main.ts's init has
+  // wired the restart that seats it. A shipped pack is a local file and beat it: the card
+  // showed a field of one, which pays nothing (a newcomer's win read "+0", 2026-12-04).
+  const fakeWhenSeated = () => {
+    if (!field.restart) return void window.setTimeout(fakeWhenSeated, 50);
     findRace();
     void packReady.then(() => window.setTimeout(fakeFinish, 0));
-  }
+  };
+  if (fake) fakeWhenSeated();
 }

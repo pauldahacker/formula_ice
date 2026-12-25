@@ -1,123 +1,92 @@
-// Adaptive render quality. CrazyGames requires smooth play on a 4GB Chromebook
-// and we can't know the review hardware, so measure rather than sniff.
+// HOW MUCH PICTURE THIS MACHINE CAN DRAW, DECIDED ONCE, BEFORE IT IS SEEN. CrazyGames requires smooth play on a 4GB
+// Chromebook and we can't know the hardware, so it is measured, not sniffed: behind the loading screen the real scene is
+// drawn a few times and timed (core/main.ts `cost`), one tier is chosen, and NOTHING CHANGES IT UNTIL THE NEXT PAGE.
 //
-// Two hard-won rules live here. Degrade by RESOLUTION first and only drop the
-// bloom as a last resort - and when it drops, main.ts disables just the bloom
-// PASS and keeps the composer, because the old raw-render fallback changed the
-// whole colour pipeline and the sky flipped to a different (much darker)
-// palette whenever frames ran slow. And always allow RECOVERY: a transient
-// stall (a screen recorder, a background tab, one bad GC) must not permanently
-// downgrade the session. The step-down and step-up thresholds are far apart,
-// so a machine sitting between them settles instead of oscillating.
+// It used to be a ladder climbed up and down while playing, on how far apart frames came. Paul, 2026-12-23: "the game
+// constantly goes from low to high quality, with black flashes. i want a seemless experience, no abrupt changes in
+// graphics". Reproduced: five changes in 25 seconds, each with a black frame (resizing a canvas empties it, and it was
+// resized after the draw). Do not bring it back, however careful: a change of sharpness in the middle of a run is seen.
+// Frames' spacing was the wrong thing to ask, too: a browser saving battery draws 30 a second whatever the page does, and
+// that read as a slow machine. What a frame COSTS says the same on a low battery and a full one, nearly.
+//
+// Degrade by RESOLUTION first and drop the glow only as a last resort. When it goes, only the glow goes and the rest of
+// the chain stays (render/finish.ts): the old raw-render fallback changed the whole colour pipeline and the sky flipped
+// to a different, much darker palette.
 
-// 0 = full res + bloom, 1 and 2 = progressively smaller render, 3 = no bloom.
+// A PHONE'S LADDER STARTS HIGHER (Paul, 2026-12-25, playing on his iPhone: "the graphics are so low on my phone"). One picture
+// pixel was drawn for each PAGE pixel, whatever the screen, and a phone packs three real ones, each way, into one of those:
+// his was a 650 pixel wide picture blown up to 2,000. At two to one a phone held sideways still draws less than a laptop does.
+
+// How much a thing may cost to draw, for what is laid out before anything is measured. 0 = everything, 1 = no edge smoothing,
+// 2 = a smaller render, 3 = smaller still and no glow.
 export type QualityTier = 0 | 1 | 2 | 3;
-export const MAX_TIER = 3;
+/** What can be chosen, sharpest first. `scale`: picture pixels to a page pixel. */
+export type Look = { tier: QualityTier; scale: number; smooth?: boolean; glow?: boolean };
 
-// 20ms: anything under 50fps is worth helping. Being this sensitive is only safe
-// because the first steps just shrink the render - the bloom, whose loss changes
-// how the game LOOKS, is three step-downs away and needs sustained trouble.
-const SLOW_FRAME = 1 / 50;
-// These were both 120, and that made the ladder too slow to matter: window and
-// grace are FRAME counts, so the phones that needed help - the ones at 20fps -
-// paid 12 real seconds per step and ~40 seconds to reach tier 3, which is the
-// whole CrazyGames QA window spent janking. Halved, a struggling device settles
-// in a quarter of the time; the dead band below is still what prevents
-// oscillation, and 36 slow frames (0.6 x 60) is still far more than any single
-// hitch can produce. The seed below is the other half of the fix: most
-// sessions now START where the last one settled and never ramp at all.
-const WINDOW = 60; // frames per verdict - a hitch can't decide it
-const STEP_DOWN_SHARE = 0.6; // most of the window has to be slow to give up quality
-const STEP_UP_SHARE = 0.1; // and near-flawless to take it back - a wide dead band
-const GRACE = 45; // frames ignored after any change, while the new tier settles
+const BASE: Look[] = [{ tier: 1, scale: 1 }, { tier: 2, scale: 0.8 }, { tier: 3, scale: 0.65, glow: false }];
+/** The looks of this screen: the first is always the second with its edges smoothed. */
+export function looksFor(touch: boolean, density: number): Look[] {
+  const most = touch ? Math.min(2, density) : 1;
+  const sharp: Look[] = [most, 1.5].filter((s, i) => s > 1.2 && (i === 0 || s < most)).map((scale) => ({ tier: 1, scale }));
+  const plain = [...sharp, ...BASE];
+  return [{ ...plain[0], tier: 0, smooth: true }, ...plain];
+}
+const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+export const LOOKS = looksFor(touch, globalThis.devicePixelRatio ?? 1);
 
-// The tier this device settled on, remembered across sessions and track
-// changes - every track switch is a full page navigation, so without this the
-// ramp restarted from full quality on every track a weak phone visited.
-// Storage wrapped like every pref: private mode just means no memory.
-const TIER_KEY = 'webcube.qualityTier';
-function storedTier(): QualityTier | null {
+// Milliseconds a frame may cost, drawn and waited for. A 60Hz screen gives 16.7; the game's own step, the page and the
+// heavier spots of a track need the rest. The smoothing must leave far more: it is a finish, never worth a stutter.
+const ROOM = 11, ROOM_SMOOTH = 8;
+const TOUCH_MORE = 2; // on a phone waiting for the picture is itself dear, and in play nothing waits for it. A first guess: ?picture=show tells
+const GAIN = 0.85; // a lower look must cost at least this much less, or it is not the picture that is slow
+const STAY = 1.25, RISE = 0.85; // last time's is kept on a near thing: two visits in a row should look the same
+
+// What was chosen last time, a place in LOOKS. Storage wrapped like every pref: private mode just means no memory.
+const LOOK_KEY = touch ? 'webcube.picture' : 'webcube.quality'; // not the old 'webcube.qualityTier': what the ladder settled on is not to be trusted
+function storedLook(): number | null {
   try {
-    const v = Number(localStorage.getItem(TIER_KEY));
-    return Number.isInteger(v) && v >= 0 && v <= MAX_TIER ? ((v | 0) as QualityTier) : null;
+    const v = Number(localStorage.getItem(LOOK_KEY) ?? NaN); // nothing kept is not a 0
+    return Number.isInteger(v) && v >= 0 && v < LOOKS.length ? v : null;
   } catch {
     return null;
   }
 }
-function storeTier(t: QualityTier): void {
-  try {
-    localStorage.setItem(TIER_KEY, String(t));
-  } catch {
-    // storage unavailable - the tier just won't persist
-  }
-}
 
-// The tier this device is KNOWN to be, before any measuring: what one-shot
-// boot decisions (prop density, render/scatter.ts) should read. Stored beats
-// prior, exactly as the monitor itself starts.
+// The tier this device is thought to be before the scene exists to be measured: what one-shot boot decisions (prop
+// density, render/scatter.ts) read. Last time's, else a guess: only the clearly weak, a low-core or low-memory TOUCH
+// device, starts low. deviceMemory is Chrome-only; undefined comparisons are false, the right default.
 export function deviceTier(): QualityTier {
-  return storedTier() ?? priorTier();
+  const kept = storedLook();
+  return kept === null ? priorTier() : LOOKS[kept].tier;
 }
-
-// First-ever session on this device: a cautious prior instead of measuring from
-// full quality. Only the clearly-weak combination steps down - a low-core or
-// low-memory TOUCH device - because a wrong guess of 1 costs a strong phone two
-// seconds of slightly-soft render before recovery, while a wrong guess of 0
-// costs a weak one the whole first impression. deviceMemory is Chrome-only and
-// undefined elsewhere; undefined comparisons are false, which is the right
-// default (don't downgrade on no evidence).
 function priorTier(): QualityTier {
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  const weak =
-    (navigator as { deviceMemory?: number }).deviceMemory !== undefined
-      ? (navigator as { deviceMemory?: number }).deviceMemory! <= 4
-      : navigator.hardwareConcurrency !== undefined && navigator.hardwareConcurrency <= 4;
-  return coarse && weak ? 1 : 0;
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory;
+  const weak = memory !== undefined ? memory <= 4 : navigator.hardwareConcurrency !== undefined && navigator.hardwareConcurrency <= 4;
+  return touch && weak ? 2 : 1;
 }
 
-export type QualityMonitor = {
-  // Feed every rendered frame's delta in seconds; returns the new tier on a
-  // change, else null.
-  sample(delta: number): QualityTier | null;
-  /** Where the ladder currently stands - at creation, the seed (stored tier,
-   *  else the device prior). The caller applies this once at boot; onChange
-   *  only fires on runtime changes, so a seeded start stays out of analytics. */
-  tier(): QualityTier;
-};
+/** The look for this visit, a place in `looks`. `cost`: milliseconds a frame takes at one, asked for as few as it takes. */
+export function chooseLook(cost: (look: number) => number, kept: number | null, looks: Look[] = LOOKS, more = 0): number {
+  const known = new Map<number, number>();
+  const ask = (i: number) => known.get(i) ?? (known.set(i, cost(i)), known.get(i)!);
+  const fits = (i: number, most: number) => ask(i) <= (most + more) * (kept === null || i > kept ? 1 : i === kept ? STAY : RISE);
+  let at = 1;
+  while (at < looks.length - 1 && !fits(at, ROOM)) at++;
+  if (at === 1) return ask(1) < ROOM_SMOOTH + more && fits(0, ROOM_SMOOTH) ? 0 : 1;
+  // Where a smaller picture is hardly cheaper it is the processor that is slow, and a blurred one would not help it: back up to
+  // the sharpest that costs about the same. Never past one for one: what is sharper than that has to fit.
+  for (let i = looks.findIndex((l) => l.scale === 1 && !l.smooth); i < at; i++) if (ask(i) * (i === kept ? 0.8 : GAIN) <= ask(at)) return i;
+  return at;
+}
 
-export function createQualityMonitor(onChange?: (tier: QualityTier) => void): QualityMonitor {
-  let tier: QualityTier = storedTier() ?? priorTier();
-  let frames = 0;
-  let slow = 0;
-  let grace = GRACE; // also skips the first frames, which include scene warm-up
-
-  return {
-    tier: () => tier,
-    sample(delta: number): QualityTier | null {
-      if (grace > 0) {
-        grace--;
-        return null;
-      }
-      frames++;
-      if (delta > SLOW_FRAME) slow++;
-      if (frames < WINDOW) return null;
-      const share = slow / frames;
-      frames = 0;
-      slow = 0;
-
-      const next =
-        share >= STEP_DOWN_SHARE && tier < MAX_TIER
-          ? ((tier + 1) as QualityTier)
-          : share <= STEP_UP_SHARE && tier > 0
-            ? ((tier - 1) as QualityTier)
-            : tier;
-      if (next === tier) return null;
-
-      tier = next;
-      grace = GRACE;
-      storeTier(tier);
-      onChange?.(tier);
-      return tier;
-    },
-  };
+/** Chooses and remembers. `changed`: whether it is another than last time's. */
+export function settleQuality(cost: (look: number) => number): { look: number; name: string; changed: boolean } {
+  const kept = storedLook(), look = chooseLook(cost, kept, LOOKS, touch ? TOUCH_MORE : 0);
+  try {
+    localStorage.setItem(LOOK_KEY, String(look));
+    localStorage.removeItem('webcube.frameCap'); // the ladder's, kept for a day
+  } catch {
+    // storage unavailable - it is measured again next time either way
+  }
+  return { look, name: touch ? `quality_phone_${look}` : `quality_tier_${look}`, changed: look !== kept };
 }

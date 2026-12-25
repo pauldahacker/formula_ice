@@ -5,6 +5,7 @@ import { buildJunctionFill } from './junctionfill';
 import type { BuiltTrack } from '../sim/track';
 import { createTerrain } from './terrain';
 import { scatterProps, iglooSpots } from './scatter';
+import { scatterScenery, oasisSpots } from './scenery';
 import { ICE, EMBER } from './palette';
 import type { Palette } from './palette';
 
@@ -31,8 +32,12 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
   }
   // Built before the road, because the road is painted with the landscape's
   // own texture (below) and so cannot exist before the ground does.
-  const terrain = createTerrain(scene, track, homes.map((h) => ({ x: h.x, z: h.z, r: 4.6 * h.scale })));
-  if (decor) scatterProps(scene, track, terrain, survivalWorld, homes, lavaY);
+  // DEV look test (?scenery=1, ember world): zoned cartoon scenery in place of the scatter (scenery.ts).
+  const toon = import.meta.env.DEV && decor && survivalWorld && (new URLSearchParams(location.search).has('scenery') || new URLSearchParams(location.search).get('endless') === 'road'); // the endless road wears it too
+  const oases = toon ? oasisSpots(track) : [];
+  const terrain = createTerrain(scene, track, [...homes.map((h) => ({ x: h.x, z: h.z, r: 4.6 * h.scale })), ...oases.map((o) => ({ x: o.x, z: o.z, r: o.r * 2 }))]);
+  if (toon) scatterScenery(scene, track, terrain, oases, lavaY);
+  else if (decor) scatterProps(scene, track, terrain, survivalWorld, homes, lavaY);
   // One ribbon and one pair of rails per path: a route is continuous along its
   // own path and ends at a junction, where the next one picks up.
   const views = pathViews(track);
@@ -75,7 +80,9 @@ export function createWorld(scene: THREE.Scene, track: BuiltTrack, palette: Pale
   });
   for (const view of views) {
     for (const side of [-1, 1] as const) {
-      scene.add(new THREE.Mesh(buildBarrierGeometry(view, side, WALL_HALF_WIDTH, WALL_HEIGHT, palette.rail), barrierMat));
+      const rail = new THREE.Mesh(buildBarrierGeometry(view, side, WALL_HALF_WIDTH, WALL_HEIGHT, palette.rail), barrierMat);
+      rail.name = 'rail';
+      scene.add(rail);
     }
   }
 
@@ -178,10 +185,10 @@ function createStartLine(scene: THREE.Scene, track: BuiltTrack): { flash: (faste
   // flash() pops the net green (faster) or red (slower) on a lap finish, then
   // eases back to the base glow.
   let flashStart = -Infinity;
-  net.onBeforeRender = () => {
+  net.onBeforeRender = (renderer) => {
     const t = (performance.now() - flashStart) / 800;
     if (t >= 0 && t < 1) material.color.copy(baseColor).lerp(flashTarget, 1 - t);
-    else material.color.copy(baseColor);
+    else material.color.copy(baseColor).multiplyScalar(renderer.getRenderTarget()?.samples ? 1.6 : 1); // smoothed (render/finish.ts), its lines are spread over two pixels and fell under the glow's threshold
   };
   return {
     flash: (faster: boolean) => {

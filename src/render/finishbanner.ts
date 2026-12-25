@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { gateSampleIndex } from '../sim/track';
 import type { BuiltTrack } from '../sim/track';
+import { nearFade } from './nearfade';
 
 const CELL = 0.5; // metres per chequer
 const BANNER_BOTTOM = 2.4; // just above the net (2m) and its posts (2.3m)
@@ -52,6 +53,7 @@ export function createFinishBanner(scene: THREE.Scene, track: BuiltTrack): Finis
     side: THREE.DoubleSide,
     toneMapped: false,
   });
+  nearFade(bannerMat, 5, 14);
   const banner = new THREE.Mesh(new THREE.PlaneGeometry(w, BANNER_H), bannerMat);
   banner.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, normal, forward));
   banner.position.copy(center).addScaledVector(normal, BANNER_BOTTOM + BANNER_H / 2);

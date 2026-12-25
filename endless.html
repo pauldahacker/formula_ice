@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Formula Ice: players</title>
+    <link rel="stylesheet" href="/src/dev/endless.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Who is playing?</h1>
+      <div class="modes"><button data-mode="endless">Endless <small></small></button><button data-mode="trial">Time Trial <small></small></button></div>
+      <div class="bar">
+        <label>Counting from <input id="from" type="datetime-local" /></label>
+        <button id="fresh" title="Everything before this moment stops being counted. Nothing is deleted.">Start fresh now</button>
+        <button id="undo" hidden>Undo</button>
+        <label>Site <select id="source"><option value="">all</option></select></label>
+        <span class="gap"></span>
+        <span id="stamp"></span>
+        <button id="reload">Refresh</button>
+      </div>
+    </header>
+    <main id="app"></main>
+    <footer>Older, slower pages: <a href="/overview.html">Overview</a> <a href="/metrics.html">Old Time Trial</a> <a href="/grandprix.html">Grand Prix</a></footer>
+    <script type="module" src="/src/dev/endlessmetrics.ts"></script>
+  </body>
+</html>

@@ -7,6 +7,7 @@
 // scene, nothing that a headless re-simulation of a lap could not run. That
 // boundary is worth defending: PlayerState is re-simulatable by contract, and
 // leaving mesh code in the same file is how that quietly stops being true.
+import { fitToRoad } from './wallfit';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PLAYER_SIZE, BODY_TILT_SMOOTHING } from '../core/constants';
@@ -15,6 +16,7 @@ import type { MapSystem } from '../sim/map';
 import { lerp } from '../core/mathutil';
 import { snapCamera } from './chasecamera';
 import { resetPlayerState } from '../sim/player';
+import { icePaint, facet } from './cubepaint';
 import type { PlayerState, Start } from '../sim/player';
 
 // ---------------------------------------------------------------------------
@@ -88,16 +90,8 @@ export function createPlayerObject(): THREE.Object3D {
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  const outerMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffffff, // hue comes from the baked vertex colors below
-    vertexColors: true,
-    roughness: 0.95, // matte frost finish
-    flatShading: true,
-    transparent: true,
-    opacity: 0.92,
-  });
-
-  const outerCube = new THREE.Mesh(geometry, outerMaterial);
+  // The paint is cubepaint.ts: clean tones over the baked colours above, one per facet.
+  const outerCube = new THREE.Mesh(facet(geometry), icePaint());
   player.add(outerCube);
 
 
@@ -216,6 +210,8 @@ export function orientBodyToSurface(
 
 // Copies the sim state onto the render object, blended between the previous
 // and current physics step by alpha (how far we are into the next step).
+const AIR_TIP = 0.6; // how much of its flight's slope the cube tips by, in the air
+
 export function syncPlayerObject(
   player: THREE.Object3D,
   state: PlayerState,
@@ -232,7 +228,15 @@ export function syncPlayerObject(
   player.rotation.set(0, lerp(state.prevHeading, state.heading, t), 0);
 
   const body = player.userData.body as THREE.Mesh | undefined;
-  if (!body || !state.lastTrackQuery) return;
+  if (!state.lastTrackQuery) return;
+  if (state.air) { // in the air (sim/jump.ts): no road to be fitted to or to lie on; the cube tips with its flight, nose up then nose down
+    const speed = Math.hypot(state.vx, state.vz) || 1, tip = (state.air.vy / speed) * AIR_TIP;
+    normalVec.set((-state.vx / speed) * tip, 1, (-state.vz / speed) * tip).normalize();
+    if (body) orientBodyToSurface(body, player.rotation.y, normalVec, 1 - Math.exp(-BODY_TILT_SMOOTHING * renderDelta));
+    return;
+  }
+  fitToRoad(player.position, player.rotation.y, mapSystem.builtTrack, state.lastTrackQuery.index); // drawn inside the wall, not in it
+  if (!body) return;
   normalVec.copy(
     surfaceNormal(mapSystem.builtTrack, state.lastTrackQuery.index, player.position.x, player.position.z)
   );

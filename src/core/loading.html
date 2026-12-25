@@ -1,0 +1,62 @@
+<style>
+  /* THE LOADING SCREEN: A STILL OF THE ENDLESS WORLD, and in its corner the game's own cube drifting round an 8, small, with the title
+     under it (Paul, 2026-12-25, picked from a moving page: "yes, the aurora in the bottom right corner"). The 8 is the ribbon of Hong
+     Kong's Octopus card, his idea; its colours are that company's mark, so the trail is ice. All of it is in the page itself, pictures
+     included (vite.config.ts `loadingScreen`), so it is there before anything is downloaded.
+     THE TITLE STILL FILLS with colour from left to right as the game loads: TWO TRANSFORMS that cancel out, a window sliding right
+     over a word sliding left, which keep moving while the map is being built and the page is frozen. The cube: core/loadingcube.js. */
+  #loading { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: linear-gradient(transparent 45%, rgba(6, 10, 30, 0.72)), linear-gradient(90deg, transparent 60%, rgba(6, 10, 30, 0.35)), url(STILL) 42% 50% / cover, #14265a; transition: opacity 0.35s ease; --p: 0; --t: 0s; }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  /* Clear of the corner by 28px at least: itch lays its own full screen button there. */
+  #loading .spin { position: absolute; width: clamp(160px, 38vmin, 290px); right: max(clamp(28px, 4vw, 48px), env(safe-area-inset-right)); bottom: max(clamp(28px, 5vh, 44px), env(safe-area-inset-bottom)); }
+  #loading canvas { display: block; width: 100%; aspect-ratio: 448 / 304; }
+  #loading .word { position: relative; width: 86%; margin: 6px auto 0; aspect-ratio: 8; overflow: hidden; }
+  #loading .word::before, #loading b { content: ''; position: absolute; inset: 0; background: rgba(214, 226, 248, 0.38); -webkit-mask: url(TITLE) center / 100% 100% no-repeat; mask: url(TITLE) center / 100% 100% no-repeat; }
+  #loading i { position: absolute; inset: 0; overflow: hidden; transform: translateX(calc((var(--p) - 1) * 100%)); }
+  #loading b { background: linear-gradient(#f2fbff, #7fd0ff); transform: translateX(calc((1 - var(--p)) * 100%)); }
+  #loading :is(i, b) { transition: transform var(--t) cubic-bezier(0.3333, 0.6667, 0.6667, 1); will-change: transform; }
+</style>
+<div id="loading" role="img" aria-label="Formula Ice, loading"><div class="spin"><canvas></canvas><div class="word"><i><b></b></i></div></div></div>
+<script>
+  // Moving from the first frame, before any code has arrived; core/loading.ts asks for more through `fillTo`. WHERE THE WORD IS comes
+  // from the clock, not from the style: while the page is frozen the fill glides on, and the style, not knowing, started the next
+  // stretch from further back. A page that hands over to another (the first visit's hop) leaves its share in `webcube.fill`.
+  (function (el) {
+    var from = 0, to = 0, t0 = 0, len = 1, s = el.style;
+    try { to = +sessionStorage.getItem('webcube.fill') || 0; sessionStorage.removeItem('webcube.fill'); } catch (e) {}
+    window.fillAt = function () { var k = Math.min(1, (performance.now() - t0) / len); return from + (to - from) * k * (2 - k); };
+    window.fillTo = function (share, seconds) {
+      if (share <= to) return;
+      from = window.fillAt(); to = share; t0 = performance.now(); len = seconds * 1000;
+      s.setProperty('--t', '0s'); s.setProperty('--p', from);
+      el.querySelector('i').getBoundingClientRect(); el.querySelector('b').getBoundingClientRect();
+      s.setProperty('--t', seconds + 's'); s.setProperty('--p', to);
+    };
+    t0 = -1e6;
+    window.fillTo(Math.max(0.3, to + 0.15), 4);
+  })(document.getElementById('loading'));
+  // The cube. `cubeGone` stops it (core/loading.ts).
+  (function (el) {
+    DRIFT_LOOP
+    var bytes = atob('CUBE'), n = bytes.length, raw = new Uint8Array(n), way = WAY, worker = null, stop = null, over = false;
+    while (n--) raw[n] = bytes.charCodeAt(n);
+    var sheet = new Blob([raw], { type: 'image/webp' }), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var size = function (c) { c.width = Math.round(c.clientWidth * Math.min(2, devicePixelRatio || 1)); c.height = Math.round(c.width * way.h / way.w); };
+    var here = function () { // drawn by the page
+      var img = new Image(), c = el.querySelector('canvas');
+      if (worker) { worker.terminate(); worker = null; var fresh = document.createElement('canvas'); c.replaceWith(fresh); c = fresh; } // its canvas went with it
+      size(c);
+      img.onload = function () { if (!over) stop = driftLoop(c, img, way, still); };
+      img.src = URL.createObjectURL(sheet);
+    };
+    window.cubeGone = function () { over = true; if (worker) worker.terminate(); if (stop) stop(); };
+    try {
+      var c = el.querySelector('canvas');
+      size(c);
+      worker = new Worker(URL.createObjectURL(new Blob([driftLoop + ';onmessage=function(e){var d=e.data;if(!self.requestAnimationFrame)throw 0;createImageBitmap(d.sheet).then(function(i){driftLoop(d.canvas,i,d.way,d.still)},function(){postMessage(0)})}'])));
+      worker.onerror = worker.onmessage = here;
+      var off = c.transferControlToOffscreen();
+      worker.postMessage({ canvas: off, sheet: sheet, way: way, still: still }, [off]);
+    } catch (e) { here(); }
+  })(document.getElementById('loading'));
+</script>

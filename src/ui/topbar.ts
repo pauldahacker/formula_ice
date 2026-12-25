@@ -1,19 +1,16 @@
-// The in-game corner controls: pause always visible, settings and home
-// sliding out only while paused.
-import { iconPause, iconSettings, iconHome } from './icons';
+// The in-game corner controls: pause always visible, settings sliding out only while paused.
+import { iconPause, iconSettings } from './icons';
 import { currentMode } from '../data/mode';
 import { menuPath } from '../data/racemode';
 
 // In-game top-left controls. While driving only the pause button is up;
-// pausing slides out settings and home. The restart icon stays GONE - the
-// panel's labelled Restart owns that job - but home came BACK after a spell
-// as a panel tile: flanking Continue with square tiles read worse than the
-// plain corner glyph (Paul, tried and reverted). Returns a handle so the
+// pausing slides out settings. Restart and home are the PANEL's (ui.ts): home was
+// a tile there, then back here, and since 2026-12-23 it is the square to the left
+// of Continue and Restart, as tall as the two (Paul). Returns a handle so the
 // pause KEYS (Esc / P) can keep the icon in sync.
 export type TopBarHandlers = {
   onPause: () => void;
   onSettings: () => void;
-  onHome: () => void;
 };
 export type TopBar = {
   setPaused(paused: boolean): void;
@@ -45,9 +42,7 @@ export function createTopBar(h: TopBarHandlers): TopBar {
   extra.className = 'top-bar-extra';
   const settingsBtn = makeButton('ice-btn pause-btn', iconSettings, h.onSettings);
   settingsBtn.setAttribute('aria-label', 'Settings');
-  const homeBtn = makeButton('ice-btn pause-btn', iconHome, h.onHome);
-  homeBtn.setAttribute('aria-label', 'Back to track select');
-  extra.append(settingsBtn, homeBtn);
+  extra.append(settingsBtn);
   extra.inert = true; // starts collapsed, so keep it out of the tab order
   bar.append(pauseBtn, extra);
   document.body.appendChild(bar);
@@ -77,5 +72,5 @@ export function createTopBar(h: TopBarHandlers): TopBar {
 // the menu came back with its toggle on the wrong mode (Paul).
 export function goHome(): void {
   // menuPath: from the race page, home is index.html beside it, not race.html.
-  location.href = menuPath() + '?mode=' + currentMode();
+  location.href = menuPath() + '?mode=' + (new URLSearchParams(location.search).has('endless') ? 'endless' : currentMode()); // an endless run goes back to its own section
 }

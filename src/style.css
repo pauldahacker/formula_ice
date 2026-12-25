@@ -25,9 +25,9 @@
   color-scheme: dark;
   /* iPhone landscape puts the Dynamic Island on one SIDE, over the leftmost track
      tile and the joystick's label. Zero everywhere else, so these are free. */
-  --safe-l: env(safe-area-inset-left, 0px);
-  --safe-r: env(safe-area-inset-right, 0px);
-  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: var(--safe-l);
+  --safe-r: var(--safe-r);
+  --safe-b: var(--safe-b);
 }
 
 html,
@@ -105,22 +105,11 @@ body.survival-mode {
      12px offset, the clamped number at line-height 1, and the "metres" label
      under it. */
   --sv-dist-h: calc(31px + clamp(30px, 6vw, 52px));
-  /* LIT, and finally legible. Gold is a bright hue by nature, so the pair lands
-     at 8.12:1 face-to-ink - past ice's 6.55 without forcing either colour; the
-     ember red (#e05f42 on #2c0705) topped out at 5.16 because red has no
-     brightness to give. The face is the dunes' lit-crest gold pulled toward
-     neutral so the labels sit on sand, not in it. */
-  --btn-face: #e8b25c;
-  --btn-sheet: #f2c47a;
-  --btn-edge: rgba(90, 42, 10, 0.78);
-  --btn-edge-solid: rgba(90, 42, 10, 1);
-  --btn-ink: #3a1c08;
-  --btn-ink-hover: rgb(46, 20, 4);
-  --btn-light: rgba(255, 228, 176, 0.7);
-  /* The same two roles as the ice pair, at the same distance from their face:
-     4.38:1 and 2.80:1 against ice's 3.74 and 2.66. */
-  --tile-stat: #7a3d12;
-  --tile-quiet: #9c5a28;
+  /* ONE BUTTON IN BOTH MODES: ICE (Paul, 2026-12-17, from pictures of four colours on
+     the menu: "themed blue like time trial"). Grand Prix had a gold pair here (#e8b25c
+     face, 8.12:1 to its ink) and an ember red before it; he found the gold generic. An
+     ice button in the desert is the game's own picture, and :root's pair is simply not
+     overridden any more. The ember theme is everything else under this class. */
 }
 
 .ice-btn {
@@ -169,6 +158,15 @@ body.survival-mode {
   border-bottom-color: var(--btn-edge);
   /* Starts moving before the sheet, so it reads as dragging the colour across. */
   transition: border-color 140ms ease-out;
+}
+
+/* TWO THINGS LEAN, "emphasizing on speed" (Paul 2026-12-17): Race and the selector's
+   arrows, words and all. Every button leaned for an afternoon; he pulled it back to these,
+   the mode switch included. Neither may set its own transform: it would undo the lean. */
+.st-race,
+.stage-road .st-play,
+.stage-road .st-arrow {
+  transform: skewX(-12deg);
 }
 
 .ice-btn:hover {
@@ -222,6 +220,18 @@ body.survival-mode {
   display: inline-block;
   width: 0.74em;
   text-align: center;
+}
+
+.timer-pause {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translate(-50%, -4px);
+  font-family: 'Stalinist One', system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  opacity: 0.8;
 }
 
 .rival.hidden {
@@ -574,7 +584,7 @@ body.survival-mode {
   font-variant-numeric: tabular-nums;
   /* Shrinks with the window rather than wrapping: .callouts is capped at
      100vw - 544px to clear the in-race board, which is 320px on a small window,
-     and "Professor Ice: 1.20s away" at 28px does not fit that. Every line of
+     and a long line at 28px does not fit that. Every line of
      the banner is one row (nowrap below); the plate may be WIDER than the stack -
      a centred flex child overflows evenly on both sides - but never wider than
      the screen, and the type gives way before that. */
@@ -583,9 +593,10 @@ body.survival-mode {
   white-space: nowrap;
   width: max-content;
   max-width: calc(100vw - 24px);
+  text-align: center;
 }
 
-/* Delta, medal, goal: three rows, each on one line. */
+/* Time, delta, medal: three rows, each on one line. */
 .lap-banner > span {
   display: block;
 }
@@ -855,8 +866,10 @@ body.callout-up .controls-hint {
   align-items: center;
   gap: clamp(8px, 1.6vh, 14px);
   box-sizing: border-box;
-  width: min(46vw, 600px);
-  min-width: 300px;
+  /* AS WIDE AS ITS KEYS, and no narrower than it was: at a fixed 46vw the two columns are ~360px in a 300px box under
+     ~870px wide, and the A key stood outside the plate, on the minimap at 568px (screencheck, 2026-12-21). */
+  width: max-content;
+  min-width: max(300px, min(46vw, 600px));
   padding: clamp(12px, 2.2vh, 20px) clamp(16px, 3vw, 28px);
   /* Light enough that the scene reads through it - it's a hint, not a wall. */
   background: rgba(8, 16, 34, 0.45);
@@ -1019,6 +1032,13 @@ body.photo-mode .wrong-way {
   display: none;
 }
 
+/* THE SECRET'S CUT-SCENE (core/endlesssecret.ts): the readouts give way to the black bars of a film. */
+.en-film::before, .en-film::after { content: ''; position: fixed; left: 0; right: 0; height: 10vh; background: #05060c; pointer-events: none; z-index: 5; transition: transform 0.35s ease-out; }
+.en-film::before { top: 0; transform: translateY(-101%); }
+.en-film::after { bottom: 0; transform: translateY(101%); }
+body.en-secret:not(.is-paused) .en-film::before, body.en-secret:not(.is-paused) .en-film::after { transform: none; }
+body.en-secret:not(.is-paused) :is(.sv, .speed, .callouts, .wrong-way, .controls-hint, .top-bar) { visibility: hidden; }
+
 @keyframes wrong-way-pulse {
   from { opacity: 1; }
   to { opacity: 0.6; }
@@ -1026,6 +1046,15 @@ body.photo-mode .wrong-way {
 
 @media (prefers-reduced-motion: reduce) {
   .wrong-way { animation: none; }
+}
+
+/* A phone on its side, 320px tall: at 26px the sign is 312px wide and its left end was under the joystick's ring, which
+   ends at x160 of 568 (screencheck, 2026-12-21). At 20px it is 236px, from x166. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 340px) {
+  .wrong-way {
+    font-size: 20px;
+    padding: 6px 16px;
+  }
 }
 
 /* Off with the move block it annotates. The auto-chip carries the same state
@@ -1152,8 +1181,8 @@ body.is-paused .controls-hint {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: clamp(38px, 6.4vh, 58px);
-  height: clamp(38px, 6.4vh, 58px);
+  min-width: var(--key, clamp(38px, 6.4vh, 58px));
+  height: var(--key, clamp(38px, 6.4vh, 58px));
   padding: 6px;
   border: 2px solid rgba(255, 255, 255, 0.75);
   border-radius: 6px;
@@ -1203,6 +1232,8 @@ body.is-paused .controls-hint {
    used to live only behind max-width: 620px and max-height: 560px, which left
    an uncovered band (e.g. 870x570) where nothing fired. `safe` keeps the top
    reachable once the stack is taller than the screen. */
+/* A short window gives up its gaps first: at 16px each, Restart was under the fold in time trial at 1024x576 and on a small phone. */
+@media (max-height: 700px) { body.is-paused .pause { gap: 8px; } }
 body.is-paused .pause {
   overflow-y: auto;
   justify-content: safe center;
@@ -1272,9 +1303,8 @@ body.is-paused .pause {
 /* Full-strength swatch either way: the fill (earned) vs outline (unearned)
    distinction does the work, so an unearned medal is still clearly its colour. */
 .pause-medal .medal {
-  width: 12px;
-  height: 12px;
-  opacity: 1;
+  width: 20px;
+  height: 20px;
 }
 
 /* Dimmer than the earned green, but still fully readable - these are the times
@@ -1495,6 +1525,35 @@ body.is-paused .minimap {
 /* Back into the race, above the way out of it. Shares every dimension with
    .pause-next-track below so the foot of the panel is one column of one width
    rather than two buttons that happen to be stacked. */
+.pause-acts {
+  /* The menu's square, as tall as the two buttons beside it: every size here is one of these two. */
+  --act-h: clamp(38px, 7vh, 54px);
+  --act-gap: clamp(6px, 1.5vh, 12px);
+  display: grid;
+  grid-template-columns: calc(2 * var(--act-h) + var(--act-gap)) minmax(0, 340px);
+  grid-template-rows: var(--act-h) var(--act-h);
+  gap: var(--act-gap);
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.pause-home {
+  grid-row: 1 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.pause-home svg {
+  width: calc(var(--act-h) * 0.9);
+  height: calc(var(--act-h) * 0.9);
+}
+
+/* The lowest windows (a phone on its side in an app's own browser): the three in one row, or the column ran past the bottom. */
+@media (max-height: 330px) and (min-aspect-ratio: 1/1) {
+  .pause .pause-acts { --act-h: 42px !important; grid-template-columns: 58px minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: var(--act-h); width: min(430px, 92vw); }
+  .pause .pause-acts > :not(.pause-home) { padding: 0 4px; font-size: 12px; }
+  .pause .pause-home { grid-row: 1; } .pause .pause-home svg { width: 26px; height: 26px; }
+}
 .pause-continue {
   /* Glyph then label, centred as a pair - same shape as the board's jump buttons
      and the top bar's resume icon, which this duplicates the job of. */
@@ -1509,9 +1568,10 @@ body.is-paused .minimap {
   /* Wider and taller than the 280px stack around it. It is the way OUT of the
      panel and the only control here everyone uses every time - the name field and
      the next-track tile are both optional, and this was the same size as them. */
-  width: min(340px, 86vw);
+  width: 340px;
+  max-width: 100%;
   box-sizing: border-box;
-  padding: 15px 14px;
+  padding: 0 14px;
   font-size: 14px;
   white-space: nowrap;
 }
@@ -1870,6 +1930,20 @@ body.survival-mode .rank-badge {
     margin: 10px 0 4px;
   }
 }
+/* THE BUTTONS ARE ON THE SCREEN WITHOUT A SCROLL, on a phone too (2026-12-23): the menu's square is among them now, and no
+   longer in the corner. On its side, the tile goes back beside the board (the board is narrow there); upright and short, it
+   is smaller under it, its caption on one line. */
+@media (orientation: landscape) and (max-height: 430px) and (min-width: 560px) and (max-width: 760px) {
+  .pause-middle { grid-template-columns: auto var(--pause-tile-w); grid-template-rows: auto auto; column-gap: 16px; }
+  .pause-next-track { grid-column: 2; grid-row: 1 / 3; margin: 0; }
+}
+@media (orientation: portrait) and (max-height: 700px) {
+  :root { --pause-tile-w: 112px; }
+  .pause-next-track { margin: 2px 0; }
+  .pause-next-label { width: max-content; margin-inline: calc(50% - 50vw); max-width: 100vw; }
+}
+/* The smallest phones: the room kept over the title was for four buttons across the top; there is one, in the corner. */
+@media (orientation: portrait) and (max-height: 600px) { body.is-paused .pause { padding-top: 10px !important; gap: 5px; } }
 
 
 .pause-name-input:focus {
@@ -2049,29 +2123,6 @@ body.photo-mode #loading {
   height: 100%;
   z-index: 0;
   pointer-events: none;
-}
-
-.home-title {
-  margin: 0;
-  font-family: 'Rubik Maps', system-ui, sans-serif;
-  /* Scales with viewport width so it never overflows a phone, capped on desktop.
-     THE CAP IS THE BLOCK UNDERNEATH IT. Tiles plus board come to a constant 891px
-     on every desktop width - the grid is intrinsic at 527, the board is a fixed
-     340, and the gap is 24 - so the layout stops widening while a vw-driven title
-     does not. At 1280 the two matched (895 against 891) and it was only past that
-     the heading pulled away, reaching 1215 at 1920: a masthead a quarter wider
-     than the thing it heads, which is what read as too big.
-     "formula ice" in Rubik Maps measures 6.08x its font-size, so 891/6.08 is the
-     size that lands the title on the block's own edges, and 11.5vw reaches it at
-     1270 - just below where the layout stops growing. Below that both shrink
-     together and the relationship holds on its own. */
-  font-size: clamp(52px, 11.5vw, 146px);
-  max-width: 75vw;
-  line-height: 1;
-  letter-spacing: 2px;
-  text-align: center;
-  color: #cfe8ff;
-  text-shadow: 0 0 24px rgba(120, 200, 255, 0.7);
 }
 
 .home-subtitle {
@@ -2601,8 +2652,8 @@ body.photo-mode #loading {
 
 .tov-chip .medal {
   flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
+  width: 16px;
+  height: 16px;
 }
 
 .tov-chip-time {
@@ -2661,6 +2712,8 @@ body.photo-mode #loading {
 .tov-goal .medal {
   align-self: center;
   justify-self: center;
+  width: 18px;
+  height: 18px;
 }
 
 /* Professor Ice is a person, not a tier - a cube chip in the trainer's board
@@ -2669,6 +2722,7 @@ body.photo-mode #loading {
   color: #ff9ecb;
   border-radius: 50%;
   background: currentColor;
+  filter: none;
   opacity: 1;
 }
 
@@ -2851,45 +2905,48 @@ body.survival-mode .track-name > .tn-sv {
 }
 
 /* One medal, everywhere it is drawn: the track tiles, the pause strip, the menu
-   panel's chips and its ladder. They used to be a flat outline that filled in when
-   won, which read as a checkbox rather than as a prize.
-   A won one is filled, haloed in its own colour and lit from the top-left with a
-   pixel of white - that corner highlight is the whole trick, and it is an inset
-   shadow so it lands on the pixel grid rather than blurring across it. No dark
-   keyline: the colour has to carry the chip on its own, on light ground and dark.
-   Unwon is the same square, hollow and dimmed - a slot, visibly waiting. */
+   panel's chips and its ladder, the stage band, the end screen. It was a flat outline
+   that filled in when won (a checkbox, not a prize), then a pixel square lit from one
+   corner, until 2026-12-18. */
+/* A MEDAL IS A DRAWING NOW (Paul 2026-12-18: the squares "look very bad"): a star coin
+   in a laurel, on a ribbon, with wings, and a frost star, drawn by scripts/makemedals.mjs
+   into src/assets/medals/ in the cube's cartoon line. The class names, the tiers and the
+   16px footprint are the square's, so every place that showed one shows the drawing.
+   Unwon is the same drawing in grey, dimmed: still a slot, and it says which medal goes
+   there. `color` stays the tier's: text beside a medal borrows it. */
 .medal {
-  width: 12px;
-  height: 12px;
-  border: 2px solid currentColor;
-  image-rendering: pixelated;
-  /* Up from 0.4. On the pale ice of a track tile the old value was near enough to
-     invisible, and it is the tiles where an empty slot most needs to read as one. */
-  opacity: 0.55;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: center / contain no-repeat;
+  filter: grayscale(1) brightness(1.2) contrast(0.7);
+  opacity: 0.5;
 }
 
 .medal.earned {
-  background: currentColor;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45));
   opacity: 1;
-  box-shadow:
-    inset 3px 3px 0 rgba(255, 255, 255, 0.7),
-    0 0 5px currentColor;
 }
 
 .medal.bronze {
   color: #b5714b;
+  background-image: url('./assets/medals/bronze.svg');
 }
 
 .medal.silver {
   color: #dfe6f0;
+  background-image: url('./assets/medals/silver.svg');
 }
 
 .medal.gold {
   color: #f2c14e;
+  background-image: url('./assets/medals/gold.svg');
 }
 
 .medal.ice {
   color: #7fd0ff;
+  background-image: url('./assets/medals/ice.svg');
 }
 
 /* Second line of the lap banner when a new medal tier is reached. */
@@ -3390,15 +3447,12 @@ body.survival-mode .track-name > .tn-sv {
     max-height: 70%;
   }
 
-  .home-title {
-    /* vw cap: the vh-driven size lets "formula" spill past a narrow screen's edge. */
-    font-size: min(clamp(40px, 16vh, 110px), 16vw);
-  }
-
-  /* The full-size hint block is ~390px tall and gets cut on landscape phones. */
-  .key {
-    min-width: 56px;
-    height: 56px;
+  /* THE PLATE FITS BY SUMS. This was `.key { 56px }`, from when a key was 80px: once the base became 38-58px by height
+     it made the keys BIGGER on exactly the short windows it was for (72px boxes, a 285px plate from y88: "to pause" was
+     below a 320px window, and Grand Prix's lobby line below every window under 414px). The plate is 117px plus three
+     key rows of --key + 16px, from y88: a key is what the height leaves, down to 30px. */
+  .controls-hint {
+    --key: clamp(30px, calc((100vh - 226px) / 3), 38px);
   }
 
   .home-subtitle {
@@ -3680,6 +3734,17 @@ body.survival-mode .track-name > .tn-sv {
     left: calc(96px + var(--safe-l));
   }
 
+  /* BESIDE THE ICE BAR, wherever it is a column on this edge (survival, a Grand Prix race that melts; endless's lies
+     along the bottom since 2026-12-22 and keeps the ring). Centred on the ring
+     it stood ACROSS the bar, which is the 52px from x16 on this edge and passes this label's height on every phone
+     under ~900px tall: the bar was painted over "Use joystick to steer" (screencheck, 2026-12-21, which could not see
+     it before: neither takes clicks). The lobby and a stage that does not melt have no bar and keep the ring. */
+  body.survival-mode:not(.race-lobby):not(.no-melt):not(.endless-mode) :is(.touch-steer, .touch-go) {
+    left: calc(76px + var(--safe-l));
+    transform: none;
+    max-width: calc(100% - 84px - var(--safe-l) - var(--safe-r));
+  }
+
   /* Centred in its half again, now that the dial has left this side. */
   .touch-drift {
     right: var(--safe-r);
@@ -3867,11 +3932,6 @@ body.survival-mode .track-name > .tn-sv {
     padding: 14px;
   }
 
-  .home-title {
-    /* vw cap: same guard as the 480px rule for narrow-and-short windows. */
-    font-size: min(clamp(44px, 14vh, 110px), 16vw);
-  }
-
   .home-subtitle {
     margin-bottom: 6px;
     font-size: 15px;
@@ -3950,8 +4010,8 @@ body.survival-mode .track-name > .tn-sv {
   }
 
   .tov-chip .medal {
-    width: 8px;
-    height: 8px;
+    width: 13px;
+    height: 13px;
   }
 
   .tov-chip-time {
@@ -3999,10 +4059,6 @@ body.survival-mode .track-name > .tn-sv {
      things it sat above, with 97px of the window still unused underneath. 16dvh
      spends about a third of that slack: 102px at 1024x640, 112px at 1280x700,
      and the vw cap still governs anything genuinely narrow. */
-  .home-title {
-    font-size: min(clamp(34px, 16vh, 120px), 14vw);
-    font-size: min(clamp(34px, 16dvh, 120px), 14vw);
-  }
 
   /* Nothing is ever written into it, and its margin plus the stack's gap cost
      more here than the space between two tiles. */
@@ -4062,11 +4118,6 @@ body.survival-mode .track-name > .tn-sv {
      cap is only there to keep the TEXT on one line inside that box ("formula
      ice" runs about 6x the font size). Bigger than the 11dvh it had while the
      stack was pushed down, since the room the clearance was taking is free. */
-  .home-title {
-    max-width: calc(100vw - 160px);
-    font-size: min(clamp(30px, 11vh, 110px), calc(15vw - 25px));
-    font-size: min(clamp(30px, 11dvh, 110px), calc(15vw - 25px));
-  }
 
   /* No height formula: the base cap reads the real remainder through 100cqh.
      The old one here subtracted every sibling's height by hand and predated
@@ -4130,9 +4181,6 @@ body.survival-mode .track-name > .tn-sv {
      column left it visibly off-axis. Sized down instead, so the TEXT is narrower
      than the gap between the two button columns and can never reach the settings
      icon however it wraps: 11vw puts "formula" at ~165px on a 375px phone. */
-  .home-title {
-    font-size: min(clamp(34px, 11.5vw, 200px), 11vw);
-  }
 
   /* No height formula: the base .home .track-list cap reads what the title and
      the padding leave through 100cqh - the room itself, not a hand-summed guess
@@ -4189,10 +4237,13 @@ body.survival-mode .track-name > .tn-sv {
   /* Descendant selectors, because the base rules for these two sit further down
      the sheet and a bare class here ties on specificity and loses on order. Each
      gives back 6pt, which together is most of a board row. */
-  .pause .pause-name-input,
-  .pause .pause-continue {
+  .pause .pause-name-input {
     padding-top: 7px;
     padding-bottom: 7px;
+  }
+  .pause .pause-acts {
+    --act-h: 36px;
+    --act-gap: 6px;
   }
 
   /* Survival keeps its distance up while paused - it is the run's score, and the
@@ -4372,9 +4423,8 @@ body.survival-mode .track-name > .tn-sv {
 }
 
 .tw-inner {
-  /* The cube's size, declared here because the STAGE needs it too and a stage
-     cannot inherit from the cube it contains. */
-  --s: clamp(52px, 13vw, 78px);
+  /* The medal's size, declared here because the STAGE needs it too. */
+  --s: clamp(112px, min(34vw, 26vh), 190px);
   /* Above the wash, which is a ::before on the same element. */
   position: relative;
   z-index: 1;
@@ -4410,7 +4460,7 @@ body.survival-mode .track-name > .tn-sv {
   z-index: 2;
   font-size: clamp(20px, 5vw, 34px);
   color: #0b3550;
-  /* Arrives after the cube has landed, so the two are a sequence rather than a
+  /* Arrives after the medal has landed, so the two are a sequence rather than a
      pile: the thing you won, then what it is called. */
   opacity: 0;
 }
@@ -4488,7 +4538,7 @@ body.survival-mode .track-name > .tn-sv {
 }
 
 .trainer-win.show .tw-climb {
-  /* After the tier name, which is after the cube - each beat waits for the one
+  /* After the tier name, which is after the medal - each beat waits for the one
      before it rather than all three arriving at once. */
   animation: tw-name 0.5s ease 1.7s forwards;
 }
@@ -4520,82 +4570,12 @@ body.survival-mode .track-name > .tn-sv {
   }
 }
 
-/* The medal as a CUBE, because the game is about one. Six faces in the tier's
-   colour, spun in and settled at an angle that shows three of them - the same
-   read as the player's own cube on the road.
-
-   Sized off the viewport so it is the same gesture on a phone and a desktop, and
-   the faces are built from one variable so a tier change is one colour, not six. */
-.tw-cube {
-  position: relative;
+/* The medal, large: `.medal.<tier>` is the drawing, this is its size here. The dark halo is what parts silver and ice from the pale wash. */
+.trainer-win .tw-medal {
   width: var(--s);
   height: var(--s);
-  transform-style: preserve-3d;
-  /* Where the spin lands: three faces visible, tipped forward slightly so the top
-     one reads as a top rather than as a second front. */
-  transform: rotateX(-22deg) rotateY(28deg);
+  filter: drop-shadow(0 3px 5px rgba(8, 30, 52, 0.45));
 }
-
-/* A block of ICE with the medal's colour frozen inside it - not a solid cube in
-   that colour, which with a flat fill and a hard black keyline was reading as a
-   Minecraft block.
-   Three things do the work: the faces are translucent, so the far edges show
-   through and the shape has depth instead of being six stickers; the fill is a
-   diagonal gradient with a bright corner and a pale bloom, which is how a
-   transparent solid catches light; and the edges are FROST - white, soft - rather
-   than an outline. */
-.tw-cube i {
-  position: absolute;
-  inset: 0;
-  display: block;
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.1) 38%, rgba(255, 255, 255, 0) 62%),
-    linear-gradient(160deg, color-mix(in srgb, currentColor 62%, #eaf9ff) 0%, color-mix(in srgb, currentColor 88%, #0a2740) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  box-shadow:
-    /* Frozen rim just inside the edge - the bright line meltwater leaves. */
-    inset 0 0 0 2px rgba(232, 250, 255, 0.28),
-    /* A soft internal bloom, as though the colour is suspended in the block. */
-    inset 0 0 18px rgba(190, 240, 255, 0.45),
-    /* And the block glowing into the air around it. */
-    0 0 12px rgba(178, 233, 255, 0.35);
-  /* Just short of opaque: the back edges read faintly through the front faces,
-     which is the single strongest cue that this is ice and not plastic. */
-  opacity: 0.88;
-}
-
-/* Two crossing glints, drawn on the front face only - on every face they read as
-   a texture rather than as light catching one surface. */
-.tw-cube .f-front::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(58deg, transparent 34%, rgba(255, 255, 255, 0.75) 38%, transparent 42%),
-    linear-gradient(58deg, transparent 52%, rgba(255, 255, 255, 0.45) 55%, transparent 58%);
-}
-
-/* Each face pushed out half the cube's width along its own axis. */
-.tw-cube .f-front  { transform: translateZ(calc(var(--s) / 2)); }
-.tw-cube .f-back   { transform: rotateY(180deg) translateZ(calc(var(--s) / 2)); }
-.tw-cube .f-right  { transform: rotateY(90deg) translateZ(calc(var(--s) / 2)); }
-.tw-cube .f-left   { transform: rotateY(-90deg) translateZ(calc(var(--s) / 2)); }
-.tw-cube .f-top    { transform: rotateX(90deg) translateZ(calc(var(--s) / 2)); }
-.tw-cube .f-bottom { transform: rotateX(-90deg) translateZ(calc(var(--s) / 2)); }
-
-/* Faces still differ so the shape reads as a cube rather than a hexagon, but far
-   more gently than a solid block would: ice scatters light instead of blocking
-   it, so the dark side of a frozen cube is nowhere near as dark. */
-.tw-cube .f-right { filter: brightness(0.88) saturate(1.1); }
-.tw-cube .f-left { filter: brightness(0.8) saturate(1.15); }
-.tw-cube .f-top { filter: brightness(1.3) saturate(0.8); }
-.tw-cube .f-bottom { filter: brightness(0.72); }
-
-/* Tier colours, from the same values the flat chips use. */
-.tw-cube.bronze { color: #b5714b; }
-.tw-cube.silver { color: #b8c6d1; }
-.tw-cube.gold { color: #d8a93a; }
-.tw-cube.ice { color: #7fd0ff; }
 
 /* Somewhere for the burst to happen. The shards are positioned from its centre
    and must not push the layout around as they fly, so the stage is the cube's
@@ -4614,33 +4594,31 @@ body.survival-mode .track-name > .tn-sv {
   height: var(--s);
 }
 
-.tw-stage .tw-cube {
+.tw-stage .tw-medal {
   grid-area: 1 / 1;
 }
 
-/* The spin, now ending in an IMPACT. Two full turns from nothing, then a hard
-   overshoot at 62% - the cube arrives too big and slams back to size, which is
-   the frame the shards leave on. Landing and bursting have to be the same
-   moment or it reads as two things that happened near each other. */
-.trainer-win.show .tw-cube {
+/* The spin, ending in an IMPACT. Two full turns from nothing, like a coin, then a
+   hard overshoot at 62%: it arrives too big and slams back to size, which is the
+   frame the flash goes off on. */
+.trainer-win.show .tw-medal {
   animation: tw-spin 1.5s cubic-bezier(0.14, 0.85, 0.2, 1) both;
-  /* Behind nothing, in front of the shards: they fly out from under it. */
   z-index: 2;
 }
 
 @keyframes tw-spin {
   from {
-    transform: scale(0.1) rotateX(-22deg) rotateY(-720deg);
+    transform: scale(0.1) rotateY(-720deg);
   }
   /* The impact frame: biggest, and a beat before it settles. */
   62% {
-    transform: scale(1.3) rotateX(-22deg) rotateY(52deg);
+    transform: scale(1.3) rotateY(24deg);
   }
   74% {
-    transform: scale(0.93) rotateX(-22deg) rotateY(22deg);
+    transform: scale(0.93) rotateY(-8deg);
   }
   to {
-    transform: scale(1) rotateX(-22deg) rotateY(28deg);
+    transform: scale(1) rotateY(0deg);
   }
 }
 
@@ -4719,7 +4697,7 @@ body.survival-mode .track-name > .tn-sv {
   from {
     opacity: 0;
   }
-  /* Arrives with the cube's impact rather than before it. */
+  /* Arrives with the medal's impact rather than before it. */
   22% {
     opacity: 0;
   }
@@ -4782,7 +4760,7 @@ body.survival-mode .track-name > .tn-sv {
   }
 
   .tw-inner {
-    --s: 42px;
+    --s: clamp(84px, 34vh, 130px);
   }
 }
 
@@ -4799,9 +4777,9 @@ body.survival-mode .track-name > .tn-sv {
     opacity: 1;
   }
 
-  /* No spin and no burst, but the cube and its name still appear - they are the
+  /* No spin and no burst, but the medal and its name still appear - they are the
      information; the rest is celebration. */
-  .trainer-win.show .tw-cube {
+  .trainer-win.show .tw-medal {
     animation: none;
   }
 
@@ -5021,11 +4999,17 @@ body.survival-mode .track-name > .tn-sv {
   transition: transform 200ms ease-out;
 }
 
-/* Survival is the LEFT half and the resting position (it is the default mode);
-   the knob travels right for Time Trial. */
-.mode-switch:not(.survival) .mode-knob {
-  transform: translateX(100%);
+/* The knob sits where --at says, in its own widths: with two modes (itch: endless and time trial) as with three. */
+.mode-knob {
+  transform: translateX(calc(var(--at, 0) * 100%));
 }
+
+/* THREE MODES (data/mode.ts ENDLESS_OPEN): thirds. */
+.mode-switch.three { grid-template-columns: repeat(3, 1fr); min-width: min(390px, calc(100vw - 16px)); }
+.mode-switch.three .mode-knob { width: calc(100% / 3); }
+.mode-switch.three .mode-opt { padding-inline: 6px; white-space: nowrap; }
+/* A phone on its side: the settings button and the title take 150px each side of it (at 568px three labels stood on "formula ice"). */
+@media (max-width: 700px) and (min-aspect-ratio: 1/1) { .mode-switch.three { min-width: 0; width: calc(100vw - 300px); } .mode-switch.three .mode-opt { font-size: 12px; line-height: 19px; padding: 11px 2px; } } /* as tall as it was: 8px shorter, the cube rose under the settings button */
 
 .mode-opt {
   position: relative;
@@ -5044,8 +5028,11 @@ body.survival-mode .track-name > .tn-sv {
 }
 
 /* The one you would be switching to brightens under the cursor, so the half you
-   are about to hit answers before you hit it. */
-.mode-switch:hover .mode-opt:not(.on) {
+   are about to hit answers before you hit it. With three, ONLY THE ONE UNDER THE CURSOR
+   (Paul 2026-12-22: "all of them light up white, when only 1 should"): over the lit one,
+   the one a click goes to is the next, and that is not worth lighting two for. */
+.mode-switch:not(.three):hover .mode-opt:not(.on),
+.mode-switch.three .mode-opt:not(.on):hover {
   color: rgba(230, 233, 240, 0.9);
 }
 
@@ -5512,7 +5499,7 @@ body.survival-mode .timer {
    about; at this width it is an object on the screen. */
 .sv-ice {
   position: absolute;
-  left: calc(16px + env(safe-area-inset-left, 0px));
+  left: calc(16px + var(--safe-l));
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -5653,6 +5640,52 @@ body.on-home .boost-bar {
     flex: 1;
     min-height: 0;
   }
+
+  /* The joystick's label, beside this narrower bar (it ends at x50), and no wider than "Use joystick": on a 320px
+     tall phone the callouts share its band, and they begin at x214. */
+  body.survival-mode:not(.race-lobby):not(.no-melt):not(.endless-mode) :is(.touch-steer, .touch-go) {
+    left: calc(58px + var(--safe-l));
+    max-width: 150px;
+  }
+}
+
+/* A phone on its side, 320px tall: the dial ends at y112 and the ring begins at y164, and a three-line label 65px tall,
+   16px above the ring, stood 29px up the dial ("Push the joystick to drive", seen in a still, 2026-12-21: the dial is a
+   drawing, which screencheck does not measure). Tighter and 2px above the ring it starts at y112, where the dial ends. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 340px) {
+  .touch-steer,
+  .touch-drift,
+  .touch-go {
+    bottom: 158px;
+    padding: 4px 10px;
+    line-height: 1.15;
+  }
+}
+
+/* And the drift label, centred in its half, reached under the map (98px from x-108) wherever the label starts above the
+   map's foot at y144, which is every sideways phone under 367px tall. It keeps its half, less the map. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 366px) {
+  .touch-drift {
+    right: calc(118px + var(--safe-r));
+  }
+}
+
+/* An upright phone: the column starts UNDER THE DIAL (y82 to half the width, 194 at most). Centred, its name and its
+   first 30px were under the dial on every phone shorter than ~800px (seen at 320x568, 2026-12-21). It ends where it
+   did, so only the top gives way; on a taller phone both edges are where centring put them. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .sv-ice {
+    --col: calc(min(46vh, 320px) + 41px);
+    top: max(calc(min(194px, 50vw) + 6px), calc(50% - var(--col) / 2));
+    bottom: calc(50% - var(--col) / 2);
+    transform: none;
+  }
+
+  .sv-ice-track {
+    height: auto;
+    flex: 1;
+    min-height: 0;
+  }
 }
 
 /* The heading stays warm on a best. It used to turn ice blue as the
@@ -5711,15 +5744,12 @@ body.on-home .boost-bar {
   color: #ffd64a;
 }
 
-/* The next rung, under the lap banner's delta. */
-.lap-goal {
-  display: block;
-  font-size: 16px;
-  opacity: 0.9;
-  margin-top: 2px;
+/* The lap's own time, over the banner's delta: white, so the colour is the difference's alone. */
+.lap-time {
+  color: #eaf2ff;
 }
 
-/* ...and under the pause strip, as a full-width caption of the same strip. */
+/* Survival's next rung under the pause strip, as a full-width caption of the same strip. */
 .pause-medals {
   flex-wrap: wrap;
 }
@@ -5974,13 +6004,32 @@ body.on-home .boost-bar {
   }
   body.survival-mode .gp-rank-chip b { text-transform: uppercase; letter-spacing: 0.06em; }
   body.survival-mode .gp-rank-chip span:last-child { color: #fff; opacity: 0.85; }
-  body.survival-mode .mode-note { display: none; }
 }
 
-/* Narrow fine-pointer windows: the horizontal melt bar sat on the minimap and
-   the speed gauge (measured at 375 wide). Lifted clear of both. */
-@media (pointer: fine) and (max-width: 900px) {
-  .sv-ice { bottom: calc(clamp(110px, 8.5vw, 160px) + 34px); }
+/* A MOUSE WINDOW: THE COLUMN STANDS BETWEEN THE PAUSE BUTTON AND THE MAP, at its own height (the track and its two
+   labels, --col) where that fits and as much as fits where it does not. This was `bottom: map + 34px` under 900px wide,
+   written for the horizontal bar this column replaced: with the column's `top: 50%` it set the HEIGHT, 16px at 568x320
+   and 446px at 820x1180. And above 900px wide nothing held it: under ~620px tall its "%" stood inside the map (23px at
+   907x510). Measured 2026-12-21. The map is clamp(110px, 8.5vw, 160px) and 30px of box and offset; small, 120px. */
+@media (pointer: fine) {
+  .sv-ice {
+    --col: calc(min(46vh, 320px) + 41px);
+    top: max(76px, calc(50% - var(--col) / 2));
+    bottom: max(calc(clamp(110px, 8.5vw, 160px) + 38px), calc(50% - var(--col) / 2));
+    transform: none;
+  }
+
+  .sv-ice-track {
+    height: auto;
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+@media (pointer: fine) and (max-width: 640px), (pointer: fine) and (max-height: 480px) {
+  .sv-ice {
+    bottom: max(128px, calc(50% - var(--col) / 2));
+  }
 }
 
 /* "Click to play" (ui/focusgate.ts): the frame does not have the keyboard yet. Over
@@ -6014,3 +6063,787 @@ body.on-home .boost-bar {
 #focus-gate span { font-size: clamp(12px, 1.8vw, 16px); opacity: 0.8; }
 @keyframes fg-pulse { 50% { box-shadow: 0 0 34px rgba(159, 227, 255, 0.7); border-color: #fff; } }
 @media (prefers-reduced-motion: reduce) { #focus-gate .fg-card { animation: none; } }
+
+/* ---- THE STAGE ROAD (ui/stagecards.ts) AND THE LOCKER (ui/locker.ts): Grand Prix's menu.
+   Paul, 2026-12-17, from pictures of four layouts: THE BAND. The track preview is the
+   best thing on the screen, so the card is a low strip along the bottom (stage and name,
+   medals, Play, an arrow at each end) and nothing covers the middle but the cube.
+   BOTH MODES since the same day ("time trial should adopt the same menu now"): the track
+   tiles and the "n of 6 tracks" line are gone from the page; time trial keeps its board
+   panel, docked right. Ranks: hidden, not removed. ---- */
+body.on-home .home :is(.track-list, .home-subtitle, .gp-rank-chip) { display: none; }
+/* One panel on the right, by mode: time trial's board, Grand Prix's stage panel (ui/stageboard.ts). */
+body.survival-mode .home .track-overlay:not(.stage-board), body:not(.survival-mode) .home .stage-board { display: none; }
+/* ENDLESS (ui/endlessmenu.ts): its own panel, and only there. */
+body.endless-menu .home .track-overlay:not(.endless-board), body:not(.endless-menu) .home .endless-board { display: none; }
+/* THE RANKS (ui/rankview.ts): the ladder in that panel, sized by the panel (cqh), 250 to 400px of it; and the one held, in the band,
+   wherever the panel is put away (`.st-rank`, with the band's rules below). */
+.rk-badge { display: block; flex: none; background: center / contain no-repeat; }
+.rk-badge.snowflake { background-image: url('./assets/ranks/snowflake.svg'); }
+.rk-badge.frost { background-image: url('./assets/ranks/frost.svg'); }
+.rk-badge.ice { background-image: url('./assets/ranks/ice.svg'); }
+.rk-badge.glacier { background-image: url('./assets/ranks/glacier.svg'); }
+.rk-badge.avalanche { background-image: url('./assets/ranks/avalanche.svg'); }
+.rk-badge.blizzard { background-image: url('./assets/ranks/blizzard.svg'); }
+.endless-board .track-overlay-lb { container-type: size; }
+.rk-list { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 0.4cqh; color: var(--band-ink); }
+.rk-row { --badge: clamp(30px, min(13cqh, 17cqw), 56px); display: grid; grid-template-columns: var(--badge) minmax(0, 1fr) auto 18px; align-items: center; gap: 0 clamp(6px, 3cqw, 12px); padding: 0 clamp(5px, 3cqw, 10px); font-size: clamp(13px, 5cqw, 16px); white-space: nowrap; color: rgba(255, 255, 255, 0.6); }
+.rk-row .rk-badge { width: var(--badge); height: var(--badge); filter: grayscale(0.45) brightness(0.62); } /* still some colour: what one is climbing to */
+.rk-row > b { font-weight: 400; font-variant-numeric: tabular-nums; }
+.rk-row:is(.had, .on) { color: var(--band-ink); }
+.rk-row.on { --badge: clamp(50px, min(20cqh, 27cqw), 84px); padding-block: 4px; background: rgba(143, 211, 230, 0.16); box-shadow: inset 0 0 0 2px #79b4c6; }
+.rk-row:is(.had, .on) .rk-badge { filter: none; }
+.rk-row.on .rk-badge { grid-row: 1 / 3; }
+/* DONE IS SAID, not only lit (Paul: "i want cleared ranks to be obviously cleared... a tick or green border"): both, in green. */
+.rk-row.had { background: linear-gradient(90deg, rgba(76, 214, 130, 0.05), rgba(76, 214, 130, 0.24)); box-shadow: inset -3px 0 0 #4cd682; }
+.rk-row.had::after { content: ''; width: 18px; height: 18px; background: #4cd682 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M4 9.5l3.4 3.4L14 5.6' fill='none' stroke='%230b1622' stroke-width='3'/%3E%3C/svg%3E"); }
+.rk-to b { font-weight: 400; font-size: 1.15em; } .rk-to em { font-style: normal; }
+@container (max-width: 260px) { .rk-to em { display: none; } }
+.rk-to { grid-column: 2 / -1; display: grid; gap: 4px; margin-top: 4px; min-width: 0; font-size: clamp(10.5px, 4cqw, 13px); }
+.rk-bar { height: 8px; background: rgba(4, 10, 16, 0.6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); }
+.rk-bar i { display: block; height: 100%; width: var(--w); background: linear-gradient(90deg, #66b8f5, #dff5ff); }
+.st-rank { display: none; color: var(--band-ink); white-space: nowrap; }
+.st-rank .rk-in { min-width: 0; display: grid; gap: 4px; }
+.st-rank b { font-family: 'Stalinist One', system-ui, sans-serif; font-weight: 400; line-height: 1.1; }
+.st-rank span { font-size: 11px; line-height: 1.1; opacity: 0.85; }
+body.on-home .home { --band-h: 142px; background: none; justify-content: flex-start; padding-bottom: var(--band-h); }
+body.on-home .home-content { flex: 1 1 auto; flex-direction: column; align-items: center; max-width: none; max-height: none; container-type: normal; gap: 0; }
+body.on-home .home .home-legal { position: fixed; top: 74px; left: calc(16px + var(--safe-l)); right: auto; bottom: auto; transform: none; margin: 0; padding: 2px 0; font-size: 12px; } /* under the settings button */
+@media (max-width: 520px) and (max-aspect-ratio: 1/1) { body.on-home .home .home-legal { top: 34px; left: 84px; } } /* beside it: the mode switch is as wide as an upright phone, and stood on its last letters */
+.gp-menu { display: contents; }
+
+.locker { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+/* An empty box: the cube is drawn behind the page, where this is (render/menucube.ts). */
+.locker-stage { flex: 1 1 auto; min-height: 70px; max-height: 420px; aspect-ratio: 1.15; cursor: grab; touch-action: none; }
+.locker-stage:active { cursor: grabbing; }
+/* WHAT THE CUBE CAN WEAR: small dark squares, a hat pictured in each, its name on hover
+   (Paul 2026-12-17; they were a row of named blue buttons under the cube). The ice
+   button's bevel and sheet, in dark grey: the cube and Race are the blue on this page. */
+.locker { position: relative; }
+.locker-items { display: grid; grid-template-areas: 'cash' 'tabs' 'grid' 'slot'; justify-items: center; align-items: center; gap: 8px; }
+/* THE SECTIONS (Paul 2026-12-21: tops, sides, tails, trails): a row of small dark tabs over the squares, the open one lit like a worn square. */
+.locker-tabs { grid-area: tabs; display: flex; justify-content: center; gap: 3px; }
+.locker-tab { padding: 4px 7px; font: inherit; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--band-ink); background: rgba(22, 25, 30, 0.86); border: 0; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.62); cursor: pointer; opacity: 0.75; }
+.locker-tab:hover { opacity: 1; }
+.locker-tab.on { opacity: 1; box-shadow: inset 0 0 0 2px #7ab7c6; }
+.locker-trail { position: absolute; inset: 22% 10%; border-radius: 3px; transform: skewX(-14deg); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5); }
+.locker-sq:has(small) .locker-trail { inset: 14% 10% 38%; }
+.locker-sq.locked:not(.on) .locker-trail { opacity: 0.8; } /* not greyed like a picture: a trail is its colours */
+.locker-cash { grid-area: cash; }
+.locker-grid { grid-area: grid; }
+/* The offer keeps its cell when it has nothing to say, so the list does not move when a skin is tried on. */
+.locker-offer { grid-area: slot; }
+/* ONE ROW where the list stands under the cube: eight squares wrapped seven and one at 500px wide. They shrink to fit, and stay square. */
+.locker-grid { display: flex; flex-wrap: nowrap; justify-content: center; gap: 8px; max-width: calc(100vw - 24px); }
+.locker-cell { position: relative; display: block; }
+.locker-cell::after { content: attr(data-name); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); padding: 4px 9px; white-space: nowrap; font-size: 12px; color: var(--band-ink); background: rgba(12, 9, 10, 0.88); opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; z-index: 2; }
+.locker-cell:hover::after, .locker-cell:focus-within::after { opacity: 1; }
+.locker-sq { --bevel: 4px; --btn-face: #2b2f36; --btn-sheet: #3d434d; --btn-edge: rgba(0, 0, 0, 0.62); --btn-edge-solid: #000; --btn-light: rgba(255, 255, 255, 0.16); --btn-ink: #e8edf2; --btn-ink-hover: #fff; display: block; width: min(56px, calc((100vw - 24px - 56px) / 8)); height: auto; aspect-ratio: 1; min-width: 0; padding: 0; font-size: 10px; line-height: 1.1; } /* eight in a row always fit the window: flex did not shrink them (they ran 2px off both edges at 500px) */
+.locker-sq img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.locker-sq small { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 0 3px; font-size: 11px; color: var(--band-ink); background: rgba(0, 0, 0, 0.62); }
+.locker-sq:has(small) img { height: 72%; }
+/* Not owned: greyed, with its price. Being tried on, it is shown in full. */
+.locker-sq.locked:not(.on) img { filter: grayscale(1) brightness(1.15); opacity: 0.6; }
+.locker-sq.locked:not(.on) { --btn-face: #22252a; }
+.locker-none { position: absolute; inset: 30%; border: 2px solid rgba(255, 255, 255, 0.5); border-radius: 50%; }
+.locker-none::after { content: ''; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: rgba(255, 255, 255, 0.5); transform: rotate(45deg); }
+/* Worn, or being tried on: lit in the page's ice blue. */
+.locker-sq.on { border-color: var(--btn-face-ice, #7ab7c6); box-shadow: 0 0 0 2px #7ab7c6, 0 0 14px rgba(122, 183, 198, 0.6); }
+/* THE COIN stands where the word "cash" was (Paul 2026-12-18), in a line of text at the
+   text's own size: drawn by scripts/makemedals.mjs into src/assets/coin.svg. */
+.coin { display: inline-block; width: 1.3em; height: 1.05em; margin: 0 0.18em; vertical-align: -0.2em; background: url('./assets/coin.svg') center / contain no-repeat; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45)); }
+/* The cash, over the list it buys from. */
+.locker-cash { display: flex; align-items: center; justify-content: center; gap: 2px; font-size: 22px; color: var(--band-ink); text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7); font-variant-numeric: tabular-nums; }
+.locker-cash b { font-weight: 400; }
+/* THE OFFER: the price, big, over a big Buy in Race's paler ice (it was one 13px button reading "Buy: 500", and most people did not see it). */
+.locker-offer { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.locker-offer.idle { visibility: hidden; }
+.locker-price { font-size: 24px; line-height: 1.1; color: var(--band-ink); text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.locker-price.short { opacity: 0.6; }
+.locker-buy { --btn-face: #c4ecf6; --btn-sheet: #e9f9fd; --btn-light: rgba(255, 255, 255, 0.85); padding: 9px 40px; font-size: 20px; white-space: nowrap; }
+.locker-buy:disabled { opacity: 0.5; cursor: default; }
+.locker-sq small .coin { width: 1.05em; height: 0.9em; margin: 0 0 0 0.12em; vertical-align: -0.12em; }
+/* An upright phone: a section of six squares in ONE row (at 56px they wrapped to two, and with the tabs' row that pushed the cube up under the mode switch at 360x640). */
+@media (max-width: 480px) { .locker-sq { width: min(44px, calc((100vw - 24px - 42px) / 8)); } /* eight in a row, square */ .locker-sq small { font-size: clamp(8px, 2.6vw, 11px); } .locker-grid { gap: 6px; flex-wrap: nowrap; } .locker-tab { padding: 3px 6px; } .locker-items { gap: 4px; } }
+
+/* The bands' words are a cool white: the cream they had was the gold theme's last trace (Paul 2026-12-17, "yellowish"). */
+/* The notch and the home bar: read these, never env() itself (ui/safearea.ts says why). */
+:root { --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); --safe-b: env(safe-area-inset-bottom, 0px); }
+:root { --band-ink: #eef6fb; --band: rgba(12, 9, 10, 0.7); }
+.stage-road { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; color: var(--band-ink); }
+/* WHERE ON THE ROAD, "Track 1 of 6", stands over the band and under the cube, not in it (Paul, 2026-12-25); its dots under it. */
+.stage-road .st-top { position: relative; display: flex; flex-direction: column; align-items: center; min-height: 24px; padding: 0 28px 6px; } .stage-road { pointer-events: none; } .stage-road :is(.st-row, .st-dot) { pointer-events: auto; } /* it lies over the foot of the upgrade button on a phone */
+/* Dots FILL as stages are won; THE ONE IN VIEW IS LARGER WITH ONE WHITE BORDER (Paul, 2026-12-24: "only a single white border";
+   it had a ring round its own border), it moves with the arrows, and a click on any dot goes there. The button is twice the dot. */
+.stage-road .st-dots { display: flex; }
+.stage-road .st-dot { display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.stage-road .st-dot i { box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.5); }
+.stage-road .st-dot.locked i { border-color: rgba(255, 255, 255, 0.22); }
+.stage-road .st-dot.done i { background: var(--btn-face); border-color: var(--btn-face); }
+.stage-road .st-dot:hover i { border-color: rgba(255, 255, 255, 0.85); }
+.stage-road .st-dot.on i { width: 17px; height: 17px; border-color: #fff; }
+@media (max-width: 699px) {
+  .stage-road .st-dot { height: 17px; } /* the Buy button of a skin stands right over them on a small phone */
+  .stage-road .st-goal { min-height: 34px; } /* two lines, needed or not: a one-line goal, or endless's none, made a shorter band */
+}
+.stage-road .st-dot:focus-visible { outline: 2px solid #fff; border-radius: 50%; }
+.stage-road .st-row { box-sizing: border-box; display: flex; align-items: stretch; padding: 16px 20px; background: var(--band); box-shadow: inset 0 3px 0 #79b4c6; }
+.stage-road .st-arrow { flex: 0 0 auto; width: 56px; min-height: 76px; font-size: 40px; line-height: 1; padding: 0 0 6px; }
+.stage-road .st-arrow:disabled { opacity: 0.25; cursor: default; }
+.stage-road .st-card { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'name medals play' 'goal medals play'; align-items: center; column-gap: 44px; padding: 0 28px; }
+.stage-road .st-card.locked :is(.st-name, .st-medals) { opacity: 0.6; }
+.stage-road .st-no { line-height: 18px; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.9; }
+.stage-road .st-name { grid-area: name; font-family: 'Stalinist One', system-ui, sans-serif; font-size: clamp(18px, 2.6vw, 30px); margin: 2px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-road .st-goal { grid-area: goal; align-self: start; font-size: 14px; opacity: 0.9; }
+.stage-road .st-medals { grid-area: medals; display: flex; gap: 22px; }
+.stage-road .st-slot { display: flex; flex-direction: column; align-items: center; gap: 2px; opacity: 0.75; } /* unwon: the drawing is greyed already */
+.stage-road .st-slot.won { opacity: 1; }
+.stage-road { --medal: 34px; }
+.stage-road .st-slot .medal { width: var(--medal); height: var(--medal); }
+.stage-road .st-what { font-size: 11px; opacity: 0.85; }
+.stage-road .st-stat { font-weight: 400; font-size: 20px; white-space: nowrap; line-height: var(--medal); font-variant-numeric: tabular-nums; } /* endless: a best where a medal stands, as tall as one */
+.stage-road.one :is(.st-arrow, .st-dots) { visibility: hidden; }
+/* ENDLESS'S ICE BAR UNDER THE CUBE, ITS UPGRADE UNDER THE BAR (ui/lockerupgrade.ts; Paul 2026-12-22: "right underneath
+   the ice cube, similar to how it is in-game, and the upgrade button should live under the bar"). The endless menu only.
+   The bar lies in a well as long as it can ever be; `.em-ice-next` is what the next level adds, shown ONLY while the
+   button is hovered; `.grew`: just bought, it runs out from where it stood with a little overshoot, flashes, throws sparks. */
+/* ITS ROOM IS KEPT IN EVERY MODE, seen in endless only: with it gone, the cube stood 42px lower and was drawn a sixth larger in
+   Grand Prix and time trial, so it jumped when the mode was switched (Paul, 2026-12-23). So no rule here is by mode but this one. */
+body:not(.endless-menu) .locker-bar { visibility: hidden; }
+.locker-bar { display: flex; flex: none; flex-direction: column; align-items: center; gap: 8px; --well: min(380px, calc(100vw - 206px)); --well-h: 24px; }
+.em-ice { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--band-ink); text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7); }
+.em-ice-name { width: 74px; text-align: right; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; }
+.em-ice-pct { width: 74px; text-align: left; font-weight: 400; font-size: 16px; color: #8fe3ff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* What is not bought yet is GLASS, not a dark well (Paul 2026-12-22: "should be transparent/glass instead of dark"): the scene shows through, with a pale rim and a sheen along the top. */
+.em-ice-well { position: relative; flex: none; width: var(--well); height: var(--well-h); background: linear-gradient(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.08) 45%, rgba(255, 255, 255, 0.14)); box-shadow: inset 0 0 0 2px rgba(225, 245, 255, 0.6), 0 2px 8px rgba(0, 0, 0, 0.25); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.em-ice-bar { position: absolute; left: 0; top: 0; bottom: 0; width: var(--to); background: linear-gradient(to right, #7ec8ff, #e4f6ff); box-shadow: 0 0 0 2px rgba(190, 236, 255, 0.7); }
+.em-ice-bar u { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
+.em-ice-bar s { position: absolute; left: 100%; top: 50%; width: 8px; height: 8px; margin: -4px; background: #fff; box-shadow: 0 0 8px 2px #bfeaff; opacity: 0; animation: em-spark 0.75s calc(0.3s + var(--d)) ease-out both; }
+.em-ice-next { position: absolute; top: 0; bottom: 0; opacity: 0; background: rgba(228, 246, 255, 0.6); box-shadow: inset 0 0 0 2px #fff, 0 0 12px rgba(143, 227, 255, 0.8); transition: opacity 140ms; }
+.locker-bar:has(.locker-up-buy:hover) .em-ice-next { opacity: 1; } /* ONLY while Upgrade is hovered: a striped piece that was always there he did not like */
+.locker-up-buy { --btn-face: #c4ecf6; --btn-sheet: #e9f9fd; --btn-light: rgba(255, 255, 255, 0.85); display: flex; align-items: center; gap: 12px; padding: 7px 18px; font-size: 17px; white-space: nowrap; }
+.locker-up-buy span { display: flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.locker-up-buy:disabled { opacity: 0.55; cursor: default; }
+.em-ice.grew .em-ice-bar { animation: em-grow 0.9s cubic-bezier(0.2, 1.6, 0.4, 1) both, em-flash 1.1s ease-out; }
+.em-ice.grew .em-ice-pct { animation: em-pop 0.7s 0.3s ease-out; }
+@keyframes em-grow { from { width: var(--from); } to { width: var(--to); } }
+@keyframes em-flash { 0%, 35% { box-shadow: 0 0 0 3px #fff, 0 0 28px 10px rgba(143, 227, 255, 0.95); filter: brightness(1.35); } 100% { box-shadow: 0 0 0 2px rgba(190, 236, 255, 0.7); filter: none; } }
+@keyframes em-spark { 0% { opacity: 1; transform: rotate(var(--a)) translateX(4px) rotate(45deg) scale(1.3); } 100% { opacity: 0; transform: rotate(var(--a)) translateX(var(--r)) rotate(45deg) scale(0.2); } }
+@keyframes em-pop { 35% { transform: scale(1.6); color: #fff; } }
+@media (prefers-reduced-motion: reduce) { .home .mode-switch.swapped .mode-opt.on { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .em-ice.grew :is(.em-ice-bar, .em-ice-pct) { animation: none; } .em-ice-bar s { display: none; } }
+.stage-road .st-slot:has(.st-stat) { min-width: 96px; }
+.stage-road .st-play { grid-area: play; min-width: 200px; padding: 18px 28px; font-size: 20px; --btn-face: #c4ecf6; --btn-sheet: #e9f9fd; --btn-light: rgba(255, 255, 255, 0.85); } /* Race's paler ice, wherever Race is */
+.stage-road .st-play:disabled { opacity: 0.45; cursor: default; }
+/* Narrower: the medals go under the name, Play keeps its column. */
+@media (max-width: 980px) {
+  .stage-road .st-card { grid-template-areas: 'name play' 'medals play' 'goal play'; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; padding: 0 16px; }
+  .stage-road .st-medals { margin: 4px 0 6px; gap: 16px; }
+  .stage-road { --medal: 30px; }
+  .stage-road .st-play { min-width: 130px; }
+  body.on-home .home { --band-h: 196px; }
+}
+/* A phone upright: one column, Play across the bottom. */
+@media (max-width: 560px) {
+  .stage-road .st-row { padding: 12px 8px; }
+  .stage-road .st-arrow { width: 44px; }
+  .stage-road .st-card { grid-template-areas: 'name' 'medals' 'goal' 'play'; grid-template-columns: minmax(0, 1fr); text-align: center; justify-items: center; padding: 0 10px; }
+  .stage-road .st-play { width: 100%; margin-top: 8px; padding: 14px; }
+  body.on-home .home { --band-h: 262px; }
+}
+/* A phone upright: the arrows were as tall as the whole card, and a lean is a share of the
+   height: at 180px they leaned 38px, off the screen's edge and over Race. A fixed height. */
+@media (max-width: 699px) {
+  .stage-road .st-arrow { align-self: flex-start; min-height: 0; height: 64px; margin-top: 4px; }
+  .stage-road .st-row { padding-left: 20px; padding-right: 20px; }
+  .stage-road .st-play { width: calc(100% - 16px); margin-left: 8px; margin-right: 8px; } /* room for the lean */
+}
+/* THE BAND IS THE STAGE SELECTOR, CENTRED (Paul 2026-12-17), from 700px wide: an arrow
+   either side of the stage's name, its medals and its goal under it. Arrows at the band's
+   two corners were easy to miss; arrows hugging a name on the left left the band lopsided.
+   The text between them has a FIXED width, so the arrows do not move as names change (a
+   second click lands where the first did): the longest name's ("Steamy Corners", 14.5 x
+   the name's font size, which is 2.6vw). Under 700px the name fills the band already. */
+@media (min-width: 700px) {
+  .stage-road .st-row { display: grid; grid-template-columns: minmax(0, 1fr) auto clamp(266px, 38.2vw, 470px) auto minmax(0, 1fr); grid-template-areas: '. prev name next play' '. prev medals next play' '. prev goal next play'; align-items: center; column-gap: 20px; padding: 14px 28px; }
+  .stage-road .st-card { display: contents; }
+  .stage-road .st-row > .st-arrow:first-child { grid-area: prev; align-self: stretch; }
+  .stage-road .st-row > .st-arrow:last-child { grid-area: next; align-self: stretch; }
+  .stage-road :is(.st-name, .st-goal) { text-align: center; }
+  .stage-road .st-medals { justify-self: center; margin: 2px 0; gap: 18px; }
+  .stage-road { --medal: 40px; }
+  .stage-road .st-play { justify-self: end; min-width: 120px; padding: 16px 24px; white-space: nowrap; }
+  body.on-home .home { --band-h: 202px; }
+}
+/* RACE BESIDE THE CUBE, where there is room for it (Paul 2026-12-17): in the middle of
+   the space between the cube and the right edge, level with the cube, and unlike every
+   other button: a play triangle, a paler ice, a size up. The band's own is put away. The
+   SEAT is placed by a transform; the button in it is not, the ice buttons move on a press.
+   THE WARDROBE MIRRORS IT on the left: owned on top, the shop at the bottom of the space,
+   which is why Buy keeps its place when it has nothing to say. */
+.st-race-seat { display: none; }
+.st-play svg, .st-race svg { width: 0.72em; height: 0.8em; margin-right: 0.45em; vertical-align: -0.06em; fill: currentColor; }
+@media (min-width: 981px) {
+  .st-race-seat { display: block; position: absolute; left: calc(50% + 25vw + 44px); top: 50%; transform: translate(-50%, -50%); }
+  .st-race { --btn-face: #c4ecf6; --btn-sheet: #e9f9fd; --btn-light: rgba(255, 255, 255, 0.85); display: flex; align-items: center; min-width: 210px; justify-content: center; padding: 24px 40px 24px 36px; font-size: 30px; white-space: nowrap; box-shadow: 0 0 26px rgba(160, 225, 245, 0.35); }
+  .st-race:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+  .stage-road .st-play { display: none; }
+  /* FOUR ACROSS, not three (2026-12-22): Tops holds eight squares now, and at three across it was a row taller than the
+     other sections, so the tabs jumped when one was picked and on short windows the coins rode up onto the mode's note. */
+  .locker-items { position: absolute; left: calc(50% - 25vw - 44px); top: 50%; transform: translate(-50%, -50%); width: 248px; }
+  .locker-bar { --well: min(460px, calc(50vw - 318px)); --well-h: 26px; } /* the run's own bar, 460 by 26, where there is room; narrower between the list and what stands on the right: "Ice" was on the squares at 1024x576 */
+  .locker-grid { display: grid; grid-template-columns: repeat(4, 56px); justify-content: center; }
+}
+/* A PANEL IS DOCKED ON THE RIGHT IN BOTH MODES, where the tiles' panel was: time trial's
+   board, Grand Prix's stage panel (your medal and best time, who you race). It takes the
+   place Race had beside the cube, so RACE STAYS IN THE BAND until the window is wide enough
+   for both (1640px), THE SAME IN BOTH MODES (Paul 2026-12-17: Race jumped on the mode switch
+   when only time trial had a panel). Under 760px there is no room for the panel beside the
+   cube; the older rules above still hide it on short and upright screens. */
+/* CENTRED ON THE RIGHT, in the room between the title and the band (Paul, 2026-12-22: "on all 3 modes, the leaderboard/stats
+   box should appear centered on the right in the screen rather than top right"). --panel-top is where that room begins. */
+body.on-home .home .track-overlay { --panel-top: 76px; position: fixed; right: 22px; top: calc(var(--panel-top) + (100vh - var(--band-h) - var(--panel-top)) / 2); transform: translateY(-50%); width: 230px; height: min(430px, calc(100vh - var(--band-h) - var(--panel-top) - 24px)); align-self: auto; }
+@media (min-width: 1280px) and (min-height: 701px) {
+  body.on-home .home .track-overlay { width: 340px; }
+}
+@media (max-width: 759px) {
+  body.on-home .home .track-overlay { display: none; }
+}
+@media (min-width: 981px) and (max-width: 1639px) {
+  .st-race-seat { display: none; }
+  .stage-road .st-play { display: inline-block; }
+}
+/* The one Race there is at these widths: a size up, once the band's right end has the room. */
+@media (min-width: 1180px) and (max-width: 1639px) {
+  .stage-road .st-play { min-width: 190px; padding: 22px 30px; font-size: 26px; }
+}
+@media (min-width: 1640px) {
+  .st-race-seat { left: calc(75vw - 131px); }
+}
+/* The stage panel's head: the best medal held, in words, and the best race time. */
+.sb-best { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 10px 2px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.16); color: var(--band-ink); }
+.sb-best .medal { width: 34px; height: 34px; }
+.sb-best .medal.none { width: 26px; height: 26px; margin: 4px; border: 2px dashed rgba(255, 255, 255, 0.35); border-radius: 50%; filter: none; }
+.sb-medal { font-size: 15px; white-space: nowrap; }
+.sb-time { font-size: 17px; text-align: right; font-variant-numeric: tabular-nums; }
+.sb-time small { display: block; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.65; }
+.sb-head { margin: 10px 2px 2px; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--band-ink); opacity: 0.65; }
+/* A short window (a portal embed, a phone on its side): the band without its goal line. */
+@media (max-height: 520px) {
+  .stage-road .st-row { padding: 8px 20px; }
+  .stage-road .st-goal { display: none; }
+  .stage-road .st-play { padding: 12px 24px; }
+  body.on-home .home { --band-h: 170px; gap: 4px; padding-top: 10px; }
+  .st-race { min-width: 150px; padding: 12px 26px 12px 22px; font-size: 22px; }
+  .locker { gap: 4px; }
+}
+/* THE MENU'S MIDDLE AT EVERY SIZE (scripts/screencheck.mjs is the proof; Paul 2026-12-21: "make sure nothing weird
+   happens on different screen sizes"). The cube over its skins is a COLUMN, and a column needs 240px between the mode
+   switch and the band. Measured before this: on a phone on its side and in a small embed the cube was drawn behind the
+   mode switch and the coins on the mode's note; at 700px Race stood on the arrow; at 768px the panel covered the end
+   of the mode switch and of its note.
+   A window wider than tall and under 700px high: THE CUBE BESIDE ITS LIST, the list in two columns. */
+@media (max-width: 980px) and (max-height: 700px) and (min-aspect-ratio: 1/1) {
+  .locker { flex-direction: row; gap: 16px; }
+  .locker-stage { flex: 0 0 auto; height: min(100%, 200px, 30vw); min-height: 0; }
+  .locker-items { grid-template-areas: 'cash slot' 'tabs slot' 'grid slot'; column-gap: 16px; row-gap: 4px; }
+  .locker-grid { display: grid; grid-template-columns: repeat(4, auto); } /* a flex row in an auto column shrank to one square wide; four across: a section holds up to eight */
+  body.on-home .home .track-overlay { display: none; } /* no room for the panel beside them */
+  /* Endless's ice bar HAS NO ROOM UNDER THE CUBE HERE (a second line put the coins on the mode's note at 960x540 and
+     left a 52px cube at 568x320): it stands where the offer does, after the list, as wide as the offer, and gives way
+     to it while a skin is tried on, so the list does not move. Its name over it, its button under it. */
+  .locker-bar { order: 3; width: 132px; gap: 5px; --well: 132px; --well-h: 14px; }
+  .locker-offer { width: 132px; }
+  .locker-offer.idle { display: none; }
+  .locker:has(.locker-offer:not(.idle)) .locker-bar { display: none; }
+  .locker:has(.locker-offer.idle) .locker-items { column-gap: 0; } /* the hidden offer's empty column still took its gap, so the cube and the list slid 8px sideways when it showed */
+  .em-ice { flex-direction: column; gap: 3px; } .em-ice-name { width: auto; font-size: 11px; } .em-ice-pct { display: none; }
+  .locker-up-buy { flex-direction: column; padding: 6px 10px 7px; font-size: 12px; line-height: 1.1; gap: 0; } /* the price under the words: side by side they were wider than the column, and on the squares */
+}
+@media (max-height: 360px) { .mode-note { display: none; } }
+/* Endless's three bests beside Race in a short band: two, closer (the third ran under the button at 568x320). */
+@media (max-height: 420px), (max-width: 699px) { .stage-road .st-slot:has(.st-stat) { min-width: 0; } }
+@media (max-height: 420px) { .stage-road .st-stat { font-size: 15px; } }
+/* A small phone upright (320x568): the cube beside the coins, the skins under them, smaller. */
+@media (max-width: 599px) and (max-height: 600px) and (max-aspect-ratio: 999/1000) {
+  .locker { display: grid; grid-template-columns: auto auto; grid-template-areas: 'stage cash' 'bar bar' 'tabs tabs' 'grid grid' 'slot slot'; justify-content: center; justify-items: center; align-content: center; align-items: center; gap: 6px 10px; }
+  .locker-items { display: contents; }
+  .locker-stage { grid-area: stage; flex: none; width: 69px; height: 60px; min-height: 0; }
+  .locker-bar { grid-area: bar; }
+  .locker { row-gap: 2px; } /* the bar's row is paid for by the gaps: at 4px a cube wearing a tall hat was 2px into the mode switch */
+  .locker-sq { width: min(40px, calc((100vw - 24px - 42px) / 8)); }
+  .locker-price { font-size: 15px; } .locker-buy { padding: 3px 22px; font-size: 14px; } /* the offer no taller than the upgrade it stands in for: 8px taller, the cube rose into the mode switch */
+  .mode-note { display: none; } /* its 25px are the cube's here */
+  .stage-road .st-name { font-size: 15px; }
+}
+/* THE FOUND HAT MAKES A NINTH SQUARE (sim/locker.ts `secret`): nine in the one row where eight stood, five across where
+   four did, each a little smaller, so the list takes the room it always took. */
+.locker-grid.nine .locker-sq { width: min(48px, calc((100vw - 24px - 64px) / 9)); height: auto; }
+.locker-grid.nine .locker-sq small { font-size: min(9px, 2.3vw); letter-spacing: -0.03em; }
+@media (max-width: 480px) { .locker-grid.nine .locker-sq { width: min(38px, calc((100vw - 24px - 48px) / 9)); } }
+@media (min-width: 981px), (max-width: 980px) and (max-height: 700px) and (min-aspect-ratio: 1/1) { .locker-grid.nine { grid-template-columns: repeat(5, auto); } .locker-grid.nine .locker-sq { width: 43px; } }
+/* A phone upright and under 700px tall: endless's ice bar is ONE ROW under the cube, its button beside it (under it, the
+   cube rose into the mode switch at 360x640), and the mode's note gives its 25px to the cube. */
+@media (max-width: 599px) and (max-height: 700px) and (max-aspect-ratio: 999/1000) {
+  .locker-bar { flex-direction: row; gap: 8px; --well: calc(100vw - 292px); --well-h: 16px; }
+  .em-ice { gap: 6px; } .em-ice-name { width: auto; font-size: 11px; } .em-ice-pct { display: none; }
+  .locker-up-buy { padding: 3px 9px; font-size: 13px; gap: 6px; }
+  .mode-note { display: none; }
+  .locker-price { font-size: 15px; } .locker-buy { padding: 3px 22px; font-size: 14px; } /* the big offer and the bar's row together left a 40px cube at 360x640 */
+}
+/* 700 to 779px: Race's column is 106px wide and Race was 129: on the arrow beside it. */
+@media (min-width: 700px) and (max-width: 779px) {
+  .stage-road .st-row { column-gap: 12px; }
+  .stage-road .st-play { min-width: 0; padding: 14px 14px; font-size: 17px; }
+}
+/* 760 to 980px and tall (a tablet upright): the panel starts under the mode switch, and the note stays between. */
+@media (min-width: 760px) and (max-width: 980px) and (min-height: 701px) {
+  body.on-home .home .track-overlay { --panel-top: 136px; }
+  .mode-note { max-width: calc(100vw - 2 * 270px); margin-inline: auto; }
+}
+
+/* THE RANK IN THE BAND, WHERE THE LADDER HAS NO PANEL: ONE RULE FOR BOTH, so a window has one or the other and never neither. Touch
+   has no panel in any mode (a tablet had no rank at all); up to 980px wide the health bar ran under it. The low window's own rule
+   is further down. Under 700px wide the card is one column: the rank takes the goal's two lines, which endless leaves empty. */
+@media (max-width: 980px), (pointer: coarse) {
+  body.on-home .home .endless-board { display: none; }
+  .st-rank { display: flex; align-items: center; justify-content: center; gap: 10px; }
+}
+@media (max-width: 699px) {
+  .st-rank { grid-area: goal; height: 34px; } .st-rank .rk-badge { width: 44px; height: 44px; margin: -5px; }
+  .st-rank .rk-in { grid-template-columns: auto auto; gap: 3px 10px; align-items: baseline; } .st-rank b { font-size: 12px; } .st-rank .rk-bar { grid-area: 2 / 1 / 3 / 3; height: 6px; }
+}
+/* Wider, the band's left end is free: a column there, badge on top. */
+@media (min-width: 700px) {
+  .st-rank { grid-column: 1; grid-row: 1 / -1; flex-direction: column; min-width: 0; } .st-rank .rk-badge { width: 64px; height: 64px; margin: -8px; }
+  .st-rank .rk-in { width: 100%; max-width: 130px; text-align: center; } .st-rank b { font-size: 12px; }
+}
+
+/* A PHONE ON ITS SIDE (and any window as low): BIG THINGS FOR THUMBS (Paul, 2026-12-25, after Brawl Stars: "users have clumsy
+   fingers, and hate small icons"). The squares were 24 to 31px in a row beside the cube. Now THE SHELF, dark and see-through,
+   down the right side from the window's top to the band: "it should be a 3x2, scrollable grid", so exactly two rows of three are
+   seen, whatever the height (--row), and under them a row that is never empty: the offer, or what is worn. THE CUBE STANDS IN THE
+   MIDDLE OF THE WINDOW (same day), on top of its health and its upgrade, all the height above the band its own. The band along the
+   whole bottom in its own colour, RACE AT ITS RIGHT END. THE MODES ARE BUTTONS, one over the
+   other on the left of the cube, between settings and the band, the live one lit and the other dark (his; one button that swapped
+   lasted an hour).
+   Everything pressed is 40px or more. The last rules of the menu, so they outrank the ones above. */
+.locker-more, .locker-worn { display: none; }
+@keyframes mode-wobble { 0% { transform: scale(1); } 14% { transform: scale(0.86, 0.74); } 32% { transform: scale(1.13, 0.9) rotate(-2.5deg); } 48% { transform: scale(0.93, 1.13) rotate(1.8deg); } 63% { transform: scale(1.06, 0.95) rotate(-1deg); } 78% { transform: scale(0.98, 1.04) rotate(0.4deg); } 100% { transform: scale(1); } }
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  body.on-home .home { --shelf: calc(clamp(206px, 34vw, 340px) + var(--safe-r)); --bar-h: 62px; --band-h: clamp(81px, 27vh, 88px); --medal: 24px; --tab-h: clamp(30px, 10.6vh, 40px); --offer-h: clamp(36px, 11.2vh, 42px); --corner: 0px; --row: min((100vh - var(--band-h) - var(--tab-h) - var(--offer-h) - 38px) / 2, var(--shelf) / 3 - 8px); --name: clamp(196px, 32vw, 330px); --gap: clamp(6px, 1.4vw, 14px); --side: min(210px, (100vw - var(--name) - 128px - 4 * var(--gap) - var(--safe-l) - var(--safe-r) - 2 * var(--corner)) / 2); gap: 0; padding: 0 var(--shelf) var(--band-h); overflow: hidden; }
+  :root.framed body.on-home .home { --corner: 24px; } /* itch's own full screen button lies in the frame's corner */
+  @supports (height: 1dvh) { body.on-home .home { --row: min((100dvh - var(--band-h) - var(--tab-h) - var(--offer-h) - 38px) / 2, var(--shelf) / 3 - 8px); } }
+  body.on-home .home :is(.mode-note, .track-overlay, .st-race-seat, .st-dots) { display: none; }
+  /* The modes: a button each. */
+  .home .mode-toggle { position: fixed; z-index: 2; top: 98px; bottom: calc(var(--band-h) + 8px); left: calc(16px + var(--safe-l)); width: min(176px, var(--shelf) - var(--safe-r) - 34px); margin: 0; }
+  .home .mode-switch, .home .mode-switch.three { display: flex; flex-direction: column; justify-content: center; gap: 8px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; overflow: visible; pointer-events: none; }
+  .home .mode-switch::after, .home .mode-knob { display: none; }
+  /* WHICH ONE IS ON must not be a matter of light and dark (Paul, 2026-12-25: "the dark button could indicate that its the one thats
+     selected"): the live mode is lit, bigger and TICKED, the other a small flat plate with no bevel, which nothing would call pressed. */
+  .home .mode-opt, .home .mode-switch.three .mode-opt { pointer-events: auto; flex: 0 1 44px; display: flex; align-items: center; justify-content: center; gap: 9px; box-sizing: border-box; width: 84%; padding: 0; font-size: 14px; line-height: 1.1; white-space: nowrap; color: rgba(238, 246, 251, 0.66); background: rgba(6, 14, 20, 0.4); border: 2px solid rgba(238, 246, 251, 0.16); transition: none; }
+  .home .mode-opt.on, .home .mode-switch.three .mode-opt.on { flex: 0 1 62px; width: 100%; font-size: clamp(15px, 2.25vw, 19px); color: var(--btn-ink); background: var(--btn-face); border: 4px solid; border-color: var(--btn-light) var(--btn-edge) var(--btn-edge) var(--btn-light); outline: 3px solid var(--btn-edge); }
+  .home .mode-opt.on::before { content: ''; flex: none; width: 17px; height: 17px; background: currentColor; clip-path: polygon(14% 46%, 0 60%, 38% 96%, 100% 20%, 86% 7%, 38% 66%); }
+  .home .mode-switch.swapped .mode-opt.on { animation: mode-wobble 0.62s ease-out; will-change: transform; }
+  .locker-cash { position: fixed; top: 16px; left: 80px; height: 54px; font-size: 20px; }
+  /* The cube, and right under it its health, and its upgrade under that: one column in the middle of the window, as wide as the shelf leaves. */
+  .locker { flex-direction: column; gap: 4px; padding: 6px 0 7px; box-sizing: border-box; }
+  .locker-stage { flex: 1 1 0; height: auto; min-height: 0; max-width: 100%; }
+  .locker-bar { order: 0; flex-direction: column; align-items: stretch; gap: 6px; width: min(100vw - 2 * var(--shelf) - 14px, 250px); --well: 100%; --well-h: 16px; container-type: inline-size; }
+  .em-ice { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; line-height: 1; } .em-ice-name { width: auto; text-align: left; font-size: 12px; letter-spacing: 0.06em; } .em-ice-pct { display: block; grid-area: 1 / 2; width: auto; font-size: 14px; } .em-ice-well { grid-column: 1 / -1; }
+  .locker-up-buy { display: flex; }
+  .locker:has(.locker-offer:not(.idle)) .locker-bar { display: flex; }
+  .locker-up-buy { flex-direction: row; justify-content: center; gap: min(8px, 3cqw); height: 42px; padding: 0 4px; font-size: clamp(10px, 8.2cqw, 17px); } /* by the column's own width: the words are never wider than the button */
+  /* The shelf. */
+  .locker-items { position: fixed; top: 0; right: 0; bottom: var(--band-h); left: auto; width: var(--shelf); box-sizing: border-box; transform: none; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 6px; padding: 9px calc(12px + var(--safe-r)) 8px 10px; background: rgba(12, 9, 10, 0.7); }
+  .locker-tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  /* On a low window the tabs are lower than the squares they lead to (Paul, on his phone: "nearly as tall"); a thumb still has 40px of them. */
+  .locker-tab { position: relative; height: var(--tab-h); padding: 0; font-size: clamp(10px, 1.5vw, 13px); letter-spacing: 0.02em; }
+  .locker-tab::after { content: ''; position: absolute; inset: calc(var(--tab-h) - 40px) 0 0; }
+  .locker-grid, .locker-grid.nine { flex: none; height: calc(2 * var(--row) + 13px); box-sizing: border-box; max-width: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: var(--row); align-content: start; justify-content: stretch; gap: 7px; padding: 3px; overflow: hidden auto; scroll-snap-type: y mandatory; scroll-padding: 3px; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+  .locker-grid::-webkit-scrollbar { display: none; }
+  .locker-cell { scroll-snap-align: start; }
+  .locker-cell::after { display: none; } /* a name on hover: the shelf would cut it, and a thumb does not hover */
+  .locker-grid .locker-sq, .locker-grid.nine .locker-sq { width: 100%; height: 100%; aspect-ratio: auto; }
+  .locker-grid .locker-sq small, .locker-grid.nine .locker-sq small { padding: 1px 0 2px; font-size: clamp(11px, 1.7vw, 14px); letter-spacing: 0; white-space: nowrap; }
+  .locker-grid .locker-sq img { transform: scale(1.22); } .locker-grid .locker-sq:has(small) img { height: 80%; }
+  .locker-grid .locker-sq.locked:not(.on) img { filter: grayscale(0.55) brightness(1.7); opacity: 0.85; } /* a dark hat on a dark square: at the old grey nobody could tell what was for sale */
+  .locker-more.on { display: block; position: absolute; right: calc(4px + var(--safe-r)); width: 4px; top: calc(var(--tab-h) + 18px); height: calc(2 * var(--row) + 7px); background: linear-gradient(#cfe8ff, #cfe8ff) 0 calc(var(--at) * 100%) / 100% calc(var(--size) * 100%) no-repeat rgba(255, 255, 255, 0.14); }
+  /* The offer's place is kept, empty or not: no square ever moves. */
+  .locker-offer { flex: none; width: auto; flex-direction: row; justify-content: space-between; gap: 8px; }
+  .locker-offer.idle { display: flex; visibility: visible; }
+  .locker-offer.idle > :not(.locker-worn) { display: none; }
+  .locker-offer.idle .locker-worn { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--offer-h); box-sizing: border-box; padding: 0 12px; background: rgba(207, 232, 255, 0.08); color: var(--band-ink); font-size: clamp(11px, 1.7vw, 15px); white-space: nowrap; }
+  .locker-worn b { font-weight: 400; } .locker-worn span { opacity: 0.6; } .locker-worn span:only-child { margin: auto; }
+  .locker-price { font-size: 22px; } .locker-buy { flex: 0 1 60%; height: var(--offer-h); padding: 0 10px; font-size: 20px; }
+  /* The band: the road and its arrows in the middle, Race at the right end. */
+  .stage-road { --medal: clamp(28px, 9.4vh, 36px); } /* on the element that reads it: the 40px of a wide window won, and pushed the name out of the band */
+  .stage-road .st-top { min-height: 0; padding: 0 0 5px; } /* the middle of the window is the cube's middle too; the dots are put away above */
+  .stage-road .st-row { box-sizing: border-box; height: var(--band-h); display: grid; grid-template-columns: minmax(0, 1fr) auto var(--name) auto minmax(0, 1fr); grid-template-areas: '. prev name next play' '. prev medals next play'; align-content: center; align-items: center; gap: 0 var(--gap); padding: 4px calc(18px + var(--safe-r) + var(--corner)) var(--foot) calc(18px + var(--safe-l)); --foot: max(6px, var(--safe-b) - 7px); } /* the home bar is drawn 8 to 13px up from the edge */
+  .stage-road .st-card { display: contents; }
+  .stage-road .st-row > .st-arrow { align-self: stretch; width: 46px; height: auto; min-height: 0; margin: 0 0 calc(6px - var(--foot)); }
+  .stage-road .st-row > .st-arrow:first-child { grid-area: prev; } .stage-road .st-row > .st-arrow:last-child { grid-area: next; }
+  .stage-road .st-no { font-size: 12px; line-height: 16px; }
+  .stage-road .st-name { text-align: center; font-size: clamp(11px, 1.8vw, 17px); line-height: 1.2; margin: 2px 0 0; }
+  .stage-road .st-medals { justify-self: center; margin: 0; gap: clamp(3px, 1vw, 12px); }
+  .stage-road .st-what { font-size: 10px; line-height: 12px; } .stage-road .st-stat { font-size: 16px; }
+  .stage-road .st-play { display: inline-block; align-self: stretch; justify-self: end; min-width: 0; width: var(--side); margin: 0 0 calc(6px - var(--foot)); padding: 0; font-size: clamp(17px, 3vw, 27px); }
+  .stage-road.one .st-medals { gap: 28px; }
+  /* The rank, in the band's bottom left corner (his pick of two, 2026-12-25). The hidden arrow's room is its own too. */
+  .st-rank { display: flex; grid-column: 1 / 3; grid-row: 1 / -1; height: auto; flex-direction: row; justify-content: flex-start; gap: clamp(7px, 1.4vw, 12px); }
+  .st-rank .rk-badge { width: clamp(50px, 22.5vh, 71px); height: clamp(50px, 22.5vh, 71px); margin: -5px; }
+  .st-rank .rk-in { flex: 0 1 140px; width: auto; max-width: none; text-align: left; grid-template-columns: minmax(0, 1fr); gap: 5px; } .st-rank .rk-bar { grid-area: auto; height: 8px; } .st-rank b { font-size: clamp(10px, 1.9vw, 16px); }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) and (max-width: 739px) { .locker-offer.idle .locker-worn { padding: 0 8px; } }
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) and (max-width: 639px) { body.on-home .home { --side: min(210px, (100vw - var(--name) - 100px - 4 * var(--gap) - var(--safe-l) - var(--safe-r) - 2 * var(--corner)) / 2); } .stage-road .st-row { padding-inline: 12px; } .stage-road .st-row > .st-arrow { width: 38px; } .stage-road:not(.one) .st-what { font-size: 9px; letter-spacing: -0.03em; } .locker-grid .locker-sq small, .locker-grid.nine .locker-sq small { font-size: 10px; } }
+
+/* --- ENDLESS, THE PROTOTYPE (ui/endlesshud.ts; dev only, ?endless=1). Survival's HUD with
+   the score where the distance was, the line on the ice bar under which the run ends, and
+   the one lesson that points at it. First-pass looks: the feel is what is being tested. */
+/* No red on the screen (Paul, 2026-12-19): survival's alarm reads the bar as melting; a chip is not that. */
+body.endless-mode :is(.sv-dist, .sv-panic) { display: none; }
+/* Nor any board on the start line: this mode has none, and on a phone survival's Top / You buttons stood on the objective. */
+body.endless-mode.pre-race .leaderboard { display: none; }
+/* A HIDDEN BOARD IS HIDDEN ON A PHONE TOO (screencheck stills, 2026-12-21): the touch rule that brings the board back on
+   the start line (body.pre-race .leaderboard) outweighed .leaderboard.hidden, so an empty one stood as a dark strip
+   across the top right, under the objective. */
+@media (pointer: coarse) { body.pre-race .leaderboard.hidden { display: none; } }
+/* THE ICE BAR LIES ALONG THE BOTTOM, IN THE MIDDLE, under the cube (Paul, 2026-12-22: "people don't really notice the
+   health/ice bar. lets try to put it so that people can constantly see it, im not sure if this would be horizontally in
+   the bottom middle?"). It was survival's column on the left edge, faint, a long way from where the eyes are. Full is
+   its right end; a notch per hit stands across it. Endless only: survival and Grand Prix keep the column. */
+body.endless-mode .sv-ice { left: 50%; top: auto; bottom: calc(22px + var(--safe-b)); transform: translateX(-50%); flex-direction: row; align-items: center; gap: 10px; }
+body.endless-mode .sv-ice-track { flex: none; width: min(460px, 50vw); height: 26px; overflow: visible; background: rgba(8, 18, 30, 0.74); box-shadow: inset 0 0 0 2px rgba(143, 227, 255, 0.5), 0 3px 12px rgba(0, 0, 0, 0.5); }
+/* Bright ice at every level (mine): survival warms the fill toward fire as it empties, and at a third left it was a brown as dark as the track it lies in. */
+body.endless-mode .sv-ice-fill { top: 0; width: var(--ice-left, 100%); height: 100%; background: linear-gradient(to right, #7ec8ff, #e4f6ff) !important; }
+body.endless-mode .sv-ice-name { display: block; width: 74px; text-align: right; letter-spacing: 0.14em; font-size: 13px; opacity: 0.95; color: #fff; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8); }
+body.endless-mode .sv-rate { display: none; } /* a percentage: endless counts health in points */
+.en-hp { width: 74px; font-weight: 400; font-size: 17px; line-height: 1; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8); }
+@media (max-width: 800px) { .en-hp { visibility: hidden; } } /* the percentage that stood here ran under the speed gauge's words at 700px, and this at 760: the bar says it */
+.en-line { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.45); z-index: 2; }
+.en-score { position: absolute; top: 12px; left: 0; right: 0; text-align: center; }
+body.pre-race .en-score, body.is-paused .en-score, body.en-over .en-score { display: none; }
+.en-score b { display: inline-block; line-height: 1; font-size: clamp(30px, 6vw, 52px); font-weight: 400; font-variant-numeric: tabular-nums; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7); }
+/* The label stands OVER its number, here and on the distance (Paul, 2026-12-21: "score should be on top of the score"). */
+.en-score span { display: block; margin-bottom: 3px; font-size: clamp(12px, 1.7vw, 17px); letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.92; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75); }
+.en-mult { display: inline-block; margin-left: 10px; padding: 2px 8px; font-style: normal; font-size: clamp(16px, 2.6vw, 24px); vertical-align: 0.35em; color: rgba(255, 255, 255, 0.45); background: rgba(8, 22, 34, 0.55); }
+.en-mult.on { color: #10202c; background: #6cff9e; }
+.en-dist { position: absolute; top: 12px; right: 16px; text-align: right; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75); }
+body.pre-race .en-dist, body.is-paused .en-dist, body.en-over .en-dist { display: none; }
+.en-dist span { display: block; font-size: clamp(12px, 1.7vw, 17px); letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.92; }
+.en-dist b { display: block; margin-top: 3px; line-height: 1; font-weight: 400; font-size: clamp(24px, 4.2vw, 46px); font-variant-numeric: tabular-nums; }
+/* The run's coins so far, under the distance: the road's and the score's. */
+.en-found { display: flex; justify-content: flex-end; align-items: center; gap: 5px; margin-top: 6px; line-height: 1; font-style: normal; font-size: clamp(17px, 2.4vw, 27px); color: #ffd84a; font-variant-numeric: tabular-nums; transform-origin: right center; }
+/* "+3" and a coin over the cube, at each coin it takes: placed by ui/cointag.ts, at the point its words stand on. */
+.en-grab { position: absolute; top: 0; left: 0; width: 0; height: 0; pointer-events: none; }
+body.is-paused .en-grab, body.en-over .en-grab { display: none; }
+body:has(.wrong-way:not(.hidden)) .en-grab { display: none; } /* the wrong-way sign stands where the tag does on a short window */
+.en-grab b { position: absolute; bottom: 0; left: 0; display: flex; align-items: center; gap: 0.08em; transform: translateX(-50%); opacity: 0; white-space: nowrap; line-height: 1; font-weight: 400; font-size: clamp(13px, 2.4vh, 23px); color: #ffd84a; text-shadow: 0.080em 0.000em 0 #0c2418, 0.069em 0.040em 0 #0c2418, 0.040em 0.069em 0 #0c2418, 0.000em 0.080em 0 #0c2418, -0.040em 0.069em 0 #0c2418, -0.069em 0.040em 0 #0c2418, -0.080em 0.000em 0 #0c2418, -0.069em -0.040em 0 #0c2418, -0.040em -0.069em 0 #0c2418, -0.000em -0.080em 0 #0c2418, 0.040em -0.069em 0 #0c2418, 0.069em -0.040em 0 #0c2418; } /* the ink line, as shadows: a text stroke grew spikes on this font's rough edges */
+.en-grab .coin { width: 0.95em; height: 0.8em; margin: 0; }
+.en-grab b.big { font-size: clamp(16px, 3.1vh, 30px); } /* half of what they were: "way too big" (Paul) */
+.en-grab b.on { animation: en-grab 0.65s ease-out; }
+@keyframes en-grab { 0% { opacity: 1; transform: translate(-50%, 30%) scale(0.6); } 18% { opacity: 1; transform: translate(-50%, -10%) scale(1.15); } 30%, 70% { opacity: 1; transform: translate(-50%, -20%); } 100% { opacity: 0; transform: translate(-50%, -75%); } }
+@media (prefers-reduced-motion: reduce) { .en-grab b.on { animation: en-grab-still 0.65s step-end; } }
+@keyframes en-grab-still { 0% { opacity: 1; } 100% { opacity: 0; } }
+.en-found.hop { animation: en-hop 0.18s ease-out; }
+@keyframes en-hop { from { transform: scale(1.3); } }
+@media (prefers-reduced-motion: reduce) { .en-found.hop { animation: none; } }
+/* The banner: a dark streak with a bright rule above and below, fading at both ends. Placed by `left` and a
+   translate, so the swoosh is a translate too.
+   THREE LANES DOWN THE MIDDLE, so nothing is written over anything (Paul, 2026-12-21: "instructions seem to be
+   overlapping with existing elements (text especially)": the old callout stood at 84 to 130px, which is where the
+   instruction chips are, .callouts): the score, then the chips, then this banner from 132px or a quarter of the
+   way down, then the wrong-way sign under it. Measured at four window sizes with all of them up at once. */
+.en-call { position: absolute; top: clamp(132px, 24vh, 240px); left: 50%; display: flex; align-items: baseline; gap: 0.5em; padding: 7px 56px 8px; white-space: nowrap; pointer-events: none;
+  font-size: clamp(20px, 3.6vw, 38px); line-height: 1.1; color: #fff; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8); opacity: 0; transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, rgba(5, 11, 22, 0.86) 16%, rgba(5, 11, 22, 0.86) 84%, transparent);
+  border-block: 2px solid; border-image: linear-gradient(90deg, transparent, #d9a6ff 22%, #d9a6ff 78%, transparent) 1; }
+/* A COLOUR IS A MEANING (Paul, 2026-12-24): green is health coming back, orange health going, blue a drift, purple a close call (it was
+   green, "maybe will confuse users") and any other feat, gold coins. */
+.en-call b { font-weight: 400; }
+.en-call i { font-style: normal; color: #d9a6ff; }
+.en-call.drift { border-image: linear-gradient(90deg, transparent, #8fe3ff 22%, #8fe3ff 78%, transparent) 1; }
+.en-call.drift i { color: #8fe3ff; }
+.en-call.in { animation: en-swoosh-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.en-call.pop { opacity: 1; animation: en-pop 0.18s ease-out; }
+.en-call.out { animation: en-swoosh-out 0.24s ease-in both; }
+body.endless-mode .wrong-way { top: calc(clamp(132px, 24vh, 240px) + clamp(20px, 3.6vw, 38px) * 1.1 + 34px); }
+@keyframes en-swoosh-in { from { opacity: 0; transform: translateX(calc(-50% - 48vw)) scaleX(1.5); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes en-swoosh-out { from { opacity: 1; transform: translateX(-50%); } to { opacity: 0; transform: translateX(calc(-50% + 48vw)) scaleX(1.5); } }
+@keyframes en-pop { from { transform: translateX(-50%) scale(1.14); } to { transform: translateX(-50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .en-call.in, .en-call.pop { animation: none; opacity: 1; }
+  .en-call.out { animation: none; opacity: 0; }
+}
+/* The endless road has no laps to show and no map to draw: it is one road that goes on. */
+/* !important: touch re-shows survival's map with a five-class rule (the coarse block), and this lost to it: on a phone an
+   empty map stood under the distance and the instruction (screencheck, 2026-12-21). */
+body.endless-road :is(.minimap, .sv-lap) { display: none !important; }
+.sv.en-hit .sv-ice-track { animation: en-knock 0.35s ease-out; }
+@keyframes en-knock { 0% { transform: translateX(0); } 25% { transform: translateX(7px); } 50% { transform: translateX(-5px); } 100% { transform: translateX(0); } }
+/* LOSING HEALTH IS ORANGE (Paul, 2026-12-24: "the health bar or screen should make the user understand more clearly that they are
+   losing HP, maybe by pulsing orange?"): going the wrong way, the bar and a glow round the edges of the screen pulse for as
+   long as it drains; a hit flashes both once, and what it cost floats up from the bar ("-100"). Not red: none in this mode. */
+.en-warn { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 16vmin 2vmin rgba(255, 140, 30, 0.8); }
+body.endless-mode .sv-ice-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to right, #ff8a1e, #ffc46b); opacity: 0; }
+.sv.en-hit .en-warn { animation: en-hurt 0.55s ease-out; }
+.sv.en-hit .sv-ice-fill::after { animation: en-hurt 0.7s ease-out; }
+.sv.en-draining .en-warn { animation: en-drain 0.5s ease-in-out infinite alternate; --low: 0.3; }
+.sv.en-draining .sv-ice-fill::after { animation: en-drain 0.5s ease-in-out infinite alternate; --low: 0.25; }
+.sv.en-draining .sv-ice-track { box-shadow: 0 0 0 3px #ff9d3c, 0 0 20px 4px rgba(255, 140, 30, 0.7); }
+.sv.en-draining .en-hp { color: #ffb84a; }
+@keyframes en-hurt { from { opacity: 1; } to { opacity: 0; } }
+@keyframes en-drain { from { opacity: var(--low); } to { opacity: 1; } }
+body:is(.is-paused, .en-over, .en-secret) .en-warn { display: none; }
+@media (prefers-reduced-motion: reduce) { .sv.en-draining :is(.en-warn, .sv-ice-fill::after) { animation: none; opacity: 0.8; } }
+.en-gain.lost { color: #ffb84a; }
+/* THE LESSON: everything goes dark but the bar, and an arrow points at the line. */
+.en-shade { position: fixed; inset: 0; background: rgba(4, 8, 14, 0.74); opacity: 0; transition: opacity 0.2s; z-index: 1; }
+.en-lesson { position: fixed; display: none; flex-direction: column-reverse; align-items: center; text-align: center; gap: 10px; transform: translate(-50%, -100%); z-index: 3; width: max-content; max-width: min(460px, 70vw); text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9); }
+.en-lesson i { flex: none; width: 0; height: 0; border: 13px solid transparent; border-top-color: #fff; border-bottom-width: 0; animation: en-point 0.7s ease-in-out infinite alternate; }
+@keyframes en-point { to { transform: translateY(-8px); } }
+.en-lesson b { display: block; font-weight: 400; font-size: clamp(18px, 3vw, 28px); line-height: 1.15; }
+.en-lesson span { display: block; margin-top: 4px; font-size: clamp(12px, 1.8vw, 15px); opacity: 0.85; }
+body.en-teaching .en-shade { opacity: 1; }
+body.en-teaching .en-lesson { display: flex; }
+body.en-teaching .sv-ice { z-index: 2; }
+body.en-teaching .en-line { width: 4px; margin-left: -2px; }
+/* ICE BACK, SHOWN: the share gained floats up beside the bar from the level it now stands at, and the bar glows. */
+.en-gain { position: absolute; bottom: calc(100% + 8px); margin-left: -1em; font-size: clamp(15px, 2.4vw, 22px); line-height: 1.2; white-space: nowrap; color: #6cff9e; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85); opacity: 0; pointer-events: none; }
+.en-gain.en-gained { animation: en-gain 0.9s ease-out both; }
+.sv-ice-track.en-gained { animation: en-glow 0.6s ease-out; }
+@keyframes en-gain { 0% { opacity: 0; transform: translateY(6px) scale(0.8); } 18% { opacity: 1; transform: translateY(0) scale(1.15); } 70% { opacity: 1; transform: translateY(-10px) scale(1); } 100% { opacity: 0; transform: translateY(-22px); } }
+@keyframes en-glow { 0% { box-shadow: 0 0 0 3px #6cff9e, 0 0 22px 6px rgba(108, 255, 158, 0.75); } 100% { box-shadow: inset 0 0 0 1px rgba(143, 227, 255, 0.22), 0 0 0 0 rgba(108, 255, 158, 0); } }
+@media (prefers-reduced-motion: reduce) { .en-gain.en-gained { animation-timing-function: step-end; } }
+/* THE PAUSE PANEL IN ENDLESS (ui/endlesspause.ts): survival's name row, medals and board are not this mode's. In
+   their place, the run so far, in the end screen's bars. */
+body.endless-mode .pause :is(.pause-track, .pause-name-row, .pause-middle, .pause-pointer) { display: none; }
+.en-pause { display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.6vh, 14px); width: min(520px, 86vw); margin: clamp(4px, 1.4vh, 12px) 0; color: var(--band-ink); font-size: clamp(11px, 2.2vh, 15px); --row: clamp(10px, 2.2vh, 16px); }
+.en-pause em { font-style: normal; font-size: 0.82em; opacity: 0.7; white-space: nowrap; }
+.en-pause em.en-new { opacity: 1; color: #6cff9e; }
+.en-pause i { font-style: normal; }
+.en-pause .en-total b { font-size: clamp(26px, 7vh, 54px); }
+.en-pause .en-total .en-bar { width: min(360px, 70vw); }
+.en-pause .en-rows { width: 100%; }
+.en-pause .en-row { grid-template-columns: auto 1fr auto; grid-template-areas: 'name val best' 'bar bar bar'; }
+.en-pause-coins { display: flex; align-items: baseline; font-size: clamp(15px, 3.2vh, 22px); white-space: nowrap; }
+.en-pause-coins small { margin-left: 0.5em; font-size: 0.62em; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.65; }
+.en-pause-line { opacity: 0.85; white-space: nowrap; }
+/* A WINDOW TOO LOW FOR A COLUMN (a phone on its side; Paul, 2026-12-25: "the continue, restart and home button are cut off"): the
+   run on the left, the buttons beside it, bigger, for the right thumb. Nothing scrolls. The left padding is the settings button's. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  body.endless-mode.is-paused .pause { flex-direction: row; justify-content: center; gap: clamp(14px, 3.4vw, 40px); padding: 8px calc(14px + var(--safe-r)) calc(8px + var(--safe-b)) calc(80px + var(--safe-l)); overflow: hidden; }
+  .en-pause { flex: 0 1 440px; min-width: 0; width: auto; margin: 0; gap: clamp(3px, 1.5vh, 8px); font-size: clamp(10px, 1.45vw, 14px); --row: clamp(8px, 2.4vh, 12px); }
+  .en-pause .en-total b { font-size: clamp(24px, 9vh, 40px); }
+  .en-pause .en-total .en-bar { width: min(260px, 100%); margin-top: 4px; }
+  .en-pause .en-rows { display: grid; gap: clamp(3px, 1.6vh, 9px); }
+  .en-pause .en-row { gap: 1px 8px; } .en-pause .en-row-name { letter-spacing: 0.06em; white-space: nowrap; } .en-pause .en-row-val { white-space: nowrap; }
+  body.endless-mode .pause .pause-acts { --act-h: clamp(44px, 14.5vh, 60px); --act-gap: 8px; grid-template-columns: calc(2 * var(--act-h) + var(--act-gap)) clamp(124px, 22vw, 210px); grid-template-rows: var(--act-h) var(--act-h); width: auto; }
+  body.endless-mode .pause .pause-home { grid-row: 1 / 3; }
+  body.endless-mode .pause .pause-acts > * { width: auto; }
+  body.endless-mode .pause .pause-acts > :not(.pause-home) { padding: 0 4px; font-size: clamp(11px, 1.6vw, 14px); }
+}
+/* Narrow as well: the three one under the other, the way out of the pause on top. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) and (max-width: 700px) {
+  body.endless-mode .pause .pause-acts { --act-h: clamp(44px, 15vh, 52px); grid-template-columns: 146px; grid-template-rows: repeat(3, var(--act-h)); }
+  body.endless-mode .pause .pause-acts > :not(.pause-home) { font-size: 10.5px; }
+  body.endless-mode .pause .pause-home { grid-row: 3; } .pause .pause-home svg { width: 30px; height: 30px; }
+  .en-pause .en-row { gap: 1px 5px; } .en-pause .en-row-name { letter-spacing: 0.02em; }
+}
+/* THE END (ui/endlessend.ts): no card. The score on top, a bar per thing that scored against the best ever done of
+   it, and the coins and the buttons in a band along the bottom. Sizes are shares of the window between two bounds. */
+.en-end { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; color: var(--band-ink); pointer-events: auto; z-index: 4; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+  --row: clamp(16px, 5.6vh, 44px); --fs: clamp(11px, 2.3vh, 16px); font-size: var(--fs); } /* 16px, not 26: with the fourth row (High speed) a 320px-tall window pushed Retry off its bottom edge */
+/* The screen waits for the cube to finish breaking: it stands right over it. */
+body.en-over .en-end { display: flex; animation: en-card 0.25s 0.75s both; }
+@keyframes en-card { from { opacity: 0; } }
+body.en-over :is(.chase-hint, .controls-hint), body.en-teaching .chase-hint { display: none; }
+/* The banner's lane crosses the controls plate (and, on touch, "Hold this side to drift") while that is still up in the
+   first seconds: the plate gives way for the banner's 0.8s, as it does for the game's own callouts (body.callout-up). */
+body.en-calling .controls-hint { visibility: hidden; }
+/* The longest banner ("Perfect landing! +1500", core/endlessjump.ts) on the narrowest phone: 360px of it in a 320px window. */
+@media (max-width: 420px) { .en-call { padding-inline: 26px; font-size: 18px; } }
+body.endless-mode .sv-objective { left: 84px; right: 84px; } /* clear of the pause button, at any width */
+/* Nothing from the run stands over its end: a banner or the wrong-way sign can be up at the hit that ends it. */
+body.en-over :is(.en-call, .en-gain, .wrong-way, .sv-ice, .speed, .top-bar) { display: none; } /* and no pause button (Paul, 2026-12-25): there is nothing to pause */
+:is(.en-end, .en-pause) .st-plus { color: #ffd84a; }
+/* A PHONE ON ITS SIDE, or any window as short: the banner lay on the road ahead and the wrong-way sign on the cube itself (Paul, on an
+   iPhone 13 mini: "blocking the vision for us as the text is displayed on top of the cube. maybe having them be more
+   transparent? or moving the position?"). Both: small, tight under the score, in the sky, nearly no box. The instruction
+   chips have that lane when neither is up. An upright phone has the sky for them where they were: only a lighter box. */
+@media (pointer: coarse) { .en-call { background: linear-gradient(90deg, transparent, rgba(5, 11, 22, 0.42) 16%, rgba(5, 11, 22, 0.42) 84%, transparent); } }
+@media (max-height: 500px) {
+  .en-call { --at: calc(min(6vw, 52px) + 30px); top: var(--at); padding: 1px 34px 2px; font-size: 17px; border: 0; background: linear-gradient(90deg, transparent, rgba(5, 11, 22, 0.3) 20%, rgba(5, 11, 22, 0.3) 80%, transparent); text-shadow: 0 0 3px #050b16, 0 1px 6px #050b16; }
+  body.endless-mode .wrong-way { top: calc(min(6vw, 52px) + 58px); padding: 2px 12px 3px; font-size: 13px; border-width: 1px; box-shadow: none; background: rgba(150, 18, 18, 0.5); }
+}
+/* THE INSTRUCTION LINE ("dodge the obstacles") STANDS ON NOTHING (Paul, 2026-12-24). It had a height per device (72, 92, 95px) while the
+   score over it grows with the window: it touched the figures at most sizes. It hangs from the score by the score's own sizes (.en-score),
+   and gives way for as long as a banner or the wrong-way sign is up. Measured: scripts/screencheck.mjs, "the instruction". */
+body.endless-mode .callouts { top: calc(1.2 * clamp(30px, 6vw, 52px) + 1.25 * clamp(12px, 1.7vw, 17px) + 18px); }
+body.endless-mode:is(.en-calling, :has(.wrong-way:not(.hidden))) .callouts { visibility: hidden; }
+body.endless-mode:has(.chase-hint.show) .controls-hint { visibility: hidden; } /* and the controls plate for it */
+@media (max-width: 480px) { body.endless-mode .callouts { top: 92px; } } /* an upright phone: under the coins too, which reach in from the right */
+/* HIGH SPEED (sim/highspeed.ts, ui/endlessgauge.ts): a mark across the speed gauge's ring where it begins and "high speed"
+   in the ring's gap, sized by the gauge (it is 240px on a desktop, 112px or less on a phone). The mark, the ring and
+   the words are white. */
+body.endless-mode .speed { container-type: inline-size; }
+.en-fast-mark { stroke: #fff; stroke-width: 4; stroke-linecap: round; filter: drop-shadow(0 0 1px #06101c) drop-shadow(0 0 1.5px #06101c); }
+.en-fast-label { position: absolute; left: 0; right: 0; top: 80%; text-align: center; font-size: max(9px, 8cqw); line-height: 1; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); white-space: nowrap; }
+/* WHITE, not green, which is health (Paul, 2026-12-24): the ring is dim under the mark, and full and glowing at or over it. */
+body.endless-mode .speed-fill { stroke: rgba(255, 255, 255, 0.6); }
+body.endless-mode .speed.en-fast .speed-fill { stroke: #fff; filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.85)); }
+.speed.en-fast .en-fast-label { color: #fff; }
+/* A phone's gauge is 112px or less and stands under the pause button, beside the ice bar and over the banner's lane: the
+   words under it stood on "Ice" and on the banner (screencheck). There the mark and the ring say it alone. */
+@container (max-width: 130px) { .en-fast-label { display: none; } }
+/* `rule`, not `speed`: that is the gauge's own class, and the banner took its 240px box. */
+.en-call.rule { border-image: linear-gradient(90deg, transparent, #ffb84a 22%, #ffb84a 78%, transparent) 1; }
+.en-call.rule i { color: #ffb84a; }
+/* Nor over the pause panel: paused mid-banner, it ran its last second across "Score so far" (screencheck, 2026-12-21). */
+body.is-paused .en-call { display: none; }
+.en-end em { font-style: normal; font-size: 0.82em; opacity: 0.7; white-space: nowrap; }
+.en-end em.en-new { opacity: 1; color: #6cff9e; }
+.en-end i { font-style: normal; }
+.en-end small { margin-left: 0.5em; font-size: 0.62em; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.65; }
+.en-head { display: flex; flex-direction: column; align-items: center; gap: clamp(2px, 0.8vh, 8px); }
+.en-total { display: flex; flex-direction: column; align-items: center; }
+.en-total span { font-size: clamp(11px, 1.9vh, 15px); letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.85; }
+.en-total b { font-weight: 400; line-height: 1.05; font-size: clamp(34px, 11vh, 88px); font-variant-numeric: tabular-nums; }
+.en-total .en-bar { width: min(420px, 60vw); height: clamp(6px, 1.2vh, 10px); margin-top: 6px; }
+/* A bar: a dark track, an ice fill that grows to its share, a white tick where the old best stood. Green on a best. */
+.en-bar { position: relative; height: var(--row); background: rgba(8, 14, 22, 0.66); box-shadow: inset 0 0 0 1px rgba(143, 227, 255, 0.28); }
+/* A bar RUNS UP AND STOPS DEAD (it eased to a soft halt): the stop is where its punch lands (ui/endlessend.ts), and it flashes there. */
+.en-bar i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--w); background: linear-gradient(90deg, #5fb4f2, #d8f2ff); animation: en-fill var(--t, 0.7s) var(--d) cubic-bezier(0.45, 0, 0.85, 0.7) backwards, en-land 0.3s calc(var(--d) + var(--t, 0.7s)) ease-out; }
+@keyframes en-land { from { filter: brightness(1.7); box-shadow: 0 0 16px 4px rgba(190, 236, 255, 0.85); } to { filter: none; box-shadow: none; } }
+.en-earned { animation: en-earn 0.5s var(--at, 0s) ease-out; transform-origin: left center; }
+@keyframes en-earn { 35% { transform: scale(1.35); } }
+.en-bar.best i { background: linear-gradient(90deg, #35c873, #b6ffd0); }
+.en-bar u { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(8, 14, 22, 0.7); }
+@keyframes en-fill { from { width: 0; } }
+@media (prefers-reduced-motion: reduce) { .en-bar i, .en-earned { animation: none; } }
+.en-rows { display: flex; flex-direction: column; gap: clamp(6px, 1.6vh, 14px); width: min(820px, 92vw); }
+/* A row: its name and what was done over the bar, the points inside the bar's right end, the coins beside it. */
+.en-row { display: grid; grid-template-columns: auto 1fr auto minmax(clamp(64px, 9vw, 110px), max-content); grid-template-areas: 'name val best coin' 'bar bar bar coin'; align-items: baseline; gap: 2px 12px; }
+.en-row-name { grid-area: name; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.85; }
+.en-row-val { grid-area: val; font-weight: 400; font-size: 1.35em; font-variant-numeric: tabular-nums; }
+.en-row > em { grid-area: best; }
+.en-row .en-bar { grid-area: bar; }
+.en-row-pts { grid-area: bar; align-self: center; justify-self: end; margin-right: 10px; position: relative; font-size: 0.9em; color: #0b1622; text-shadow: none; background: rgba(238, 246, 251, 0.86); padding: 1px 7px; }
+.en-row-coin { grid-area: coin; align-self: end; display: flex; align-items: center; justify-content: flex-end; height: var(--row); font-size: clamp(13px, min(3.6vh, 4.4vw), 28px); white-space: nowrap; }
+.en-row-coin .coin { flex: none; }
+.en-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.en-cash { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 2px clamp(12px, 3vw, 34px); font-size: clamp(15px, min(4.2vh, 4.6vw), 32px); white-space: nowrap; }
+.en-cash span { display: inline-flex; align-items: baseline; }
+.en-acts { display: flex; align-items: center; gap: 10px; }
+/* THE POINTER TO THE SHOP (ui/endlessend.ts): a row of its own over the two buttons, so it cannot stand on anything; its arrow is over the home button's middle. */
+.en-acts:has(.en-up) { display: grid; grid-template-columns: auto max-content; }
+.en-up { --home: calc(clamp(6px, 1.7vh, 12px) + clamp(18px, 3.3vh, 24px) / 2); grid-column: 1 / -1; justify-self: start; position: relative; margin-bottom: 1px; padding: 3px 10px; border: 0; background: #eef6fb; color: #0b1622; font: inherit; font-size: clamp(12px, 2.1vh, 15px); line-height: 1.25; white-space: nowrap; text-shadow: none; cursor: pointer; animation: en-card 0.3s var(--at, 0s) both, en-nudge 0.7s var(--at, 0s) ease-in-out infinite alternate; }
+.en-up::after { content: ''; position: absolute; left: var(--home); top: 100%; border: 6px solid transparent; border-top-color: #eef6fb; border-bottom-width: 0; }
+@keyframes en-nudge { to { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .en-up { animation: none; } }
+.en-acts .en-retry { width: auto; min-width: max-content; box-sizing: border-box; padding: clamp(8px, 2vh, 14px) clamp(18px, 4vw, 44px); font-size: clamp(13px, 2.8vh, 18px); white-space: nowrap; }
+.en-acts .en-home { padding: clamp(6px, 1.7vh, 12px); }
+.en-acts .en-home svg { display: block; margin: auto; width: clamp(18px, 3.3vh, 24px); height: clamp(18px, 3.3vh, 24px); }
+
+.en-end { justify-content: space-between; background: linear-gradient(rgba(6, 12, 24, 0.5), rgba(6, 12, 24, 0.28) 45%, rgba(6, 12, 24, 0.5)); }
+.en-head { padding-top: clamp(8px, 4vh, 44px); }
+.en-foot { box-sizing: border-box; width: 100%; padding: clamp(8px, 2.2vh, 16px) clamp(12px, 4vw, 56px); background: rgba(12, 9, 10, 0.78); }
+/* SIZES BY THE NARROWER WAY (screencheck.mjs): the coins were sized by the window's height alone, so on an upright phone
+   they were 28px in a 64px column and ran off the right edge, and under 900px wide the band's two halves did not fit on
+   one line and Retry was cut by the window. There the coins go over the buttons. */
+@media (max-width: 899px) and (min-height: 480px) { .en-foot { flex-direction: column; gap: 8px; } }
+/* A short window (a phone on its side): THE ROWS IN TWO COLUMNS. In one column, Retry was pushed off the bottom edge. */
+@media (max-height: 450px) and (min-width: 540px), (max-height: 560px) and (min-width: 540px) and (max-width: 899px) {
+  .en-end .en-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; }
+  .en-end .en-row { grid-template-columns: auto 1fr auto minmax(48px, max-content); }
+}
+/* THE RANK BESIDE THE SCORE (ui/rankup.ts): the score keeps the middle, the rank has the column on its right; on an upright phone
+   it is a line of its own under it. Two chips share its place when there is a new rank: the old one, then the new. */
+.en-end .en-head { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; width: 100%; box-sizing: border-box; }
+.en-end .en-total { grid-column: 2; } .en-end .en-total .en-bar { width: min(420px, 38vw); }
+.en-rank { display: grid; justify-self: start; margin-left: clamp(12px, 3vw, 44px); white-space: nowrap; }
+.rk-chip { grid-area: 1 / 1; display: flex; align-items: center; gap: clamp(6px, 1vw, 12px); }
+.rk-chip .rk-badge { --s: clamp(46px, min(13vh, 9vw), 96px); width: var(--s); height: var(--s); margin: -4px; } /* 9vw: a square window (600x600) cut the name off */
+.rk-chip .rk-in { display: grid; gap: 4px; width: clamp(104px, 15vw, 170px); }
+.rk-chip b { font-family: 'Stalinist One', system-ui, sans-serif; font-weight: 400; font-size: clamp(10px, 1.5vw, 17px); line-height: 1.1; }
+.rk-chip span { font-size: clamp(10px, 1.15vw, 14px); line-height: 1.1; opacity: 0.85; }
+.rk-chip .rk-bar i { animation: rk-grow var(--t) var(--d) cubic-bezier(0.45, 0, 0.85, 0.7) backwards; }
+@keyframes rk-grow { from { width: var(--w0); } }
+.rk-chip.was { animation: rk-gone 0.2s var(--up) both; }
+.rk-chip.is { animation: rk-seat 0.35s calc(var(--up) + 2.05s) ease-out both; } .rk-chip.is .rk-bar i { animation-delay: calc(var(--up) + 2.1s); }
+@keyframes rk-gone { to { opacity: 0; } }
+@keyframes rk-seat { from { opacity: 0; } 1% { opacity: 1; } 40% { transform: scale(1.12); } }
+@media (max-width: 599px) and (max-aspect-ratio: 1/1) {
+  .en-end .en-head { grid-template-columns: minmax(0, 1fr); justify-items: center; } .en-end .en-total { grid-column: 1; } .en-end .en-total .en-bar { width: 60vw; }
+  .en-rank { justify-self: center; margin: 4px 0 0; } .rk-chip .rk-in { width: 170px; gap: 3px; } .rk-chip b { font-size: 12px; } .rk-chip span { font-size: 11px; }
+}
+/* The rank is a line more on an upright phone, and on the shortest it pushed Retry off the bottom edge: the score and the bars give it back. */
+@media (max-width: 599px) and (max-aspect-ratio: 1/1) and (max-height: 680px) {
+  .en-end.en-end { --row: clamp(13px, 2.9vh, 20px); } .en-end .en-rows { gap: 5px; } .en-end .en-total b { font-size: 46px; } .rk-chip .rk-badge { width: 42px; height: 42px; }
+}
+/* A NEW RANK, times from --up: 0 the old badge comes in, 0.2 it shakes, 0.7 THE HIT, 1.7 it flies, 2.1 it is in its place. */
+.rk-up { --big: clamp(120px, 36vh, 260px); --light: #45c0f5; position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; animation: rk-gone 0.12s calc(var(--up) + 2.1s) forwards; }
+.rk-up:is(.ice, .glacier) { --light: #a56cff; } .rk-up.avalanche { --light: #dcecf8; } .rk-up.blizzard { --light: #ffc93c; }
+.rk-up .rk-shade { inset: 0; background: radial-gradient(circle, rgba(6, 12, 24, 0.9), rgba(6, 12, 24, 0.72)); animation: rk-in 0.2s var(--up) backwards, rk-gone 0.4s calc(var(--up) + 1.7s) forwards; }
+@keyframes rk-in { from { opacity: 0; } }
+.rk-up u { position: absolute; text-decoration: none; }
+.rk-stage { position: relative; width: var(--big); height: var(--big); }
+.rk-stage > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rk-stage .was { animation: rk-come 0.2s var(--up) ease-out backwards, rk-shake 0.5s calc(var(--up) + 0.2s) linear, rk-cut 0.01s calc(var(--up) + 0.7s) forwards; }
+.rk-stage .is { animation: rk-slam 0.16s calc(var(--up) + 0.54s) cubic-bezier(0.6, 0, 1, 0.6) backwards, rk-settle 0.4s calc(var(--up) + 0.7s) ease-out, rk-fly 0.4s calc(var(--up) + 1.7s) cubic-bezier(0.5, 0, 0.7, 1) forwards; }
+@keyframes rk-come { from { transform: scale(0.4); opacity: 0; } }
+@keyframes rk-shake { 10% { transform: translate(-1%, 0) rotate(-1deg); } 20% { transform: translate(1%, 0) rotate(1deg); } 32% { transform: translate(-2%, 1%) rotate(-3deg); } 44% { transform: translate(2%, -1%) rotate(3deg); } 56% { transform: translate(-3%, 1%) rotate(-5deg) scale(1.04); } 68% { transform: translate(3%, -1%) rotate(5deg) scale(1.07); } 80% { transform: translate(-4%, 1%) rotate(-7deg) scale(1.1); } 92% { transform: translate(4%, -1%) rotate(7deg) scale(1.13); } }
+@keyframes rk-cut { to { opacity: 0; } }
+@keyframes rk-slam { from { transform: scale(3.4); opacity: 0; } 40% { opacity: 1; } }
+@keyframes rk-settle { 0% { transform: scale(0.84); } 35% { transform: scale(1.12); } 70% { transform: scale(0.98); } }
+@keyframes rk-fly { to { transform: var(--fly, scale(0.4)); } }
+.rk-up .rk-flash { border-radius: 50%; background: radial-gradient(circle, #fff 20%, var(--light) 45%, transparent 70%); opacity: 0; animation: rk-flash 0.4s calc(var(--up) + 0.68s) ease-out; }
+@keyframes rk-flash { from { opacity: 1; transform: scale(0.8); } to { opacity: 0; transform: scale(2.1); } }
+.rk-up .rk-ring { box-sizing: border-box; border: 6px solid var(--light); border-radius: 50%; opacity: 0; animation: rk-ring 0.6s calc(var(--up) + 0.7s) cubic-bezier(0.1, 0.7, 0.4, 1); }
+@keyframes rk-ring { from { opacity: 1; transform: scale(0.4); } to { opacity: 0; transform: scale(2.8); } }
+.rk-up .rk-rays { left: 50%; top: 50%; width: calc(var(--big) * 4); height: calc(var(--big) * 4); margin: calc(var(--big) * -2); opacity: 0; background: repeating-conic-gradient(var(--light) 0 8deg, transparent 8deg 24deg); -webkit-mask: radial-gradient(circle, #000 10%, transparent 62%); mask: radial-gradient(circle, #000 10%, transparent 62%); animation: rk-rays 1.1s calc(var(--up) + 0.7s) linear; }
+@keyframes rk-rays { from { opacity: 0; transform: rotate(0) scale(0.5); } 18% { opacity: 0.42; transform: rotate(5deg) scale(1); } 80% { opacity: 0.32; } to { opacity: 0; transform: rotate(26deg); } }
+.rk-stage s { inset: 46% auto auto 47%; width: 6%; height: 13%; background: linear-gradient(#fff, var(--light)); clip-path: polygon(50% 0, 100% 35%, 60% 100%, 0 45%); opacity: 0; animation: rk-splinter 0.75s calc(var(--up) + 0.7s) cubic-bezier(0.1, 0.7, 0.4, 1); }
+@keyframes rk-splinter { from { opacity: 1; transform: rotate(var(--a)) translateY(-200%) scale(1.5); } 60% { opacity: 1; } to { opacity: 0; transform: rotate(var(--a)) translateY(calc(var(--far) * -900%)) scale(0.5); } }
+.rk-up small, .rk-up strong { position: relative; margin: 0; opacity: 1; font-weight: 400; white-space: nowrap; animation: rk-word 0.3s calc(var(--up) + 0.78s) ease-out backwards, rk-gone 0.15s calc(var(--up) + 1.6s) forwards; }
+.rk-up small { font-size: clamp(14px, 3.4vh, 24px); letter-spacing: 0.2em; color: var(--light); }
+.rk-up strong { font-family: 'Stalinist One', system-ui, sans-serif; font-size: clamp(20px, min(7vh, 7vw), 52px); line-height: 1.1; }
+@keyframes rk-word { from { opacity: 0; transform: scale(1.7); } }
+@media (prefers-reduced-motion: reduce) { .rk-up, .rk-chip.was { display: none; } .rk-chip.is, .rk-chip .rk-bar i { animation: none; } }
+/* The pointer to the shop is a line more in the band, and on a low window that line pushed Retry off the bottom edge (568x320, 600x600): the bars give it back. */
+@media (max-height: 660px) { .en-end:has(.en-up) { --row: clamp(13px, 4.2vh, 44px); } }
+@media (max-height: 450px) { .en-end:has(.en-up) .en-head { padding-top: 8px; } .en-end:has(.en-up) .en-foot { padding-block: 5px; } }
+@media (min-width: 540px) and (max-width: 640px) and (max-height: 560px) { .en-end { --fs: 11px; } .en-end :is(.en-row-name, .en-row-val) { letter-spacing: 0.03em; white-space: nowrap; } .en-end .en-row { gap: 2px 7px; } }
+/* A row on an upright phone: the coins' column is as wide as its coins ("+575" was cut by the window in a 64px column),
+   and the type is smaller so "13,120 m" stays on one line beside its name and its best. */
+@media (max-width: 420px) {
+  .en-end { --fs: 11.5px; }
+  .en-end .en-row { gap: 2px 8px; }
+  .en-end .en-row-name { letter-spacing: 0.06em; }
+  .en-end .en-row-val { font-size: 1.2em; white-space: nowrap; }
+}
+
+/* THE PAUSE PANEL ON THE SMALLEST SCREENS (screencheck.mjs, 2026-12-21). The track's name was added over "Paused" after
+   the touch padding was sized, and at 375px wide and under it stood under the Back button: the stack starts below the
+   bar. And four medal chips in 294px (or in a sideways phone's narrow panel) have 45px for a 20px medal and a 45px
+   time, so the time ran under the medal: a smaller medal and type there. */
+@media (pointer: coarse) and (max-width: 400px) { body.is-paused .pause { padding-top: 78px; } }
+@media (max-width: 360px), (orientation: landscape) and (max-height: 430px) {
+  .pause-medal { gap: 3px; padding: 4px 2px; font-size: 10.5px; }
+  .pause-medal .medal { width: 14px; height: 14px; }
+}
+
+/* "FULL WINDOW", an iPhone inside itch's page only (ui/fullwindow.ts): on the menu and on a start line, gone once driving. */
+.full-window { --bevel: 4px; position: fixed; z-index: 50; top: 16px; right: calc(16px + var(--safe-r)); display: none; align-items: center; gap: 8px; box-sizing: border-box; height: 52px; padding: 0 10px; font-size: 12px; line-height: 1.05; text-decoration: none; }
+.full-window svg { width: 18px; height: 18px; flex: none; }
+.full-window span { width: min-content; }
+body:is(.on-home, .pre-race):not(.photo-mode) .full-window { display: flex; }
+/* On its side the menu's right is the skins: it stands between the coins and the cube; and a start line's objective runs along the top. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  body.on-home .full-window { right: auto; left: calc(202px + var(--safe-l)); }
+  body.pre-race .full-window { top: 48px; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) and (max-width: 679px) { body.on-home .full-window { left: calc(186px + var(--safe-l)); width: 44px; height: 44px; padding: 0; justify-content: center; } body.on-home .full-window span { display: none; } }
+/* Upright, the objective is two lines from the top; the shortest menu has no room for it. */
+@media (max-aspect-ratio: 1/1) { body.pre-race .full-window { top: 96px; } }
+@media (max-width: 360px) and (max-height: 520px) and (max-aspect-ratio: 1/1) { body.on-home:not(.photo-mode) .full-window { display: none; } }

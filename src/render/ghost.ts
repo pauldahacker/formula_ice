@@ -9,6 +9,7 @@ import {
 } from '../core/constants';
 import { orientBodyToSurface } from './cube';
 import type { PlayerState } from '../sim/player';
+import { fitToRoad } from './wallfit';
 import { surfaceNormal, followTrackIndex } from '../sim/track';
 import { createCubeEffects } from './effects';
 import { MELT_SHRINK } from './meltshape';
@@ -56,7 +57,7 @@ export type Ghost = {
   hide(): void;
   // Move the ghost to the current lap position; alpha is the render
   // interpolation factor between physics steps, same as the player's.
-  sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number): void;
+  sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number, ox?: number, oz?: number): void; // ox, oz: pushed off its recording (sim/solidpack.ts)
   // Replay speed. 1 is the lap as driven; below 1 stretches it over more of the
   // player's clock, which is how an eased trainer is slowed without re-recording
   // (trainer.ts). Survives show()/hide() - it is a property of the recording
@@ -69,7 +70,7 @@ export type Ghost = {
 };
 // Defaults to the blue "own best" apparition; pass a style for a second,
 // visually distinct ghost (e.g. the pink leaderboard rival).
-/** `opacity`: time trial's ghosts are a hint at 0.45; a race's rivals are cubes you are fighting, so they come in solid (main.ts). */
+/** `opacity`: time trial's ghosts are a hint at 0.45; a race's rivals are cubes you are fighting: 1, opaque (main.ts). */
 export type GhostStyle = { bodyColor?: number; trailColor?: number; opacity?: number };
 
 export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
@@ -92,9 +93,9 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
   const geometry = new RoundedBoxGeometry(PLAYER_SIZE, PLAYER_SIZE, PLAYER_SIZE, 2, PLAYER_SIZE * 0.15);
   const material = new THREE.MeshStandardMaterial({
     color: bodyColor,
-    transparent: true,
-    opacity: style.opacity ?? 0.45,
-    depthWrite: false, // never occludes the world or the player
+    transparent: (style.opacity ?? 0.45) < 1, // a race's cubes are opaque, and lit a little from within so the dim cube lights do not leave them dull
+    opacity: style.opacity ?? 0.45, emissive: (style.opacity ?? 0.45) < 1 ? 0 : bodyColor, emissiveIntensity: 0.3,
+    depthWrite: (style.opacity ?? 0.45) >= 1, // a translucent one never occludes the world or the player
     flatShading: true,
   });
   const body = new THREE.Mesh(geometry, material);
@@ -144,7 +145,7 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
       body.scale.setScalar(1 - m * MELT_SHRINK);
       body.position.y = (-m * MELT_SHRINK * PLAYER_SIZE) / 2;
     },
-    sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number) {
+    sync(mapSystem: MapSystem, lapStep: number, alpha: number, delta: number, ox = 0, oz = 0) {
       if (!recording || !wrapper.visible) return;
       const frames = recording.frames;
       // Where in the recording this step lands. alpha is folded in BEFORE the
@@ -166,18 +167,17 @@ export function createGhost(scene: THREE.Scene, style: GhostStyle = {}): Ghost {
       const a = frames[i];
       const b = frames[j];
       const t = i === j ? 0 : pos - i;
-      wrapper.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+      wrapper.position.set(a.x + (b.x - a.x) * t + ox, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t + oz);
       wrapper.rotation.set(0, a.heading + (b.heading - a.heading) * t, 0);
 
-      // Tilt onto the surface, using a local hint so it never disturbs the
-      // physics query.
+      // Tilt onto the surface, using a local hint so it never disturbs the physics query.
       const track = mapSystem.builtTrack;
       ghostHint = followTrackIndex(track, wrapper.position.x, wrapper.position.z, ghostHint);
+      fitToRoad(wrapper.position, wrapper.rotation.y, track, ghostHint); // recordings sank into the walls too
       ghostNormal.copy(surfaceNormal(track, ghostHint, wrapper.position.x, wrapper.position.z));
       orientBodyToSurface(body, wrapper.rotation.y, ghostNormal, 1 - Math.exp(-BODY_TILT_SMOOTHING * delta));
 
-      // Trail: velocity from the two frames being interpolated (zero at the
-      // end, where i === j, so the trail stops).
+      // Trail: velocity from the two frames being interpolated (zero at the end, where i === j, so the trail stops).
       // Scaled by rate: the gap between two recorded frames is now covered in
       // 1/rate of a physics step, so the ghost is genuinely moving that much
       // slower. Without this the trail (and the drift test below it, which reads

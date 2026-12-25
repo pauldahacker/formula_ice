@@ -18,7 +18,7 @@ const FIELD_RATE_TRIAL = 0.3;
 // Igloo sizes vary per home (Paul, grown once already): landmark scale.
 const IGLOO_MIN = 1.7;
 const IGLOO_SPAN = 1.5; // scale = MIN + hash * SPAN
-const DENSITY = deviceTier() >= 1 ? 0.5 : 1; // weak devices halve the scatter
+const DENSITY = deviceTier() >= 2 ? 0.5 : 1; // weak devices halve the scatter
 
 const hash01 = (a: number, b: number): number => {
   const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
@@ -28,7 +28,7 @@ const hash01 = (a: number, b: number): number => {
 export type IglooSpot = { x: number; z: number; face: number; scale: number };
 
 // ON or NEAR any road, coarsely - catches the sibling branch on forked maps.
-function nearRoad(track: BuiltTrack, x: number, z: number, pad: number): boolean {
+export function nearRoad(track: BuiltTrack, x: number, z: number, pad: number): boolean {
   for (let i = 0; i < track.samples.length; i += 3) {
     const s = track.samples[i];
     const dx = x - s.x;
@@ -138,6 +138,7 @@ export function scatterProps(
   const instance = (template: THREE.Mesh, spots: Placement[]) => {
     if (spots.length === 0) return;
     const mesh = new THREE.InstancedMesh(template.geometry, template.material, spots.length);
+    mesh.name = 'prop';
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);

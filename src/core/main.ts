@@ -1,7 +1,8 @@
 // lint-exempt:size init() is one closure over 92 locals; RaceSession extraction is Phase 3 work.
+import '../data/carry'; // first: it puts a carried save in place before anything reads one
 import { bootPage } from './boot';
 import { installFocusGate, keysReachUs } from '../ui/focusgate';
-import { currentMode } from '../data/mode';
+import { currentMode, ENDLESS_OPEN } from '../data/mode';
 // createSurvival, the palette and the survival visuals (melt, snowflake, lava)
 // are loaded inside init()'s Promise.all, NOT here: each of them chains to
 // three.js (trackquery's Vector3, palette -> aurora), and one static import
@@ -17,7 +18,9 @@ import type { SurvivalEntry } from '../net/survivalboard';
 import { survivalRowsHtml, survivalMineHtml, buildSurvivalRows, survivalLbRowsHtml } from '../ui/survivalboardhtml';
 import type { SvBoardRow } from '../ui/survivalboardhtml';
 import type { MeltVisual } from '../render/melt';
-import { hideLoading, showLoadFailure, webglAvailable } from './loading';
+import { hideLoading, loadingAt, showLoadFailure, webglAvailable } from './loading';
+import { wornNow } from '../data/locker';
+import { trailPaint } from '../render/trailskins';
 import '../style.css';
 import { moveInput, resetAutoDrive } from '../input/input';
 import { hasDriftedPref, hasDriftedSurvivalPref, hasPausedPref, keyBindingsPref, medalShownPref, rollingStartPref, visitHintsFired } from '../data/controlprefs';
@@ -37,8 +40,7 @@ import {
   watchCrazyGamesAudio,
 } from '../net/crazygames';
 import { computeTargets, medalFor, MEDAL_ORDER } from '../data/medals';
-import { goalLine } from '../ui/format';
-import { y8Break } from '../net/y8ads';
+import { y8Break, y8Due, MIN_RACES } from '../net/y8ads';
 import { meltRaceField, meltScale, meltScaleNow, isDrifting, createProgress, raceResult, RACE_COLORS } from '../sim/meltrace';
 import { projectLap1, rivalLapTargetMs, pickRival, answerOver } from '../sim/rival';
 import { createWrongWay } from '../sim/wrongway';
@@ -47,12 +49,14 @@ import type { FieldEntry } from '../sim/meltrace';
 import { createRaceBot } from '../sim/racebot';
 import { layoutRows, rowFractions, racePaceMs, createRespawner, RACE_REACH_M } from '../sim/raceflakes';
 import { stepPackMelt, freshRacer, doomOrder } from '../sim/packmelt';
+import { freshBody, planAt, bodyAt, roomFor, stepSolid } from '../sim/solidpack';
 import type { MedalTargets, MedalTier } from '../data/medals';
 import { survivalMedalFor, lapReached } from '../data/survivalmedals';
 import { loadTrainer, exportTrainer } from '../data/trainer';
 import { playerName, isAutoGuestName } from '../net/identity';
 import { createSfx, setSfxMuted } from '../audio/sfx';
 import { playSound, playSoundFor } from '../audio/oneshots';
+import { createBoostCue } from '../audio/boostcue';
 import { createTopBar, goHome } from '../ui/menu';
 import { createSettings } from '../ui/settings';
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
@@ -112,14 +116,12 @@ async function init() {
     { createGhost, createGhostRecorder },
     { createMapSystem, loadMap },
     { createMinimap },
-    { createQualityMonitor, MAX_TIER },
+    { settleQuality, LOOKS },
     { createUI },
     { createMusicPlayer, TRIAL_TRACK },
     { createSpray },
-    { EffectComposer },
-    { RenderPass },
-    { UnrealBloomPass },
-    { OutputPass },
+    { pointScale },
+    { createFinish },
     { createSurvival, buildLapDistance, MELT_FULL_S },
     { ICE, EMBER, applyPalette },
     { createMeltVisual },
@@ -147,10 +149,8 @@ async function init() {
     import('../ui/ui'),
     import('../audio/music'),
     import('../render/spray'),
-    import('three/addons/postprocessing/EffectComposer.js'),
-    import('three/addons/postprocessing/RenderPass.js'),
-    import('three/addons/postprocessing/UnrealBloomPass.js'),
-    import('three/addons/postprocessing/OutputPass.js'),
+    import('../render/pointscale'),
+    import('../render/finish'),
     import('../sim/survival'),
     import('../render/palette'),
     import('../render/melt'),
@@ -171,7 +171,9 @@ async function init() {
   const MAP_URL = track.url;
   const TRACK_VERSION = track.version ?? 1;
   const TRAINER_MS = track.medals?.bronze; // bronze IS the trainer lap (data/tracks.ts): the rival's unit of pace
-  trackEvent('view_track', trackSlug(MAP_URL));
+  // AN ENDLESS RUN'S EVENTS SAY SO IN THEIR TRACK (net/endlessevents.ts): it is played on the first track's page, and the events policy has no word for its mode.
+  const EVENT_SLUG = new URLSearchParams(location.search).has('endless') ? 'endless' : trackSlug(MAP_URL);
+  trackEvent('view_track', EVENT_SLUG);
 
   // Medal targets. An authored ladder (tracks.ts) wins outright inside
   // computeTargets, so resolve it here and skip the board entirely - fetching a
@@ -190,14 +192,21 @@ async function init() {
   // The trainer is a build asset, so it lands with the map - the first lap never
   // waits on the network to have an opponent.
   cgLoadingStart();
-  const [mapData, trainer] = await Promise.all([loadMap(MAP_URL), loadTrainer(MAP_URL, track.trainerEaseMs)]);
+  loadingAt(0.7); // all the code is here: the road is next
+  // THE ENDLESS ROAD (?endless=road, where the mode is open: data/mode.ts): a generated circuit and the lap down its middle stand in for the map file and its trainer.
+  // `?endless=1`, the first prototype's blades on an ordinary track, stays a dev link.
+  const endlessAsk = ENDLESS_OPEN ? new URLSearchParams(location.search).get('endless') : null;
+  const endlessRoad = endlessAsk === 'road' ? (await import('./endlessroad')).makeEndlessRoad() : null;
+  const [mapData, trainer] = endlessRoad ? [endlessRoad.map, endlessRoad.trainer] : await Promise.all([loadMap(MAP_URL), loadTrainer(MAP_URL, track.trainerEaseMs)]);
 
+  loadingAt(0.9, 1.8); // the road is known: the world is built, and the page is frozen while it is
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x08114C);
   // Fog matches the background so the terrain's square edge fades into the
   // sky instead of ending in a visible hard line.
   scene.fog = new THREE.Fog(0x2A0B4D, 100, 400);
-  const mapSystem = createMapSystem(mapData);
+  if (endlessRoad) scene.fog = new THREE.Fog(0x2A0B4D, 170, endlessRoad.view); // the road's own reach: both sides of its seam are built that far
+  const mapSystem = createMapSystem(mapData, endlessRoad?.built);
   // PROTOTYPE, and null in time trial - which is what keeps time trial from
   // being able to notice this feature exists at all.
   const survival =
@@ -254,10 +263,10 @@ async function init() {
     const pool = entries.find((e) => e.rivals?.length)?.rivals;
     const over = answerOver(entries.map((e, i) => ({ timeMs: e.timeMs, hasPool: !!e.rivals?.length, whole: !!e.race, doomed: doom[i] !== undefined })));
     return entries.map((entry, i) => {
-      // Near-solid, not a hint: these are the cubes you are racing (Paul could not
-      // pick them out of the desert at time trial's 0.45).
+      // SOLID, not a hint: these are the cubes you are racing (Paul could not pick them out of
+      // the desert at time trial's 0.45; 0.85 until 2026-12-17, "actual colored cubes").
       const color = RACE_COLORS[i % RACE_COLORS.length];
-      const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 0.85 }));
+      const g = (ghostPool[i] ??= createGhost(scene, { bodyColor: color, trailColor: color, opacity: 1 }));
       // A race driven whole (your own best) is placed as it is; a lap is built into one.
       const race = entry.race ? placeRaceRecording(entry.race, slots[i], roadFollower(mapSystem.builtTrack), mapData.start) : buildRaceRecording(entry.recording, meltRace!.laps, undefined, slots[i], roadFollower(mapSystem.builtTrack), entry.dealt ?? entry.flying, mapData.start, !!entry.dealt); // dealt laps join at the speed the cube has (sim/racedirector.ts)
       g.show(race.recording);
@@ -266,7 +275,7 @@ async function init() {
       const answer = pool && over[i] !== undefined ? { over: over[i]!, pool, build: (lap: GhostRecording) => buildRaceRecording(entry.recording, meltRace!.laps, undefined, slot, roadFollower(mapSystem.builtTrack), lap, mapData.start, true) } : undefined;
       // `pack`: this ghost's own melt (sim/packmelt.ts). `goneAt`: the step a melted
       // ghost leaves the track, a second after it stops. `base`: the race before the pick, back on a restart.
-      return { entry, ghost: g, race, base: race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1, answer, picked: !answer };
+      return { entry, ghost: g, race, base: race, hint: 0, progress: 0, idx: 0, tracker: createProgress(raceLapMetres), pack: freshRacer(doom[i]), goneAt: -1, answer, picked: !answer, body: freshBody() };
     });
   }
   let seatedEntries = meltRace?.entries ?? [];
@@ -274,7 +283,8 @@ async function init() {
   // Rows of three across the road, one every few seconds of a racing lap, back
   // a moment after they are taken (sim/raceflakes.ts). They replace survival's scatter.
   // Re-laid when the rank's spacing changes (race.ts mutates the rule between races): fewer rows from Ice.
-  const layRaceFlakes = () => (meltRace && raceLapDistance ? layoutRows(mapSystem.builtTrack, raceLapDistance, raceLapMetres, rowFractions(racePaceMs(MAP_URL, TRAINER_MS), meltRace.rule.rowEveryS)) : null);
+  // A stage that does not melt lays NO flakes (an empty layout, not survival's own): nothing to refill, nothing to explain.
+  const layRaceFlakes = () => (meltRace?.noMelt ? [] : meltRace && raceLapDistance ? layoutRows(mapSystem.builtTrack, raceLapDistance, raceLapMetres, rowFractions(racePaceMs(MAP_URL, TRAINER_MS), meltRace.rule.rowEveryS)) : null);
   let raceFlakes = layRaceFlakes();
   let raceRowsEvery = meltRace?.rule.rowEveryS;
   const raceRespawn = createRespawner();
@@ -292,7 +302,7 @@ async function init() {
   applyRaceFlakes();
   // The lap banner's words. 0-based lap in, a displayed one out - through lapReached, the
   // one place a lap becomes a number (CLAUDE.md). The last lap says so instead.
-  const lapBanner = (lap: number, laps: number): string => (lap >= laps - 1 ? 'Last lap!' : `Lap ${lapReached(lap)}/${laps}`);
+  const lapBanner = (lap: number, laps: number): string => (laps === 1 ? 'One lap!' : lap >= laps - 1 ? 'Last lap!' : `Lap ${lapReached(lap)}/${laps}`);
   const raceTagNdc = new THREE.Vector3();
   const raceColorCss = RACE_COLORS.map((c) => `#${c.toString(16).padStart(6, '0')}`);
   const RACE_TAG_RANGE_M = 70; // far enough to name the cube up the road, not just the one beside you
@@ -314,6 +324,7 @@ async function init() {
     }
   };
   let raceStep = 0; // physics steps since the race began - every ghost's playback head
+  let lastKnockStep = -999; // solid ghosts: one knock sound, not a rattle
   let raceMeltScale = 1;
   let raceFinished = false; // crossed the last line or melted out: input no longer starts a lap
   // After the last line the cube drives on by itself (sim/racebot.ts) while the
@@ -348,6 +359,13 @@ async function init() {
   // Both modes: drifting is shared physics, so the bar rides the cube everywhere.
   const boostBar = createBoostBar();
   const survivalHud = survival ? createSurvivalHud(survivalTargets) : null;
+  // ENDLESS, THE PROTOTYPE (core/endlessrun.ts; Paul 2026-12-19): obstacles on this track, ice
+  // as health, close calls. Survival with ?endless=1, dev only; null everywhere else.
+  const endlessLap = survival && trainer && !meltRace && (endlessAsk === 'road' || (import.meta.env.DEV && endlessAsk !== null)) ? buildLapDistance(mapSystem.builtTrack, trainer) : null;
+  const endlessRun = endlessLap ? (await import('./endlessrun')).createEndlessRun(scene, mapSystem.builtTrack, endlessLap, Math.max(...endlessLap), { play: playSound }, endlessRoad ? (await import('./roadloop')).createRoadLoop(mapSystem.builtTrack, endlessRoad.road, mapSystem.reattach, () => roadWrapped()) : null) : null;
+  let roadWrapped = () => {}; // set once the things that remember where the cube was exist
+  if (endlessRoad) document.body.classList.add('endless-road');
+  if (survival) endlessRun?.reset(survival); // the first lap's obstacles stand on the road from the grid
   if (survival) document.body.classList.add('survival-mode');
 
   // Same maps, different world. Applied BEFORE anything is built, because the
@@ -356,13 +374,13 @@ async function init() {
   // run silently becomes a time trial - in the ICE world, so world and rules at
   // least agree. Rare (same-origin build asset), but it is the "connection"
   // variant of the sky-goes-dark reports.
-  const palette = survival ? EMBER : ICE;
+  const palette = endlessRoad ? endlessRoad.palette : survival ? EMBER : ICE;
   applyPalette(palette);
 
   // ?props=0 is the decor A/B door: the same world bare, for screenshots and
   // for proving a perf complaint is or is not the scatter.
   const decor = new URLSearchParams(location.search).get('props') !== '0';
-  const world = createWorld(scene, mapSystem.builtTrack, palette, decor);
+  const world = endlessRoad ? endlessRoad.world(scene, mapSystem.builtTrack, palette) : createWorld(scene, mapSystem.builtTrack, palette, decor);
   // The cube's melting - shape, wetness and drips. Built once the cube exists,
   // below; the handle is declared here so applyMelt can close over it.
   let meltVisual: MeltVisual | null = null;
@@ -454,7 +472,7 @@ async function init() {
       fogRef.color.copy(blend.fog);
       // The distance still closes in as the run heats up - fog is the one
       // pressure the sky sweep keeps from the old melt-driven version.
-      if ('far' in fogRef) fogRef.far = coldFar - heat * (coldFar * 0.45);
+      if ('far' in fogRef) fogRef.far = coldFar - heat * (coldFar * (endlessRoad ? 0 : 0.45)); // the endless road keeps its reach: its seam is built to it
     }
     bgRef?.copy(blend.background);
     world.ambientLight.color.copy(blend.ambient);
@@ -496,12 +514,8 @@ async function init() {
   const topBar = createTopBar({
     onPause: () => togglePause(),
     onSettings: () => settings.open(),
-    onHome: () => {
-      cgGameplayStop();
-      goHome();
-    },
   });
-  const effects = createCubeEffects(scene);
+  const effects = createCubeEffects(scene, { paint: trailPaint(wornNow().trail) }); // the trail worn in the locker (render/trailskins.ts)
   // The boost made visible: contrails shed from the cube's top edges, hanging
   // in the world along the path it drove. Reads PlayerState.boost, writes nothing.
   const contrail = createContrail(scene);
@@ -512,6 +526,7 @@ async function init() {
   // trial, where nothing ever melts.
   let cubeLeft = 1;
   const spray = createSpray(scene);
+  roadWrapped = () => (contrail.reset(), spray.reset(), wrongWay.reset()); // they hold where the cube was, a sequence away now
   const minimap = createMinimap(mapSystem.builtTrack);
   const ghost = createGhost(scene); // blue: the player's own best
   // Pink: the leaderboard rival ranked one place above the player's best.
@@ -576,6 +591,14 @@ async function init() {
   // Needs the cube's geometry to build its morph target, so it cannot be made
   // with the rest of survival's visuals above.
   if (survival) meltVisual = createMeltVisual(scene, player);
+  // THE CUBE IS DRAWN AS THE MENU SHOWS IT (Paul, 2026-12-17): the ink line, and the hat
+  // and everything worn in the locker (data/locker.ts: top, side, tail), in both modes. DEV: ?hat=, ?side=, ?tail=, ?trail=
+  // with an item's id (or none) override the locker, to look at one without owning it.
+  void import('../render/cubeink').then((ink) => ink.wearCube(player, wornNow(), meltVisual ?? undefined));
+  // DEV look test: ?ink=world outlines the rails and the props too (render/worldink.ts).
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('ink') === 'world') {
+    void import('../render/worldink').then((m) => m.inkWorld(scene));
+  }
   scene.add(player);
   scene.add(camera);
 
@@ -602,18 +625,11 @@ async function init() {
 
   // Selective glow: bloom lights up only pixels above `threshold` (the ice
   // rails and bright frost), leaving the matte terrain and road crisp.
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.7, // strength
-    0.5, // radius
-    0.7 // threshold
-  );
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
+  // render/finish.ts draws the world, adds the glow (threshold 0.7, strength 0.7, radius 0.5) and smooths the edges.
+  const finish = createFinish(renderer, scene, camera);
+  if (import.meta.env.DEV) Object.assign((window as unknown as { __viz: object }).__viz, { finish }); // for measuring what each part costs
 
-  // Render scale drops with the quality tier; the canvas keeps its CSS size, so
+  // Render scale goes with the look chosen; the canvas keeps its CSS size, so
   // the browser upscales rather than the layout changing.
   let renderScale = 1;
 
@@ -622,33 +638,55 @@ async function init() {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(renderScale);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    composer.setPixelRatio(renderScale);
-    composer.setSize(window.innerWidth, window.innerHeight);
+    finish.setSize(window.innerWidth * renderScale, window.innerHeight * renderScale, renderScale);
+    pointScale.value = renderScale;
   }
-  window.addEventListener('resize', updateSize);
+  // Resizing a canvas EMPTIES it, so it is done just before a draw and never after one: done after, it is a black frame.
+  let resized = false;
+  window.addEventListener('resize', () => (resized = true));
 
-  // Resolution first: bloom cost scales with it, so shrinking the render buys
-  // most of the frame back while the scene still looks like itself. The last
-  // resort disables the bloom PASS but keeps the composer: the old fallback
-  // rendered raw and the whole sky collapsed to its dark base - a slow machine
-  // (or a throttled background tab) silently swapped the palette, which players
-  // saw as "the sky randomly goes dark". A disabled pass is skipped outright,
-  // so tier 3 costs what raw rendering did but only the glow is lost.
-  const TIER_SCALE = [1, 0.8, 0.65, 0.65];
-  const applyTier = (tier: number) => {
-    renderScale = TIER_SCALE[tier];
-    bloom.enabled = tier < MAX_TIER;
+  // What there is to choose from is core/quality.ts's (LOOKS). The glow goes last and the rest of the chain stays: the old
+  // fallback rendered raw and the whole sky collapsed to its dark base - a slow machine (or a throttled background tab)
+  // silently swapped the palette, which players saw as "the sky randomly goes dark".
+  const applyLook = (i: number) => {
+    const look = LOOKS[i];
+    renderScale = look.scale;
+    finish.glow = look.glow !== false;
+    finish.smooth(look.smooth ? 4 : 0);
     updateSize();
   };
-  const quality = createQualityMonitor((tier) => {
-    applyTier(tier);
+  // CHOSEN ONCE, behind the loading screen, and never touched again until the next page (core/quality.ts says why): a few
+  // draws of the real scene at a look, each waited for (reading a pixel back is what waits), in milliseconds a draw.
+  const chooseQuality = () => {
+    const gl = renderer.getContext(), pixel = new Uint8Array(4);
+    const draw = (times: number) => {
+      const from = performance.now();
+      for (let i = 0; i < times; i++) {
+        finish.render();
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      }
+      return (performance.now() - from) / times;
+    };
+    const cost = (i: number) => {
+      applyLook(i);
+      draw(3); // new targets, shaders
+      return Math.min(draw(3), draw(3));
+    };
+    applyLook(1);
+    for (const from = performance.now(); performance.now() - from < 120; ) draw(1); // a GPU that was asleep while the road was built takes a while to come up to speed
+    const { look, name, changed } = settleQuality(cost);
+    // ?picture=show says what each look costs on this very device, and ?picture=0, 1, 2... forces one: a phone cannot be measured from here.
+    const asked = new URLSearchParams(location.search).get('picture');
+    if (asked !== null) {
+      const note = document.createElement('div');
+      note.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;padding:4px;font:12px/1.3 monospace;text-align:center;color:#fff;background:#000b;pointer-events:none';
+      note.textContent = LOOKS.map((l, i) => `${i}: x${l.scale}${l.smooth ? ' smooth' : ''} ${cost(i).toFixed(1)}ms`).join(' | ') + ` | chosen ${look}, shown ${LOOKS[Number(asked)] && asked !== '' ? asked : look}`;
+      document.body.append(note);
+    }
+    applyLook(asked && LOOKS[Number(asked)] ? Number(asked) : look);
     // Distinct event names keep time_ms free for what it means everywhere else.
-    trackEvent(`quality_tier_${tier}`, trackSlug(MAP_URL));
-  });
-  // Seeded from where this device settled last session (quality.ts). Applied
-  // without the event: the event counts runtime degradations, and starting
-  // where you left off is not one.
-  if (quality.tier() > 0) applyTier(quality.tier());
+    if (changed) trackEvent(name, EVENT_SLUG);
+  };
 
   const timer = new THREE.Timer();
   timer.connect(document);
@@ -696,19 +734,26 @@ async function init() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && raceState === 'idle') stopCountdown();
   });
-  // The keys went elsewhere mid-race (ui/focusgate.ts): pause for them, and resume when they
-  // are back. Only a pause THIS took, never one the player asked for.
-  let pausedForKeys = false;
-  document.addEventListener('keys-lost', () => {
-    if (raceState === 'running' && !raceFinished && !paused && !document.hidden) {
-      pausedForKeys = true;
-      togglePause(false);
-    }
-  });
-  document.addEventListener('keys-back', () => {
-    if (pausedForKeys && paused) togglePause(false);
-    pausedForKeys = false;
-  });
+  // The keys went elsewhere mid-race (ui/focusgate.ts), or a Y8 ad came late, over a run already begun (net/y8ads.ts):
+  // pause for it, and resume when NONE of them holds the game. Only a pause THIS took, never one the player asked for.
+  const holders = new Set<string>();
+  let pausedForThem = false;
+  const hold = (who: string, now: boolean) => {
+    holders.add(who);
+    if (!now || raceFinished || paused || document.hidden) return;
+    pausedForThem = true;
+    togglePause(false);
+  };
+  const letGo = (who: string) => {
+    holders.delete(who);
+    if (holders.size) return;
+    if (pausedForThem && paused) togglePause(false);
+    pausedForThem = false;
+  };
+  document.addEventListener('keys-lost', () => hold('keys', raceState === 'running'));
+  document.addEventListener('keys-back', () => letGo('keys'));
+  document.addEventListener('ad-late', () => hold('ad', true)); // on the start line too: a key would start the run under it
+  document.addEventListener('ad-gone', () => letGo('ad'));
   // Lap the goal callout was last shown for, so lap 1 and lap 2 each get one
   // (warm-up, then the stakes) and later laps get none.
   let hintedLap = -1;
@@ -734,6 +779,7 @@ async function init() {
   let bestMs: number | null = null;
   // Previous step's wall contact, so the hit sound fires once per collision.
   let prevTouchingWall = false;
+  let wallQuietUntil = 0; // endless: when the wall may knock again (below)
   // Fixed-timestep accumulator: render deltas pour in, physics drains in
   // whole PHYSICS_TIMESTEP steps, and the remainder becomes the render
   // interpolation factor - so the sim is identical at any refresh rate.
@@ -741,7 +787,7 @@ async function init() {
   // Latched while a boost whoosh is playing, so it fires ONCE per boost - at the
   // moment the contrail actually starts flowing, not every frame boost is spent.
   // Cleared when boost runs out. See the frame loop.
-  let boostSounded = false;
+  const boostCue = createBoostCue();
 
   // Shared by the pause bar's restart icon and the result screen's button.
   // A function declaration so the top bar (built earlier) can reference it.
@@ -788,6 +834,8 @@ async function init() {
     // always stands: melt runs from the gun, and a run-up is ice thrown away.
     const rolling = !survival && rollingStartPref.get();
     survival?.reset();
+    if (survival) endlessRun?.reset(survival);
+    if (endlessRoad) easeHeat(0, 0); // the endless road's sky is rewritten by the run (render/roadsky.ts): read the first world's again now, not at the first step
     // A new run has earned nothing yet - and the medal it wins is what the end
     // screen celebrates, so a stale one here would replay the last run's cube.
     runMedal = null;
@@ -844,6 +892,7 @@ async function init() {
       r.idx = 0;
       r.pack = freshRacer(r.pack.doomAt); // the same race again: the same cubes are set to go
       r.goneAt = -1;
+      r.body = freshBody();
       r.race = r.base; // and they answer this race's lap 1, not the last one's
       r.picked = !r.answer;
       r.tracker.reset();
@@ -894,10 +943,21 @@ async function init() {
   }
 
   // Restart BUTTONS take a Y8 ad break first (net/y8ads.ts); the R key does not.
-  const ui = createUI(() => void y8Break('next', 'retry').then(restartRace), () => togglePause(false));
+  // In endless only once a few runs have ended, and a second press while a break is being asked for is not a second one.
+  let asking = false;
+  const retryRun = () => {
+    if (!endlessRun || y8Due(MIN_RACES.endless)) {
+      if (asking) return;
+      asking = true;
+      void y8Break('next', 'retry').then(() => ((asking = false), restartRace()));
+    } else restartRace();
+  };
+  const ui = createUI(retryRun, () => togglePause(false), () => (cgGameplayStop(), goHome()));
   // Dev-only handle on the UI, so callout and hint timing can be driven from the
   // console without completing a lap. Tree-shaken out of the published build.
   if (import.meta.env.DEV) (window as unknown as { __ui?: typeof ui }).__ui = ui;
+  // DEV: a faked finish (?finish=, race.ts) plays the REAL finish shot - the bot drives, the camera stands in front - so the end screen is seen as a player gets it.
+  if (import.meta.env.DEV && finishCam) (window as unknown as { __finishShot?: () => void }).__finishShot = () => ((raceFinished = true), (raceState = 'running'), (botDriving = true), finishCam.start(camera, player, playerState.vx, playerState.vz));
   // The pause panel names the map it is about - survival's names differ.
   ui.setPauseTrack(survival ? track.survivalName ?? track.name : track.name);
 
@@ -1162,7 +1222,7 @@ async function init() {
     // so the one race that most needed to say "1/3" never did; it follows it now.
     if (meltRace) {
       ui.flashLapText(lapBanner(0, meltRace.laps));
-      if (!driftHintSeen()) {
+      if (!meltRace.noMelt && !driftHintSeen()) { // kept for the first race that melts
         markDriftHint();
         window.setTimeout(() => raceState === 'running' && !raceFinished && ui.flashLapText('Drifting melts you faster'), 2700);
       }
@@ -1191,6 +1251,8 @@ async function init() {
       // and the flake is the one lesson with a completable goal - so the line
       // stays until the goal completes (dismissChase in the pickup handler).
       // Veterans grab on lap one and dismiss it in seconds.
+      if (endlessRun) return void ui.flashChase('dodge the obstacles', 'own'); // the prototype's goal, said once a run
+      if (meltRace?.noMelt) return void ui.flashChase('finish in the top 3', 'own'); // no melting on this stage: the goal, and nothing about flakes
       if (flakeGrabbed) return;
       ui.stickyChase('grab the snowflakes to refreeze', 'own');
       return;
@@ -1217,7 +1279,7 @@ async function init() {
     // Survival's one line is an instruction, not an introduction: it names the
     // only thing on the road that helps. Blue, because there is no pink cube
     // any more for the pink wording to refer to.
-    if (survival) return { text: 'grab the snowflakes to refreeze', kind: 'own' };
+    if (survival) return { text: endlessRun ? 'dodge the obstacles' : meltRace?.noMelt ? 'finish in the top 3' : 'grab the snowflakes to refreeze', kind: 'own' };
     if (lapIndex === 0) {
       return racingTrainer && trainer
         ? { text: `Warm-up: try to beat ${trainer.name}`, kind: 'rival' }
@@ -1600,6 +1662,9 @@ async function init() {
   }
 
   function togglePause(byPlayer = true) {
+    // An endless run that is over stays over: it was frozen by `paused`, and P (or the pause button) un-froze it, so the
+    // cube drove on behind the end screen (Paul, 2026-12-21). Its end screen has its own two ways out: home and Retry.
+    if (byPlayer && endlessRun && survival?.state.over) return;
     paused = !paused;
     if (paused && byPlayer) {
       // Found it - the key, or the top bar button.
@@ -1612,7 +1677,7 @@ async function init() {
       // the name prompt's own pause would count players who never touched it.
       // Fired on open, not on close, so it counts openings rather than round
       // trips; the session id on the row is what turns those into people.
-      trackEvent('pause_open', trackSlug(MAP_URL));
+      trackEvent('pause_open', EVENT_SLUG);
     }
     // Every pause is a gameplay break now, lap in progress or not: gameplay runs
     // from the moment the track is up, so pausing at the start screen is as much
@@ -1730,6 +1795,7 @@ async function init() {
 
   function animate(timestamp?: number) {
     requestAnimationFrame(animate);
+    if (resized) (resized = false), updateSize();
 
     timer.update(timestamp);
     const delta = Math.min(timer.getDelta(), MAX_FRAME_DELTA);
@@ -1766,7 +1832,7 @@ async function init() {
       if (input) {
         drove = true;
         showBeat(null);
-        trackEvent('race_start', trackSlug(MAP_URL));
+        trackEvent('race_start', EVENT_SLUG);
       }
     }
     if (raceState === 'running' && !raceFinished && !accelerated) {
@@ -1813,7 +1879,7 @@ async function init() {
         showGhosts();
         // race_start keeps meaning "they drove": in a race it waits for the first
         // input after GO (above), and race_go is the lights going out.
-        if (!meltRace || drove) trackEvent('race_start', trackSlug(MAP_URL));
+        if (!meltRace || drove) trackEvent('race_start', EVENT_SLUG);
         if (meltRace) trackEvent('race_go', trackSlug(MAP_URL));
         // ONE THING AT A TIME (Paul, 2026-09-30: "everything at once"): in a race GO
         // is "Slide!" alone, and the lap, the lessons and the goal follow it.
@@ -1840,8 +1906,9 @@ async function init() {
 
       // Physics only runs during a lap - while idle the cube stays exactly
       // where settleCube put it, so slopes can't pull it before the start.
-      if (raceState === 'running') {
-        accumulator += delta;
+      if (raceState === 'running' && !endlessRun?.holding()) {
+        accumulator += delta * (endlessRun?.time() ?? 1); // endless: time slows over the top of a jump
+
         while (accumulator >= PHYSICS_TIMESTEP) {
           accumulator -= PHYSICS_TIMESTEP;
           stepPlayer(playerState, mapSystem, botDriving && raceBot ? raceBot.drive(playerState) : moveInput, PHYSICS_TIMESTEP);
@@ -1857,7 +1924,11 @@ async function init() {
             raceStep++;
             raceRecorder.capture(playerState);
             if (selfFinishStep >= 0 && raceStep >= selfFinishStep + 240) deliverRun(); // two seconds past the line: the cool-down is in
-            for (const r of raceGhosts) if (!r.pack.out) r.idx = Math.min(raceStep, r.race.recording.frames.length - 1);
+            for (const r of raceGhosts) {
+              if (!r.pack.out) r.idx = Math.min(Math.floor(raceStep - r.body.delay), r.race.recording.frames.length - 1);
+              r.body.lat *= 0.97; // the race is over: a pushed ghost drifts back to its line, nothing more is stepped
+              r.body.lon *= 0.97;
+            }
             if (survival && !survival.state.over) {
               survival.step(playerState, PHYSICS_TIMESTEP, 0);
               raceRespawn.step(survival.state.flakes, survival.state.elapsedMs / 1000);
@@ -1887,7 +1958,7 @@ async function init() {
                 // (sim/rival.ts): the candidate that brings it home a hair behind the race the
                 // player's first lap predicts, its own lap 1 counted. Taken half a second before the line (rivalStep): up to there every
                 // variant is the same frame, from there each bends toward its own lap 2.
-                if (!r.picked && r.answer && raceStep >= r.race.rivalStep) {
+                if (!r.picked && r.answer && raceStep - r.body.delay >= r.race.rivalStep) {
                   r.picked = true;
                   const lap1 = survival.state.lap >= 1 ? playerLap1Ms : null;
                   const target = rivalLapTargetMs(projectLap1(survival.state.elapsedMs, survival.state.metres / Math.max(1, raceLapMetres), lap1), (r.race.secondLap / 120) * 1000, meltRace.laps, TRAINER_MS, r.answer.over); // its lap 1 on the race clock: launch and grid hold included, not the board's rolling time
@@ -1901,7 +1972,18 @@ async function init() {
                 }
                 // Past the line it drives a cool-down lap (sim/racelap.ts), then is gone.
                 const frames = r.race.recording.frames;
-                r.idx = Math.min(raceStep, frames.length - 1);
+                // SOLID (dev, ?solid=1; sim/solidpack.ts): a ghost you can hit runs `delay` steps late
+                // from then on, so its head is no longer the race's. Off, delay is 0 and this is raceStep.
+                const head = raceStep - r.body.delay;
+                r.idx = Math.min(Math.floor(head), frames.length - 1);
+                if (meltRace.solid && head < frames.length - 1) {
+                  const plan = planAt(frames, head);
+                  const knock = stepSolid(playerState, r.body, plan, roomFor(plan, mapSystem.builtTrack.samples[r.hint]), PHYSICS_TIMESTEP, meltRace.solid === 'dodge');
+                  if (knock > 2 && (raceStep - lastKnockStep > 30 || raceStep < lastKnockStep)) {
+                    lastKnockStep = raceStep;
+                    playSound('wall');
+                  }
+                }
                 const f = frames[r.idx];
                 r.hint = followTrackIndex(mapSystem.builtTrack, f.x, f.z, r.hint);
                 r.progress = r.tracker.update(raceLapDistance[r.hint] ?? 0);
@@ -1919,7 +2001,7 @@ async function init() {
                     x: f.x,
                     z: f.z,
                     progress: r.progress,
-                    finished: raceStep >= r.race.finishStep,
+                    finished: raceStep - r.body.delay >= r.race.finishStep,
                     frac: Math.min(1, r.idx / Math.max(1, r.race.finishStep)), // of its RACE, not of the recording
                   };
                 }),
@@ -1943,7 +2025,7 @@ async function init() {
                 raceGhosts.map((r) => ({
                   name: r.entry.name,
                   progress: r.pack.out ? r.pack.outProgress : r.progress,
-                  finishedMs: !r.pack.out && raceStep >= r.race.finishStep ? r.race.finishMs : null,
+                  finishedMs: !r.pack.out && raceStep - r.body.delay >= r.race.finishStep ? r.race.finishMs + (r.body.delay / 120) * 1000 : null,
                   melted: r.pack.out,
                 })),
                 { lap: survival.state.lap, laps: meltRace.laps, elapsedMs: survival.state.elapsedMs, progress: survival.state.metres }
@@ -1951,7 +2033,9 @@ async function init() {
             }
             // Sliding melts you faster (sim/meltrace.ts): the same scale the
             // position rule sets, times what the player is doing with the corner.
-            survival.step(playerState, PHYSICS_TIMESTEP, meltScaleNow(raceMeltScale, meltRace !== null && isDrifting(playerState), meltRace?.rule.rate ?? 1));
+            // (The endless prototype has no melt clock: its ice is chipped, not timed.)
+            survival.step(playerState, PHYSICS_TIMESTEP, endlessRun ? 0 : meltScaleNow(raceMeltScale, meltRace !== null && isDrifting(playerState), meltRace?.rule.rate ?? 1));
+            endlessRun?.step(playerState, survival, PHYSICS_TIMESTEP);
 
             // THE FINISH: the last line, or the melt. Either ends the race here
             // and nothing of survival's own ending runs (the guard below) - a
@@ -1971,7 +2055,7 @@ async function init() {
                   raceGhosts.map((r) => ({
                     name: r.entry.name,
                     timeMs: r.entry.timeMs,
-                    totalMs: r.race.finishMs,
+                    totalMs: r.race.finishMs + (r.body.delay / 120) * 1000, // what it has lost to the player so far (solid ghosts)
                     dnf: r.pack.out,
                     progress: r.pack.out ? r.pack.outProgress : r.progress,
                   })),
@@ -2008,7 +2092,7 @@ async function init() {
             // tier, and so would the end screen behind it.
             // Survival's own medals and their analytics are survival's: a race
             // counts laps through the same state but earns neither.
-            if (!meltRace && survival.state.lap > lapBefore) {
+            if (!meltRace && !endlessRun && survival.state.lap > lapBefore) {
               const won = unshownLapMedal(survival.state.lap);
               if (won) {
                 markMedalShown(won);
@@ -2027,7 +2111,7 @@ async function init() {
             // THE GATE, not the medal, and in both modes. A medal is always won ON
             // a crossing, so playing one sound for each fired the same file twice
             // in the same frame - which is not emphasis, it is a flam.
-            if (survival.state.lap > lapBefore) playSound('gate');
+            if (survival.state.lap > lapBefore && !endlessRoad) playSound('gate'); // the endless road has no line: its seam is not an event
             survivalHud?.update(survival.state);
             // The lap, in the callout column - see ui.setSurvivalLap. Driven from here
             // rather than from inside the HUD because the column is ui.ts's, and this
@@ -2037,16 +2121,18 @@ async function init() {
             // is ever stated - it was pure discovery before. Every crossing,
             // not just the first: every crossing IS a refreeze, and the banner
             // fades in 2.2s either way.
-            ui.setSurvivalLap(
+            if (!endlessRoad) ui.setSurvivalLap(
               survival.state.lap === 0
                 ? 'Lap 1'
-                : `Refrozen! Lap ${lapReached(survival.state.lap)}`
+                : endlessRun
+                  ? `Lap ${lapReached(survival.state.lap)}`
+                  : `Refrozen! Lap ${lapReached(survival.state.lap)}`
             );
             // The sky is the ladder, told in colour: the sun sets a little more
             // every lap, driven by the same number the melt rate comes from -
             // eased, so the crossing turns the light instead of switching it.
             easeHeat(survival.state.heat, PHYSICS_TIMESTEP);
-            applyMelt(survival.state.melt);
+            applyMelt(endlessRun ? 0 : survival.state.melt); // endless: a chipped cube is a smaller cube, not a slumped one
             if (survival.takeCollected()) {
               // A snowflake is a full refill - the same refreeze the line gives -
               // so it earns the freeze whoosh too, over its select tick.
@@ -2056,7 +2142,12 @@ async function init() {
               flakeGrabbed = true;
               ui.dismissChase();
             }
-            if (survival.state.over && !meltRace) {
+            if (survival.state.over && endlessRun) {
+              // The prototype's own ending: nothing saved, nothing sent, no medal.
+              freezeForWin();
+              survivalHud?.endRun();
+              endlessRun.end(survival, retryRun);
+            } else if (survival.state.over && !meltRace) {
               freezeForWin();
               survivalHud?.endRun();
               const metres = Math.round(survival.state.metres);
@@ -2207,7 +2298,10 @@ async function init() {
 
           // Wall hit sound fires once, on the frame contact begins; rubbing
           // along the wall keeps touchingWall true, so it won't repeat.
-          if (playerState.touchingWall && !prevTouchingWall) {
+          // ENDLESS: a cube sliding flush along a wall touches it every other step (its walls turn the cube, they do not hold
+          // it: sim/glide.ts), and each touch was a new knock and a new buzz: twenty a second, measured, for a newcomer who
+          // holds accelerate into a bend. There, no knock within 0.4s of the last contact.
+          if (playerState.touchingWall && !prevTouchingWall && (!endlessRun || performance.now() > wallQuietUntil)) {
             playSound('wall');
             // Same edge, so it cannot buzz while grinding. Phones are 44% of
             // players and most of them play muted, which left a wall hit with no
@@ -2216,6 +2310,7 @@ async function init() {
             navigator.vibrate?.(8);
           }
           prevTouchingWall = playerState.touchingWall;
+          if (playerState.touchingWall) wallQuietUntil = performance.now() + 400;
 
           // Timer advances with physics steps, not render frames, so a
           // recorded time means the same thing on every machine.
@@ -2299,10 +2394,7 @@ async function init() {
               if (after && (before === null || MEDAL_ORDER.indexOf(after) > MEDAL_ORDER.indexOf(before)))
                 newMedal = after;
             }
-            // The next rung and the gap to it, on the banner with the delta: the
-            // one thing a lap result did not say was what to do with the next lap.
-            const bestAfter = isNewBest ? lapMs : prevBest!;
-            ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest, newMedal, medalTargets ? goalLine(bestAfter, medalTargets) : null);
+            ui.flashLapDelta(prevBest === null ? null : lapMs - prevBest, newMedal, lapMs);
             // The board comes back for as long as the lap was worth. The dwell IS
             // the time difference, per the design - a big swing earns a longer
             // look at where it put you - but clamped at both ends, because the
@@ -2454,7 +2546,7 @@ async function init() {
         // run-up reads zero: the clock starts at the line.
         if (!survival) ui.setTime(rollingPending ? 0 : elapsedMs);
       }
-      ui.setSpeed(Math.hypot(playerState.vx, playerState.vz));
+      ui.setSpeed(Math.hypot(playerState.vx, playerState.vz), endlessRun?.top);
     }
 
     const againstRoad = raceState === 'running' && !raceFinished && wrongWayNow;
@@ -2464,6 +2556,7 @@ async function init() {
     }
     const alpha = accumulator / PHYSICS_TIMESTEP;
     syncPlayerObject(player, playerState, mapSystem, alpha, delta);
+    endlessRun?.frame(player, paused && !survival?.state.over ? 0 : delta); // the last hit's pieces still fall behind the card
     // Pause freezes puddle aging/dropping (delta 0) but keeps the shadow glued.
     effects.update(player, playerState, mapSystem, paused ? 0 : delta);
     sfx.update(playerState);
@@ -2476,12 +2569,8 @@ async function init() {
     // faded at the cut - boost.mp3 is 2.7s and the surge is under one. Both
     // modes: it was survival-only from before the boost bar reached time trial,
     // which left trial's boost a silent surge (Paul).
-    const boostFlowing = playerState.boost > 0 && !playerState.isSliding;
-    if (boostFlowing && !boostSounded) {
-      playSoundFor('boost', (playerState.boost + BOOST_SOUND_TAIL_S) * 1000, BOOST_SOUND_FADE_S);
-      boostSounded = true;
-    }
-    if (playerState.boost <= 0) boostSounded = false;
+    // A drift chained onto a boost still running whooshes too: audio/boostcue.ts says when.
+    if (boostCue(playerState)) playSoundFor('boost', (playerState.boost + BOOST_SOUND_TAIL_S) * 1000, BOOST_SOUND_FADE_S);
     ghost.sync(mapSystem, lapStep, alpha, delta);
     // Each opponent at the size its own melt says (sim/packmelt.ts): the pack has
     // always melted, but full-size cubes that vanished read as only you melting (Paul).
@@ -2490,7 +2579,10 @@ async function init() {
       // Off the end of its recording, sync() hides the cube: the cool-down is over,
       // and a cube parked on the line is what this replaced. A melted one stays
       // where it stopped (r.idx) until goneAt takes it.
-      r.ghost.sync(mapSystem, r.pack.out ? r.idx : Math.min(raceStep, r.race.recording.frames.length), alpha, delta);
+      const frames = r.race.recording.frames;
+      const head = Math.max(0, raceStep - r.body.delay);
+      const off = r.body.lat || r.body.lon ? bodyAt({ ...planAt(frames, head), x: 0, z: 0 }, r.body) : null; // pushed off its recording (solid ghosts)
+      r.ghost.sync(mapSystem, r.pack.out ? r.idx : Math.min(head, frames.length), alpha * (1 - r.body.slow), delta, off?.x, off?.z);
     }
     // Name tags over the pack, for the cubes near enough to matter.
     if (meltRace?.onTags) {
@@ -2515,7 +2607,7 @@ async function init() {
     // the lap event is the line going green and the cube snapping back to full - the
     // refreeze, which gets freeze.mp3 sized to the regrow (the gate above is the lap
     // confirmation, a different beat).
-    if (survival && survival.takeLapped()) {
+    if (survival && survival.takeLapped() && !endlessRoad) {
       world.flashStartLine(true);
       playSoundFor('freeze', FREEZE_SOUND_MS, FREEZE_SOUND_FADE_S);
     }
@@ -2546,7 +2638,7 @@ async function init() {
     // The melt is constant now, so the drips are too - they stop only in the
     // moment after a refill, which the rate gate inside handles on its own.
     meltVisual?.update(
-      survival ? survival.state.melt : 0,
+      survival && !endlessRun ? survival.state.melt : 0,
       player.position.x,
       player.position.y - PLAYER_SIZE / 2,
       player.position.z,
@@ -2587,8 +2679,9 @@ async function init() {
     updateGhostTag('rival', rivalGhost, shownRivalName);
     // Same projection rule as the tags: after updateMatrixWorld, or it swims.
     updateBoostBar();
-    composer.render();
-    quality.sample(delta);
+    endlessRun?.pose(player, camera);
+    finish.render();
+    endlessRun?.unpose(camera);
   }
 
   // Glue the drift-boost bar to the cube: project its centre to the screen and
@@ -2660,7 +2753,7 @@ async function init() {
   cgLoadingStop();
   // The same moment CrazyGames is told loading ended, recorded on our side too -
   // theirs is a dashboard average, this one splits by device and by track.
-  trackEvent('ready', trackSlug(MAP_URL));
+  trackEvent('ready', EVENT_SLUG);
   // Gameplay starts HERE, at the parked cube, not at the first input that drops
   // the lights: the track is built, the controls are live, and from CrazyGames'
   // side the player is in the game. Their loader takes the first gameplayStart as
@@ -2671,13 +2764,13 @@ async function init() {
 
   requestAnimationFrame(() => {
     updateSize();
-    animate();
+    animate(); // places everything, and draws it
+    chooseQuality();
+    finish.render(); // the choice left an empty canvas
     // The scene has painted its first frame - drop the loading overlay.
     hideLoading();
   });
 }
-
-// Fades out and removes the boot loading overlay (index.html #loading).
 
 // Guarded: an unhandled throw anywhere on the boot path (a map fetch against a
 // stale deploy, a machine without WebGL) used to leave the spinner up forever

@@ -14,8 +14,8 @@
 //   them" (Paul): the players who get here are the ones who want something at stake.
 // A RANK, ONCE REACHED, IS NEVER LOST in either zone: icicles stop at its line.
 //
-// MAPS OPEN ON RACES FINISHED (sim/racetracks.ts), not on ranks: most players never
-// reach the top ones. `peak` is still kept - the highest icicle count ever reached.
+// MAPS OPEN ON RANKS (sim/racetracks.ts, Paul 2026-12-04): Frost two, Ice two more,
+// Glacier the last. `peak` is still kept - the highest icicle count ever reached.
 //
 // MEDALS PER TRACK, time trial's theme in race terms (Paul): finish 3rd for
 // bronze, 2nd for silver, 1st for gold. Each track keeps its best.
@@ -36,7 +36,7 @@ export const medalForFinish = (position: number, dnf: boolean): RaceMedal | null
   dnf ? null : (RACE_MEDALS.find((x) => x.place === position)?.tier ?? null);
 
 /** `peak`: the highest rating ever reached - what unlocks read. `medals`: each track's best. `tier`: the rank held (heldRank). */
-export type Ladder = { rating: number; medals: Record<string, RaceMedal>; races: number; peak?: number; tier?: number; /** Misses in a row against the pack in front of them, and how much slower the next is drawn for it (racepace.ts). */ fails?: number; ease?: number; /** Per track url (sim/racestats.ts). */ tracks?: Record<string, TrackStats>; /** Icicles a veteran was placed at (racepace.ts seededLadder). */ seed?: number; /** Races driven to the line. */ finished?: number; /** Tracks open under the old races-finished rule, kept (racetracks.ts). */ opened?: number };
+export type Ladder = { rating: number; medals: Record<string, RaceMedal>; races: number; peak?: number; tier?: number; /** Misses in a row against the pack in front of them, and how much slower the next is drawn for it (racepace.ts). */ fails?: number; ease?: number; /** Per track url (sim/racestats.ts). */ tracks?: Record<string, TrackStats>; /** Icicles a veteran was placed at (racepace.ts seededLadder). */ seed?: number; /** Races driven to the line. */ finished?: number; /** Tracks an older unlock rule had opened, kept (racetracks.ts legacyKept). */ kept?: number };
 
 export const START_RATING = 0.2; // the icicles everyone starts with; the first pack is racepace.ts START_PACE
 // ICICLES BY FINISH, as a curve over the field rather than a straight line
@@ -60,10 +60,11 @@ export const CEILING = 2;
 //
 // THE NUMBERS ARE PAUL'S (2026-09-18), every one. `pays`: icicles for 1st .. 6th.
 // `melt`: melting out, worse than last at every rank. The rank is the one the
-// race STARTED in: what a race is worth is known on the grid.
+// race STARTED in. A WIN IS 100 IN SNOWFLAKE AND FROST (were 80, 70; Paul 2026-12-04:
+// "win first race -> go to frost ... win next 2 races -> enough for Ice").
 export const TIERS = [
-  { name: 'Snowflake', from: 0, pays: [80, 50, 25, 15, 0, -5], melt: -15 },
-  { name: 'Frost', from: 0.3, pays: [70, 40, 20, 5, -5, -10], melt: -30 },
+  { name: 'Snowflake', from: 0, pays: [100, 50, 25, 15, 0, -5], melt: -15 },
+  { name: 'Frost', from: 0.3, pays: [100, 40, 20, 5, -5, -10], melt: -30 },
   { name: 'Ice', from: 0.5, pays: [60, 35, 15, 0, -10, -20], melt: -50 },
   { name: 'Glacier', from: 0.7, pays: [50, 30, 10, -5, -20, -35], melt: -70 },
   { name: 'Blizzard', from: 0.85, pays: [40, 25, 5, -10, -35, -55], melt: -100 },
@@ -147,8 +148,8 @@ export type Outcome = {
   /** Climb only: below the podium - the SAME pack is raced again, unless `eased`, when a slower one is drawn. */
   retry: boolean;
   eased: boolean;
-  /** The map this race opened, by url, or null. */
-  unlocked: string | null;
+  /** The maps this race opened, by url: a new rank can open two. */
+  unlocked: string[];
 };
 
 export function applyRace(
@@ -178,9 +179,8 @@ export function applyRace(
   const medal = medalRank(won) > medalRank(ladder.medals[trackUrl]) ? won : null;
   const medals = medal ? { ...ladder.medals, [trackUrl]: medal } : ladder.medals;
   const b = heldRank(to, a);
-  const next: Ladder = { rating: to, medals, races: ladder.races + 1, peak: Math.max(peakOf(ladder), to), tier: b, fails, ease, seed: ladder.seed, finished: finishedOf(ladder) + (r.dnf ? 0 : 1), opened: ladder.opened,
+  const next: Ladder = { rating: to, medals, races: ladder.races + 1, peak: Math.max(peakOf(ladder), to), tier: b, fails, ease, seed: ladder.seed, finished: finishedOf(ladder) + (r.dnf ? 0 : 1), kept: ladder.kept,
     tracks: { ...ladder.tracks, [trackUrl]: statsAfter(ladder.tracks?.[trackUrl], r, points(to) - points(from)) } };
-  const opened = order.findIndex((_, i) => !mapOpen(i, ladder, order) && mapOpen(i, next, order));
   return {
     ladder: next,
     from,
@@ -194,6 +194,6 @@ export function applyRace(
     climb,
     retry,
     eased,
-    unlocked: opened >= 0 ? order[opened] : null,
+    unlocked: order.filter((_, i) => !mapOpen(i, a, ladder.kept) && mapOpen(i, b, ladder.kept)),
   };
 }

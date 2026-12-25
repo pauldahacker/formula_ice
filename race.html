@@ -10,12 +10,6 @@
          without it most CrazyGames play ran with no SDK. Stripped for itch and Y8. -->
     <script defer src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
     <style>
-      #loading { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
-        background: radial-gradient(120% 120% at 50% 0%, #4a1a0a 0%, #160806 70%); transition: opacity 0.4s ease; }
-      #loading.hidden { opacity: 0; pointer-events: none; }
-      #loading .spinner { width: 52px; height: 52px; border: 5px solid rgba(255, 200, 150, 0.18); border-top-color: #ffb347;
-        border-radius: 50%; animation: loading-spin 0.9s linear infinite; }
-      @keyframes loading-spin { to { transform: rotate(360deg); } }
 
       /* --- What the race replaces ------------------------------------------------
          A race is not a distance and has its own lap readout and running order, so
@@ -50,7 +44,7 @@
         background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(159, 227, 255, 0.55); color: #fff; pointer-events: none;
         font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace; font-size: clamp(16px, 2.6vw, 24px); letter-spacing: 0.05em;
         text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7); }
-      #race-intro[hidden], body:not(.pre-race) #race-intro, body.is-paused #race-intro, body.photo-mode #race-intro { display: none; }
+      #race-intro[hidden], body:not(.pre-race) #race-intro, body.race-over #race-intro, body.is-paused #race-intro, body.photo-mode #race-intro { display: none; }
       /* THE START LIGHTS. 2026-09-21 they came on red and WAITED for the player's first
          input: a real 3-2-1 had been refused because the pack leaves on the exact frame of
          GO and a human's reaction would hand it a head start. 2026-09-30 (Paul) the count
@@ -90,6 +84,57 @@
         #race-find:not(.finding) .touch { display: inline; }
       }
       /* The lobby is the track, not the race: none of the race's HUD, no cube of yours. */
+      /* The stage banner is two lines: the stage, then the one thing to know (ui/stagetext.ts). */
+      #race-intro { text-align: center; line-height: 1.5; white-space: normal; width: max-content; max-width: calc(100vw - 170px); } /* clear of the pause button */
+      body.stage-race.race-lobby .controls-hint { top: max(13%, 132px); } /* under the two-line banner */
+      body.stage-race #race-lights { top: 124px; } /* and the start lights, which the banner shares the grid with */
+      #race-intro b { display: inline-block; font-size: 0.8em; letter-spacing: 0.08em; opacity: 0.8; }
+      /* Narrow (a phone upright): the banner goes under the pause button, the controls under it. (border-box: 94vw of
+         words and 46px of box was 347px on a 320px phone, with the longest goal.) */
+      @media (max-width: 700px) { #race-intro { top: 76px; max-width: 94vw; box-sizing: border-box; } body.race-lobby .controls-hint { top: 132px; } /* the ranked page's one line ends at y121 */ body.stage-race.race-lobby .controls-hint { top: 190px; } body.stage-race #race-lights { top: 176px; } }
+      /* Short (a phone on its side, a small embed): one line, the goal alone, and the controls where they were. */
+      @media (max-height: 520px) { #race-intro :is(b, br) { display: none; } body.stage-race.race-lobby .controls-hint { top: max(13%, 88px); } body.stage-race #race-lights { top: 78px; } }
+      /* THE GOAL IS ONE LINE WHEREVER THE CONTROLS STAND UNDER IT, by its size and not by luck: the longest ("New: your
+         cube MELTS. Grab snowflakes to refreeze!") is 30 times its font size wide, plus 46px of box, and has the window
+         less the pause button on both sides (152px). At 2.6vw it wrapped under ~940px wide, onto the controls. */
+      body.stage-race { --intro-f: clamp(11px, calc((100vw - 198px) / 30), 24px); }
+      @media (min-width: 701px) { body.stage-race #race-intro { white-space: nowrap; max-width: none; font-size: var(--intro-f); } }
+      /* A SHORT LOBBY FITS BY SUMS (screencheck, 2026-12-21: "Press any key to find a race" was cut at 896x414 and wholly
+         below every shorter window, and under 700px wide the banner at y76 stood on the controls at y88). The banner on
+         one line beside the pause button (22px + 20px of box + 1.5 font sizes), 8px, the controls (120px + three key rows
+         of --key + 16px), the line under them (47px), 6px: a key is what the height leaves, down to 20px. */
+      @media (max-height: 520px) {
+        #race-intro { top: 22px; max-width: calc(100vw - 152px); } /* the ranked page's line too: it is short enough at any width */
+        body.stage-race #race-intro { white-space: nowrap; max-width: none; font-size: var(--intro-f); }
+        #race-find { top: calc(100% + 8px); padding: 8px 22px; }
+        body.race-lobby .controls-hint { top: 88px; --key: clamp(20px, calc((100vh - 263px) / 3), 38px); }
+        body.stage-race.race-lobby .controls-hint { top: calc(50px + 1.5 * var(--intro-f)); --key: clamp(20px, calc((100vh - 225px - 1.5 * var(--intro-f)) / 3), 38px); }
+      }
+      /* TOUCH: the controls box is the whole screen there (style.css), so "under it" was under the screen, at every
+         size: "Tap to find a race" had never been seen on a phone (screencheck, 2026-12-21). The middle of the lobby,
+         and on a phone on its side the middle of what the joystick and its label leave (192px). */
+      @media (pointer: coarse) {
+        body.race-lobby .controls-hint, body.stage-race.race-lobby .controls-hint { top: 0; }
+        #race-find { top: 50%; transform: translate(-50%, -50%); font-size: min(clamp(14px, 2.4vh, 22px), 4.6vw); } /* 4.6vw: at 22px it was 398px of a 414px phone */
+      }
+      @media (pointer: coarse) and (orientation: landscape) { #race-find { left: calc(50% + 96px); } }
+      /* A stage that does not melt (sim/stages.ts): no ice bar. */
+      body.no-melt .sv { display: none !important; }
+      /* The stage road's panel on the end card (dev/racestage.ts). */
+      .st-result { text-align: center; padding: 10px 14px; }
+      .st-title { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.7; }
+      .st-medals { display: flex; justify-content: center; gap: 14px; margin: 10px 0 8px; }
+      .st-slot { display: flex; flex-direction: column; align-items: center; gap: 2px; opacity: 0.75; }
+      .st-slot.won { opacity: 1; }
+      .st-slot .medal { width: 40px; height: 40px; }
+      .st-slot.new .medal { animation: st-pop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+      .st-what { font-size: 11px; opacity: 0.8; }
+      .st-word { font-size: 15px; font-weight: 700; margin: 4px 0 8px; }
+      .st-cash { font-size: 14px; }
+      .st-plus { font-size: 26px; font-weight: 800; color: #6cff9e; } /* a gain is green (Paul 2026-12-18), the receipt's green; it was gold, then ice */
+      .st-why { display: block; font-size: 11px; opacity: 0.65; }
+      .st-total { font-size: 12px; opacity: 0.75; margin-top: 4px; }
+      @keyframes st-pop { from { transform: scale(0.2); } }
       body.race-lobby :is(#race-side, #race-pos, #race-lights, #race-tags, .sv, .boost-bar, .minimap, .leaderboard, .speed) { display: none !important; }
       /* The grid is the race: the controls were the lobby's. (The drift lesson that
          reuses the box comes after the start, when .pre-race is gone.) */
@@ -128,7 +173,14 @@
          were read late or not at all. A third of the way down - above the cube, which
          the chase camera holds lower than centre. Absolute within .callouts (its
          transform makes it the containing block, so `fixed` would not be the screen). */
-      body.race-page .callouts .lap-banner { position: absolute; top: calc(32vh - 126px); left: 50%; transform: translateX(-50%);
+      /* STUCK there, not pinned there (screencheck, 2026-12-21): pinned, it was out of the column, and under ~620px tall
+         a third of the height is where the snowflake line already is. "Drifting melts you faster" was printed on it at
+         568x320, and across the running order's lap line at 667x375. It is the column's LAST row now and sticks at
+         a third of the height or 164px (the running order ends at 157 under 561px tall, 176 above, where a third is
+         180), whichever is lower: so never higher than under the line above it. The column is given the height to
+         let it travel. */
+      body.race-page .callouts { min-height: 60vh; }
+      body.race-page .callouts .lap-banner { order: 1; position: sticky; top: max(32vh, 164px);
         white-space: nowrap; font-size: clamp(22px, 3.4vw, 40px); padding: 10px 30px; }
 
       /* --- Running order, top right, with the lap as its footer ----------------- */
@@ -145,7 +197,47 @@
         #race-pos .rb-slash { font-size: 42px; }
         #race-pos .rb-total { font-size: 30px; }
         body.race-page .callouts { top: 96px; }
-        body.race-page .callouts .lap-banner { top: calc(32vh - 96px); }
+      }
+      /* A phone on its side: the dial is beside the pause button there too (style.css, x80-176), and the badge was
+         printed on it. The badge goes after the dial. */
+      @media (pointer: coarse) and (orientation: landscape) and (max-width: 760px) { #race-pos { left: 184px; } }
+      /* A narrow MOUSE window: the snowflake line is centred and the running order is 196px of the right edge, so on one
+         line it ran 14px under the order at 600px wide. As wide as what the order leaves (twice the half that is left of
+         it), in smaller type so that is two lines at 568px. */
+      @media (pointer: fine) and (max-width: 760px) {
+        body.race-page .callouts { max-width: max(160px, calc(100vw - 392px)); }
+        body.race-page .chase-hint { font-size: 14px; padding: 6px 12px; }
+      }
+      /* Wider, the order is 256px of the edge, and style.css's floor of 320px put the line's plate 36px under it at 761px
+         wide (its words were clear, so no check saw it). The same sum, floored lower. */
+      @media (pointer: fine) and (min-width: 761px) { body.race-page .callouts { max-width: min(640px, max(200px, calc(100vw - 528px))); } }
+      /* ...and at 568x320 the banner's corner was on the map's (the map is 110px from x10 there): less padding. */
+      @media (pointer: fine) and (max-width: 640px) { body.race-page .callouts .lap-banner { padding-inline: 12px; } }
+      /* A PHONE UPRIGHT: the map is the top right corner down to y144 and the line was under it at 320px wide, so the
+         column starts below the map. And the banner's longest line is 350px at 22px, wider than the phone and across
+         the ice bar (x16-68): it wraps there, in the 76px either side leaves. */
+      @media (pointer: coarse) and (orientation: portrait) and (max-width: 500px) {
+        body.race-page .callouts { top: calc(min(194px, 50vw) + 6px); } /* and below the dial, which ends at half the width */
+        body.race-page .callouts .lap-banner { white-space: normal; text-wrap: balance; text-align: center; box-sizing: border-box;
+          max-width: calc(100vw - 152px); font-size: 18px; padding: 8px 12px; }
+      }
+      /* A phone on its side, 320px tall: the joystick's label and this column share the one band there is (y96-148).
+         The line keeps to the middle 146px (126 and its padding), clear of the label, which ends at x208 of 568. */
+      @media (pointer: coarse) and (orientation: landscape) and (max-height: 340px) {
+        body.race-page .chase-hint { max-width: 126px; }
+        /* ...and under that line the banner is level with the joystick's ring (x36-160, from y164): on one line its
+           350px reached x109. Two lines of 18px are 236px at most, from x166. */
+        body.race-page .callouts .lap-banner { white-space: normal; text-wrap: balance; text-align: center; box-sizing: border-box;
+          max-width: 236px; font-size: 18px; padding: 6px 14px; }
+      }
+      /* Touch has no running order beside the banner (it is the lap line alone, to y41): a third of the height, no floor. */
+      @media (pointer: coarse) { body.race-page .callouts .lap-banner { top: 32vh; } }
+      /* A small phone upright: the badge beside the pause button reached 198px and the lap label began at 130 (measured
+         at 320 and 360 wide). A smaller badge, and the lap and clock at the right end of their line. */
+      @media (max-width: 400px) {
+        #race-pos .rb-rank { font-size: 38px; }
+        #race-pos .rb-slash { font-size: 32px; }
+        #race-pos .rb-total { font-size: 23px; }
       }
       #race-result .card { transform-origin: center; }
       #race-standings .tov-row { transition: none; }
@@ -161,6 +253,14 @@
         color: rgba(255, 255, 255, 0.82); text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
       #race-lapline .lap { font-size: 16px; letter-spacing: 0.08em; }
       #race-lapline .clock { font-size: 12px; opacity: 0.6; }
+      /* The other half of the small phone's rule above (max-width: 400px), HERE because it has to come after the three
+         rules it changes: written up there it lost to them on order and did nothing, and "#6 / 6" (to x170 at 320px
+         wide) stood on a lap label that began at x130 (screencheck, 2026-12-21). Now the label begins at x186. */
+      @media (max-width: 400px) {
+        #race-lapline { justify-content: flex-end; gap: 6px; }
+        #race-lapline .lap { font-size: 13px; }
+        #race-lapline .clock { font-size: 11px; }
+      }
       /* Melting faster than normal (sim/meltrace.ts). Leading runs the bar warm;
          DRIFTING sets it alight, because that cost is being paid by the hand on
          the key and has to be unmissable at the bottom of the screen. */
@@ -335,7 +435,7 @@
          which is about where you stand, not where you go (Paul). Locked, it keeps its
          place and says what it needs, so the column never reshuffles. */
       .rr-actions { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 280px; }
-      .rr-actions .pause-action, #race-result #rr-home { width: 100%; box-sizing: border-box; padding: 10px 16px; }
+      .rr-actions .pause-action { width: 100%; box-sizing: border-box; padding: 10px 16px; }
       /* TWO BUTTONS THAT MUST NOT READ AS ONE. "New race" over "Next track" did (Paul):
          both said "go and race" and neither said what would differ. The label is the
          short, familiar one - "Race again" - and what it cannot say rides beside it
@@ -360,11 +460,7 @@
       @media (max-width: 760px), (hover: none) { .rr-tip { display: none; } }
       #rr-next:disabled { opacity: 0.55; filter: grayscale(1); cursor: default; font-size: 13px; }
       #rr-next[hidden] { display: none; }
-      /* The menu: white and solid. At .sv-home's own dim grey on a 22% border it was
-         the faintest thing on the card, under two ice buttons (Paul). Scoped to the
-         race card: survival's result screen shares the class. */
-      #race-result #rr-home { color: #fff; border-color: rgba(255, 255, 255, 0.92); }
-      #race-result #rr-home:hover, #race-result #rr-home:focus-visible { border-color: #fff; background: rgba(255, 255, 255, 0.14); }
+      /* The menu is the home symbol on a square ice button (Paul 2026-12-17: not white words). */
       /* A track just won, to the RIGHT of "Menu" (raceladderui.ts): the menu is where
          it is chosen, so the news points at the button. Out of the flow, so the
          button stays centred under the others. It fades in and out and holds still:
@@ -384,6 +480,101 @@
         #rr-unlocked { position: static; transform: none; margin: 4px 0 0; }
       }
       @media (prefers-reduced-motion: reduce) { #rr-unlocked span { animation: none; } }
+
+      /* --- END SCREEN A, THE BAND (racestage.ts bandLayout; Paul 2026-12-17). A stage's
+         result is not a card: headline on top, THE STANDINGS IN THE MIDDLE under it, the
+         medal on their left and the cash on their right, and the menu's band along the
+         bottom with the buttons. The middle was left to the cube at first, which is a dot
+         by then: "a ton of empty space", his words. A grid, so a narrow screen is the
+         same things stacked. */
+      body.race-over :is(.controls-hint, #solid-tag) { display: none; } /* the keys plate sat behind the result */
+      /* SIZED BY SUMS (Paul, 2026-12-18: he was sent a still with things on top of each other, and
+         asked for maths). Almost every size here is a share of the window's HEIGHT between two
+         bounds, so the stack above the cube (headline, time, standings) and the band under it
+         keep their proportions on any window and the span between them stays about a third of
+         it: the cube stands in that span, hat and all (render/finishaim.ts does those sums, and
+         the camera backs off when a span is short). It was fixed pixels with one break at 560px:
+         between 561 and 800 the big position and full-size rows left the cube 60px, behind the
+         last row of the standings. `node scripts/fitcheck.mjs` measures every box at 35 window sizes:
+         run it after any change in here. */
+      #race-result.band { display: grid; grid-template: 'head head head' auto 'medal board side' auto '. . total' minmax(0, 1fr) 'band band band' auto / minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
+        background: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.18) 45%, rgba(0, 0, 0, 0.35)); font-family: 'Rubik Dirt', 'SFMono-Regular', Menlo, monospace;
+        font-variant-numeric: tabular-nums; }
+      #race-result.band[hidden] { display: none; } /* the grid above outranks the [hidden] rule: unseen, it covered the page and ate every click, the pause button's first */
+      #race-result.band .card { grid-area: head; justify-self: center; align-self: start; gap: 0; margin-top: clamp(4px, 2.6vh, 26px); transform: none !important; }
+      /* The headline is centred, and the pause button holds the top left 76px: the longest call
+         ("On the podium!") is 7.9 times its font size wide, so the size that clears the button on
+         both sides is (width - 152) / 7.9. On a 320px phone that is 21px. */
+      #race-result.band .race-call { font-size: clamp(20px, min(9vh, (100vw - 152px) / 7.9), 68px); margin: 0; }
+      #race-result.band .rb-nums { margin-top: 34px; }
+      #race-result.band .race-sub { font-size: clamp(12px, 2.8vh, 20px); opacity: 0.95; margin: clamp(1px, 0.8vh, 6px) 0 0; }
+      #race-result.band .race-middle { grid-area: board; margin: clamp(5px, 2.4vh, 18px) 0 clamp(4px, 1.9vh, 14px); }
+      #race-result.band .leaderboard.race-board { width: clamp(270px, 33vw, 420px); }
+      #race-result.band .race-board .tov-row { font-size: clamp(11px, 2.4vh, 17px); padding: clamp(1px, 0.7vh, 5px) 10px; }
+      .eb-side { grid-area: side; margin: clamp(5px, 2.4vh, 18px) clamp(6px, 2.2vw, 28px) clamp(4px, 1.9vh, 14px) clamp(4px, 1vw, 12px); text-align: center; text-shadow: 0 3px 10px rgba(0, 0, 0, 0.85); }
+      #race-result.band.on :is(.eb-side, .eb-reward) { animation: eb-in 0.45s ease 0.5s both; }
+      @keyframes eb-in { from { opacity: 0; transform: translateY(14px); } }
+      #race-result.band #rr-ladder.eb-reward { grid-area: medal; justify-self: center; width: auto; max-width: 300px; margin: clamp(5px, 2.4vh, 18px) clamp(4px, 1vw, 12px) clamp(4px, 1.9vh, 14px) clamp(6px, 2.2vw, 28px);
+        padding: 0; background: none; border: 0; text-align: center;
+        display: flex; flex-direction: column; align-items: center; gap: clamp(3px, 1.8vh, 14px); text-shadow: 0 3px 10px rgba(0, 0, 0, 0.85); }
+      .eb-reward .eb-big { width: clamp(38px, 16vh, 120px); height: clamp(38px, 16vh, 120px); margin-bottom: 0; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.35)) drop-shadow(0 0 16px rgba(255, 255, 255, 0.28));
+        animation: eb-pop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) 0.6s both; }
+      @keyframes eb-pop { from { transform: scale(0.2); opacity: 0; } }
+      .eb-reward .st-word { font-size: clamp(13px, 3.3vh, 24px); margin: 0; }
+      .eb-reward .st-word small { display: block; font-size: 0.68em; font-weight: 400; opacity: 0.9; margin-top: clamp(1px, 0.5vh, 4px); }
+      .eb-cash .st-cash { font-size: clamp(11px, 2.5vh, 18px); }
+      .eb-cash .st-plus { font-size: clamp(22px, 6.4vh, 46px); }
+      .eb-cash .st-cash > .coin { font-size: clamp(18px, 5vh, 36px); vertical-align: -0.1em; }
+      .eb-cash .st-why { font-size: clamp(10px, 1.8vh, 13px); opacity: 0.8; }
+      .eb-total { grid-area: total; align-self: end; justify-self: end; margin: 0 clamp(8px, 2.2vw, 28px) clamp(4px, 1.9vh, 14px) 0; text-shadow: 0 3px 10px rgba(0, 0, 0, 0.85); font-size: clamp(13px, 2.8vh, 20px); color: #eef6fb; white-space: nowrap; }
+      .eb-total b { font-weight: 400; }
+      .eb-band { grid-area: band; box-sizing: border-box; display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; column-gap: clamp(10px, 3.4vw, 44px);
+        padding: clamp(6px, 2.4vh, 18px) clamp(10px, 2.2vw, 28px); background: rgba(12, 9, 10, 0.78); color: #eef6fb; }
+      .eb-band .st-title { font-size: clamp(10px, 1.8vh, 13px); letter-spacing: 0.16em; opacity: 0.75; }
+      .eb-name { font-family: 'Stalinist One', system-ui, sans-serif; font-size: clamp(16px, 3.9vh, 28px); margin-top: 4px; white-space: nowrap; }
+      .eb-band .st-medals { margin: 0; gap: clamp(6px, 1.7vw, 22px); }
+      .eb-band .st-slot .medal { width: clamp(22px, 5.5vh, 40px); height: clamp(22px, 5.5vh, 40px); }
+      .eb-band .st-what { font-size: clamp(9px, 1.5vh, 11px); white-space: nowrap; }
+      .eb-band .st-slot.new .medal { animation-delay: 0.6s; }
+      .eb-band .rr-actions { justify-self: end; flex-direction: row; width: auto; align-items: stretch; gap: clamp(6px, 0.95vw, 12px); }
+      .eb-band .rr-actions .pause-action { width: auto; padding: clamp(7px, 2.5vh, 18px) clamp(9px, 1.9vw, 24px); font-size: clamp(13px, 2.5vh, 18px); white-space: nowrap; }
+      .eb-band .rr-actions .pause-action.lead { min-width: clamp(104px, 16.4vw, 210px); font-size: clamp(14px, 2.8vh, 20px); --btn-face: #c4ecf6; --btn-sheet: #e9f9fd; --btn-light: rgba(255, 255, 255, 0.85); }
+      .eb-band #rr-home { order: 1; align-self: center; min-width: 0; padding: clamp(6px, 1.7vh, 12px); }
+      .eb-band #rr-home svg { width: clamp(18px, 3.3vh, 24px); height: clamp(18px, 3.3vh, 24px); }
+      .eb-band #rr-again { order: 2; }
+      .eb-band #rr-next { order: 3; }
+      .eb-band #rr-next:disabled { font-size: clamp(13px, 2.5vh, 18px); }
+      .eb-band .rr-tip { left: 50%; top: auto; bottom: 100%; transform: translateX(-50%); margin: 0 0 10px; }
+      /* THE BIG POSITION only where the window is tall enough to pay for it: it and its margin
+         are 150px, and under 900 the cube's span fell below a quarter of the window. The
+         standings say the place on every size. */
+      @media (max-height: 899px) { #race-result.band .rb-nums { display: none; } }
+      /* Not wide enough for the stage, the medals and three buttons in one row: the name goes. */
+      @media (max-width: 1100px) { .eb-band .eb-stage { display: none; } .eb-band { grid-template-columns: auto minmax(0, 1fr); } }
+      /* A PHONE HELD UPRIGHT: the medal and the coins side by side, the standings under them,
+         the buttons across the bottom. UPRIGHT, not just narrow: a phone on its side is 568 to
+         900 wide and 320 to 414 tall, and this stack is 420px before the cube has anywhere to
+         stand; it takes the three columns above, small. The coin total stays in the corner of
+         the cube's row, not in a row of its own in the cube's column. */
+      @media (max-width: 760px) and (orientation: portrait) {
+        #race-result.band { grid-template: 'head head' auto 'medal side' auto 'board board' auto '. total' minmax(0, 1fr) 'band band' auto / 1fr 1fr; overflow: hidden auto; }
+        #race-result.band .rb-nums { display: none; }
+        #race-result.band .card { margin-top: clamp(4px, 1.5vh, 26px); min-height: 70px; } /* 70: the medal's column runs under the pause button, whose foot is at 70px */
+        #race-result.band .race-call { font-size: clamp(20px, min(6vh, (100vw - 152px) / 7.9), 40px); }
+        #race-result.band .race-middle { margin: clamp(5px, 1.4vh, 12px) auto; }
+        .eb-side { margin: clamp(5px, 1.4vh, 12px) 8px 0; }
+        #race-result.band #rr-ladder.eb-reward { margin: clamp(5px, 1.4vh, 12px) 8px 0; gap: clamp(3px, 1vh, 8px); }
+        .eb-reward .eb-big { width: clamp(38px, 9vh, 72px); height: clamp(38px, 9vh, 72px); }
+        .eb-reward .st-word { font-size: clamp(13px, 2.6vh, 20px); } .eb-cash .st-plus { font-size: clamp(22px, 4.6vh, 36px); } .eb-cash .st-cash > .coin { font-size: clamp(18px, 3.7vh, 28px); }
+        #race-result.band .leaderboard.race-board { width: min(360px, 100vw - 24px); }
+        #race-result.band .race-board .tov-row { font-size: clamp(11px, 2.3vh, 15px); padding: clamp(1px, 0.5vh, 4px) 8px; }
+        .eb-band { grid-template-columns: 1fr; row-gap: clamp(4px, 1.2vh, 10px); padding: clamp(6px, 1.4vh, 12px) clamp(6px, 2.5vw, 12px); justify-items: center; }
+        .eb-band .st-slot .medal { width: clamp(22px, 4.6vh, 36px); height: clamp(22px, 4.6vh, 36px); }
+        .eb-band .rr-actions { justify-self: stretch; gap: clamp(5px, 1.9vw, 12px); }
+        .eb-band .rr-actions .pause-action { flex: 1 1 0; min-width: 0; padding: clamp(8px, 2vh, 14px) 4px; font-size: clamp(12px, min(2.4vh, 4vw), 16px); } /* 320px wide: two labels and the home button share 304px */
+        .eb-band .rr-actions .pause-action.lead { min-width: 0; font-size: clamp(12px, min(2.5vh, 4.2vw), 17px); }
+        .eb-band #rr-home { flex: 0 0 auto; }
+      }
       #rr-ladder .rl-note { font-size: 13px; opacity: 0.7; }
       #rr-ladder .rl-medal { display: flex; align-items: center; gap: 6px; }
       #rr-ladder .rl-medal .medal-line { display: inline; font-size: 15px; }
@@ -416,7 +607,7 @@
     </style>
   </head>
   <body class="race-page">
-    <div id="loading"><div class="spinner"></div></div>
+    <!--loading: src/core/loading.html-->
     <div id="app"></div>
     <div id="race-tags"></div>
     <div id="race-intro" hidden></div>
@@ -437,9 +628,10 @@
       <div class="race-sub" id="rr-sub"></div>
       <div class="race-middle"><div class="leaderboard race-board" id="rr-board"></div><div id="rr-ladder"></div><div id="rr-won"></div></div>
       <div class="rr-actions">
-      <button class="ice-btn pause-action" id="rr-again"><span class="rr-lbl">Race again (R)</span><span class="rr-tip">Race the same track<br>with different opponents</span></button>
+      <!-- Next track ABOVE the race button, open or locked (Paul, 2026-12-04): the way on comes first. -->
       <button class="ice-btn pause-action" id="rr-next" hidden><span class="rr-lbl">Next track</span></button>
-      <div class="rr-menu-row"><button class="sv-home" id="rr-home">Menu</button><div id="rr-unlocked" hidden><span>New track unlocked!</span></div></div>
+      <button class="ice-btn pause-action" id="rr-again"><span class="rr-lbl">Race again (R)</span><span class="rr-tip">Race the same track<br>with different opponents</span></button>
+      <div class="rr-menu-row"><button class="ice-btn pause-btn" id="rr-home" aria-label="Menu" title="Menu"></button><div id="rr-unlocked" hidden><span>New track unlocked!</span></div></div>
       </div>
     </div></div>
     <div id="race-panel" class="folded" hidden>

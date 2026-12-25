@@ -78,11 +78,11 @@ export function createAurora(
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
     side: THREE.BackSide,
-    depthWrite: false, // never occludes the world; drawn first as a backdrop
+    depthWrite: false, // never occludes the world
     fog: false,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(500, 48, 24), material);
-  dome.renderOrder = -1;
+  dome.renderOrder = 3; // AFTER everything solid, at the far plane (skyshader.ts): drawn first, its curtains were worked out for every pixel and most were painted over
   dome.frustumCulled = false;
   dome.userData.journey = journey;
 

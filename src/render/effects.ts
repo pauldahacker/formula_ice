@@ -42,7 +42,8 @@ const SHADOW_STRETCH = 1.5; // elongated away from the sun, like a cast shadow
 const SHADOW_OPACITY = 0.28;
 const SURFACE_LIFT = 0.04; // keeps decals from z-fighting the road
 
-export type Mover = { vx: number; vz: number; isSliding: boolean };
+/** `air`: over the endless road's jump (sim/jump.ts), where between `from` and `to` there is no road to cast a shadow on or wet. */
+export type Mover = { vx: number; vz: number; isSliding: boolean; air?: { from: number; to: number; lost: boolean } };
 
 // Player: cast shadow + drift/humid trail. Ghost: no shadow, single trailColor
 // at its own trailOpacity and trailLife (seconds a point lasts = trail length),
@@ -55,6 +56,8 @@ export type CubeEffectsOptions = {
   // through its drifts. Defaults to trailOpacity (no change).
   trailDriftOpacity?: number;
   trailLife?: number;
+  /** A trail worn from the locker (render/trailskins.ts): the look of the point laid `n` points into the run, in place of the drift/humid pair. */
+  paint?: ((n: number, sliding: boolean) => { color: { r: number; g: number; b: number }; opacity: number; life: number }) | null;
 };
 
 export type CubeEffects = {
@@ -84,7 +87,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
   // Own nearest-sample hints, so cosmetic lookups never disturb the shared
   // hint the physics query relies on (the ghost can be far from the player).
   let shadowHint = 0;
-  let trailHint = 0;
+  let trailHint = 0, laid = 0;
 
   // CircleGeometry faces +Z; decals are rotated from +Z onto the road normal.
   const faceZ = new THREE.Vector3(0, 0, 1);
@@ -216,6 +219,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
       // Heading measured against the cast direction, since the parent already
       // turned the plane by castAngle - otherwise the square counts that twice.
       shadow.rotation.z = -object.rotation.y - castAngle;
+      shadowRoot.visible = !(state.air && (state.air.lost || (shadowHint > state.air.from && shadowHint < state.air.to)));
     }
 
     // Trail points dry up; expired ones fall off the tail.
@@ -224,7 +228,7 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
 
     // Extend the ribbon while moving.
     const speed = Math.hypot(state.vx, state.vz);
-    if (speed >= MIN_TRAIL_SPEED) {
+    if (speed >= MIN_TRAIL_SPEED && !state.air) {
       distanceSinceDrop += speed * delta;
       if (distanceSinceDrop >= TRAIL_POINT_SPACING) {
         distanceSinceDrop = 0;
@@ -246,7 +250,9 @@ export function createCubeEffects(scene: THREE.Scene, options: CubeEffectsOption
         rightVec.crossVectors(normal, travelDir).normalize();
 
         if (points.length >= TRAIL_MAX_POINTS) points.shift();
-        const style = overrideStyle
+        const style = options.paint
+          ? options.paint(laid++, state.isSliding)
+          : overrideStyle
           ? state.isSliding
             ? overrideDriftStyle!
             : overrideStyle

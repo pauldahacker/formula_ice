@@ -42,9 +42,9 @@ export type MeltVisual = {
 
 export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): MeltVisual {
   const body = player.userData.body as THREE.Mesh;
-  const material = body.material as THREE.MeshStandardMaterial;
-  const baseRoughness = material.roughness;
+  const material = body.material as THREE.MeshToonMaterial; // cubepaint.ts
   const baseOpacity = material.opacity;
+  const baseEmissive = material.emissive?.clone(), glint = material.userData.glint as { value: number } | undefined, baseGlint = glint?.value ?? 0; // half the cube's colour is its own glow, and its glint is painted in (cubepaint.ts)
 
   // --- the shape ----------------------------------------------------------
   const positions = body.geometry.attributes.position as THREE.BufferAttribute;
@@ -145,8 +145,7 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
     // coefficient by necessity: the two cancel exactly, which is what keeps the
     // underside planted whatever the scale is doing.
     body.position.y = -m * shrink * R;
-    // Wet ice is GLOSSY and more see-through - the frost finish goes first.
-    material.roughness = baseRoughness - m * 0.62;
+    // Wet ice is more see-through. (It went glossy too, until the cartoon paint: no roughness to lower.)
     material.opacity = baseOpacity - m * 0.25;
     if (material.emissive) {
       // A WARM SHEEN, not a coal. This was 0xff5a1f at 0.85 and the cube went
@@ -154,9 +153,10 @@ export function createMeltVisual(scene: THREE.Scene, player: THREE.Object3D): Me
       // rather than a cold one losing to it. The point of the mode is that the
       // ice stays ice until it is gone, so the heat stays in the world (fog and
       // sky, below) and only grazes the cube.
-      material.emissive.setHex(0xffb083);
-      material.emissiveIntensity = m * 0.1;
+      // ADDED TO the paint's own glow: setting the hex turned the cube slate at step one.
+      material.emissive.setHex(0xffb083).multiplyScalar(m * 0.1).add(baseEmissive!);
     }
+    if (glint) glint.value = baseGlint * Math.max(0, 1 - m * 1.3); // it goes with the core, below
     for (const { child, scale } of inners) {
       child.scale.set(scale.x * (1 - m * 0.35), scale.y * (1 - m * 0.8), scale.z * (1 - m * 0.35));
       child.position.y = -m * R * 0.3;

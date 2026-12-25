@@ -2,11 +2,11 @@
 // the mode is still 'survival' - survival's code, storage and analytics are all
 // kept, only what the menu shows and where its tiles lead changed (Paul,
 // 2026-09-14). This module is the menu's side of the race: the rating ladder's
-// storage, the rank unlock chain, each track's medal, and the way into a race.
+// storage, which tracks its rank has opened, each track's medal, and the way into a race.
 import { TRACKS } from './tracks';
 import type { TrackDef } from './tracks';
-import { freshLadder } from '../sim/raceladder';
-import { mapOpen, legacyOpened } from '../sim/racetracks';
+import { freshLadder, rankOf, TIERS } from '../sim/raceladder';
+import { mapOpen, legacyKept, trackRank } from '../sim/racetracks';
 import type { Ladder, RaceMedal } from '../sim/raceladder';
 import { noStats } from '../sim/racestats';
 import type { TrackStats } from '../sim/racestats';
@@ -47,8 +47,9 @@ export function loadLadder(): Ladder {
     const ease = raw ? (Number.isFinite(o.ease) ? Number(o.ease) : 0) : freshLadder().ease;
     const fails = Number.isFinite(o.fails) ? Number(o.fails) : 0;
     const l: Ladder = { rating, medals: o.medals ?? {}, races: Number(o.races ?? 0), peak: Math.max(Number(o.peak ?? 0), rating), tier, fails, ease, tracks: o.tracks ?? {}, finished: Number.isFinite(o.finished) ? Number(o.finished) : undefined, seed: Number.isFinite(o.seed) ? Number(o.seed) : undefined };
-    // A ladder from before a win opened tracks keeps the ones races finished had opened (sim/racetracks.ts).
-    l.opened = Number.isFinite(o.opened) ? Number(o.opened) : raw ? legacyOpened(l) : 0; // nothing stored: a newcomer, owed nothing
+    // A ladder from before ranks opened tracks keeps the ones the older rules had opened, counted once (sim/racetracks.ts).
+    const opened = (o as { opened?: number }).opened; // the races-finished rule's count, stored until 2026-12-04
+    l.kept = Number.isFinite(o.kept) ? Number(o.kept) : raw ? legacyKept(l, Number.isFinite(opened) ? Number(opened) : undefined, RACE_ORDER) : 0; // nothing stored: a newcomer, owed nothing
     return l;
   } catch {
     return freshLadder();
@@ -73,15 +74,19 @@ export function saveLadder(l: Ladder): void {
   }
 }
 
-/** Null when the track is open; otherwise the track a win on opens it (sim/racetracks.ts). */
-export function raceGate(track: TrackDef, ladder = loadLadder()): { after: TrackDef } | null {
+/** Is the track at `index` (TRACKS order) open to this ladder: its rank, or what an older rule left it (sim/racetracks.ts). */
+export const trackOpen = (index: number, ladder: Ladder): boolean => mapOpen(index, rankOf(ladder), ladder.kept);
+/** The name of the rank that opens the track at `index`. */
+export const rankThatOpens = (index: number): string => TIERS[trackRank(index)].name;
+
+/** Null when the track is open; otherwise the rank that opens it. */
+export function raceGate(track: TrackDef, ladder = loadLadder()): { rank: string } | null {
   const i = RACE_ORDER.indexOf(track.url);
-  if (mapOpen(i, ladder, RACE_ORDER)) return null;
-  return { after: TRACKS[i - 1] };
+  return trackOpen(i, ladder) ? null : { rank: rankThatOpens(i) };
 }
 
 export function raceOpenCount(ladder = loadLadder()): number {
-  return RACE_ORDER.filter((_, i) => mapOpen(i, ladder, RACE_ORDER)).length;
+  return RACE_ORDER.filter((_, i) => trackOpen(i, ladder)).length;
 }
 
 export const raceStats = (url: string, ladder = loadLadder()): TrackStats => ladder.tracks?.[url] ?? noStats();

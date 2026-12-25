@@ -3,9 +3,8 @@ import type { BuiltTrack } from '../sim/track';
 import { createWorld } from './world';
 import { createAurora } from './aurora';
 import { ICE, EMBER, applyPalette } from './palette';
-import { currentMode } from '../data/mode';
-import { loadMap } from '../sim/map';
-import { buildMap } from '../sim/map';
+import { menuMode } from '../data/mode';
+import { loadMap, buildMap } from '../sim/map';
 import type { MapData } from '../sim/map';
 
 // A slow 3D flythrough of a track, rendered full-page behind the home menu.
@@ -19,19 +18,28 @@ const LOOK_AHEAD = 30; // samples ahead the camera aims at
 const CAM_BACK = 11; // world units the camera trails behind its road point
 const CAM_HEIGHT = 25; // world units the camera floats above the road
 // How high the camera aims, as a share of CAM_HEIGHT added to the road ahead.
-// PER MODE, because the two worlds keep their production value in different
-// places: survival's is the dunes, so its flythrough looks down the road
-// (0.4 = the original framing); time trial's is the AURORA, which lives in the
-// upper half of the sky dome and at 0.4 never entered the frame at all - the
-// menu was rendering the curtains every frame and showing a strip of horizon.
-// 1.1 puts the look target level with the camera, splitting the frame between
-// mountains below and curtains above.
-const LOOK_UP_SURVIVAL = 0.4;
-const LOOK_UP_TRIAL = 1.1;
+// ONE FRAMING FOR BOTH MODES (Paul, 2026-12-18: "the same perspective as time trial, more
+// of sky shown"). It was per mode: Grand Prix looked down the road at the dunes (0.4, the
+// original framing) and time trial up at the AURORA, which lives in the upper half of the
+// sky dome and at 0.4 never entered the frame at all. 1.1 puts the look target level with
+// the camera, splitting the frame between the land below and the sky above.
+const LOOK_UP = 1.1;
 
-export type MenuBackground = { showTrack(url: string): void; dispose(): void };
+/** `overlay`: a second pass drawn over the track every frame, by the same renderer (render/menucube.ts). */
+export type MenuBackground = { showTrack(url: string): void; overlay(draw: ((renderer: THREE.WebGLRenderer, dt: number) => void) | null): void; dispose(): void };
 
-type Built = { scene: THREE.Scene; track: BuiltTrack; lookUp: number };
+/** How the camera rides a world that is not a lap: between two samples, round and round, at its own pace and height. */
+type Ride = { from: number; to: number; speed: number; back: number; height: number };
+type Built = { scene: THREE.Scene; track: BuiltTrack; lookUp: number; ride?: Ride };
+
+// THE ENDLESS MENU SHOWS THE ENDLESS WORLD (Paul 2026-12-22: "the map preview in endless menu background is the same as
+// for time trial. it should have its own, the endless world"). It was the first track in time trial's ice, because that
+// world took 3s to build; the wall scan that cost it is a grid now (sim/trackedges.ts) and the whole world stands in half
+// a second. The camera rides LOW AND QUICKER here, and these four numbers are mine, seen in stills only: at the other
+// menus' 25m it would fly through the upper turns of a helix (9m apart) and over the tunnels, and at their 9 m/s a
+// 300m tunnel is half a minute of the same picture. It goes round one sequence and is put back, as the game is.
+const ROAD_RIDE = { speed: 36, back: 13, height: 6.5 }; // samples a second (18 m/s), metres behind, metres above
+const ROAD_LOOK_UP = 0.75;
 
 export function createMenuBackground(): MenuBackground {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -39,7 +47,7 @@ export function createMenuBackground(): MenuBackground {
   renderer.setSize(window.innerWidth, window.innerHeight);
   // Shown until the first track finishes loading - the mode's own background,
   // or the survival home flashes time trial's night blue for a beat.
-  renderer.setClearColor((currentMode() === 'survival' ? EMBER : ICE).background);
+  renderer.setClearColor((menuMode() === 'survival' ? EMBER : ICE).background);
   const canvas = renderer.domElement;
   canvas.className = 'menu-bg';
   document.body.appendChild(canvas);
@@ -55,7 +63,7 @@ export function createMenuBackground(): MenuBackground {
   // survival on the toggle and the same six maps fly past as sunlit desert. It
   // is the only place the choice can be SEEN before it is made.
   function build(mapData: MapData): Built {
-    const palette = currentMode() === 'survival' ? EMBER : ICE;
+    const palette = menuMode() === 'survival' ? EMBER : ICE;
     // Mutates TERRAIN_STYLE, which the terrain bake reads - so it has to land
     // before createWorld, exactly as main.ts does it.
     applyPalette(palette);
@@ -71,21 +79,42 @@ export function createMenuBackground(): MenuBackground {
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(scene, 0, 0.1, 1000).texture;
     pmrem.dispose();
-    // Stored on the build rather than read per frame: currentMode() hits
-    // localStorage, and the mode this world was built FOR is the one its
-    // framing belongs to.
-    const lookUp = currentMode() === 'survival' ? LOOK_UP_SURVIVAL : LOOK_UP_TRIAL;
-    return { scene, track, lookUp };
+    // Stored on the build: the mode this world was built FOR is the one its framing belongs to.
+    return { scene, track, lookUp: LOOK_UP };
+  }
+
+  // The endless road's world, as the game builds it (core/endlessroad.ts), with the two white lights the game's cube
+  // brings to every scene it is in (render/cube.ts lightCube): without them this picture was darker than the run.
+  async function buildEndless(): Promise<Built> {
+    const road = (await import('../core/endlessroad')).makeEndlessRoad();
+    applyPalette(road.palette);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(road.palette.background);
+    scene.fog = new THREE.Fog(road.palette.fog, 170, road.view);
+    createAurora(scene, road.palette.sky.horizon, road.palette.sky.zenith, road.palette.sky.boost, road.palette.sky.curtain, road.palette.sky.journey);
+    road.world(scene, road.built, road.palette);
+    const sun = new THREE.DirectionalLight(0xffffff, 1);
+    sun.position.set(5, 10, 5);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5), sun);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(scene, 0, 0.1, 1000).texture;
+    pmrem.dispose();
+    return { scene, track: road.built, lookUp: ROAD_LOOK_UP, ride: { from: road.from, to: road.to, ...ROAD_RIDE } };
   }
 
   function showTrack(url: string): void {
     // Keyed by mode too: the same map is two different worlds, and without this
     // the first one built wins forever.
-    const key = `${url}|${currentMode()}`;
+    const endless = menuMode() === 'endless';
+    const key = endless ? 'endless' : `${url}|${menuMode() === 'survival'}`;
     wantUrl = key;
     const cached = cache.get(key);
     if (cached) {
       activate(cached);
+      return;
+    }
+    if (endless) {
+      void buildEndless().then((built) => { cache.set(key, built); if (wantUrl === key) activate(built); }).catch(() => {});
       return;
     }
     void loadMap(url)
@@ -104,7 +133,7 @@ export function createMenuBackground(): MenuBackground {
   function activate(built: Built): void {
     if (built === active) return;
     active = built;
-    head = 0;
+    head = built.ride?.from ?? 0;
   }
 
   // Sample the track centerline at a fractional sample index (wrapping the loop).
@@ -124,20 +153,26 @@ export function createMenuBackground(): MenuBackground {
   const up = new THREE.Vector3(0, 1, 0);
   const clock = new THREE.Clock();
   let raf = 0;
+  let over: ((renderer: THREE.WebGLRenderer, dt: number) => void) | null = null;
 
   function frame() {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(clock.getDelta(), 0.1);
     if (!active) return;
-    head += SAMPLES_PER_SEC * dt;
+    const ride = active.ride, back = ride?.back ?? CAM_BACK, height = ride?.height ?? CAM_HEIGHT;
+    head += (ride?.speed ?? SAMPLES_PER_SEC) * dt;
+    if (ride && head >= ride.to) head -= ride.to - ride.from; // one sequence on, the same road: nothing on screen moves
     sampleAt(active.track, head, here);
     sampleAt(active.track, head + LOOK_AHEAD, ahead);
     // Trail behind and above the road point, aimed a little up the road ahead.
     dir.copy(ahead).sub(here).setY(0);
     if (dir.lengthSq() > 1e-6) dir.normalize();
-    camera.position.copy(here).addScaledVector(dir, -CAM_BACK).addScaledVector(up, CAM_HEIGHT);
-    camera.lookAt(ahead.x, ahead.y + CAM_HEIGHT * active.lookUp, ahead.z);
+    // Endless: above the road BEHIND, not behind the road point: straight back off a 37% descent was under the surface.
+    if (ride) sampleAt(active.track, head - back * 2, camera.position).addScaledVector(up, height); // samples are 0.5m apart
+    else camera.position.copy(here).addScaledVector(dir, -back).addScaledVector(up, height);
+    camera.lookAt(ahead.x, ahead.y + height * active.lookUp, ahead.z);
     renderer.render(active.scene, camera);
+    over?.(renderer, dt);
   }
   frame();
 
@@ -150,6 +185,7 @@ export function createMenuBackground(): MenuBackground {
 
   return {
     showTrack,
+    overlay: (draw) => (over = draw),
     dispose() {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', onResize);

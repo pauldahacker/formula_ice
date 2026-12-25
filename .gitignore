@@ -2,6 +2,7 @@ node_modules
 dist
 dist-nosdk
 dist-y8
+dist-itch
 .claude
 .env.local
 .DS_Store

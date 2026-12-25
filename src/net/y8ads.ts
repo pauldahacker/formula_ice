@@ -47,11 +47,12 @@ if (ON && typeof window !== 'undefined' && typeof window.AudioContext === 'funct
 //   on "Next race" / "Race again" only once MIN_RACES.again races have been run
 //   since the last ad, and on "Next track" - a page change anyway - after
 //   MIN_RACES.track;
+//   on endless's Retry and Restart buttons once MIN_RACES.endless runs have ended (2026-12-25): a newcomer's first few are instant;
 //   the menu's Play tile as before: it is the button Y8 asked for by name, and a
 //   first-time visitor never sees it.
 // Counted in sessionStorage, because "Next track" is a new page in the same visit.
 // Still ads after Play, Next and Retry, which is what monetization on Y8 asks for.
-export const MIN_RACES = { again: 3, track: 2 };
+export const MIN_RACES = { again: 3, track: 2, endless: 3 };
 const SINCE_KEY = 'y8.racesSinceAd';
 const since = (): number => {
   try {
@@ -78,39 +79,47 @@ const START_WAIT_MS = 3000;
 // And the most a started break may hold the game, should the SDK never report back.
 const BREAK_MAX_MS = 90000;
 
+// AN AD CAN COME LATE (2026-12-25, read in Y8's SDK: with one of its two providers a break is fetched at the press, not
+// before). The game has gone on by then, so the run is paused under it (main.ts, `ad-late` / `ad-gone`), and the sound comes
+// back when the ad is over whether or not the press was still waiting: it used to stay off for good.
 export function y8Break(type: 'start' | 'next', name: string): Promise<void> {
   const sdk = ON ? (window as unknown as { y8?: { sdk?: () => Y8Sdk } }).y8?.sdk?.() : undefined;
   if (!sdk) return Promise.resolve();
   return new Promise((resolve) => {
-    let done = false;
-    let started = false;
-    let startedAt = 0;
-    const paused: AudioContext[] = [];
-    const finish = () => {
-      if (done) return;
-      done = true;
-      // ad_end: time_ms is how long the break held the game; its slug is the break's name.
-      if (started) track('ad_end', name, Math.round(performance.now() - startedAt));
-      for (const c of paused) void c.resume();
+    let waiting = true;
+    let late = false;
+    let startedAt = -1; // -1: no ad on screen
+    let silenced: AudioContext[] = [];
+    const goOn = () => {
+      waiting = false;
       resolve();
     };
-    window.setTimeout(() => !started && finish(), START_WAIT_MS);
-    window.setTimeout(finish, BREAK_MAX_MS);
+    const finish = () => {
+      if (startedAt >= 0) {
+        // ad_end: time_ms is how long the ad was up; its slug is the break's name.
+        track('ad_end', name, Math.round(performance.now() - startedAt));
+        startedAt = -1;
+        for (const c of silenced) void c.resume();
+        silenced = [];
+        if (late) document.dispatchEvent(new CustomEvent('ad-gone'));
+      }
+      goOn();
+    };
+    window.setTimeout(() => startedAt < 0 && goOn(), START_WAIT_MS);
     try {
       void Promise.resolve(
         sdk.showAd({
           type,
           name,
           beforeAd: () => {
-            started = true;
             startedAt = performance.now();
+            window.setTimeout(finish, BREAK_MAX_MS);
             track('ad_start', name);
             setSince(0); // an ad really played: the count starts again
-            for (const c of contexts) {
-              if (c.state !== 'running') continue;
-              paused.push(c);
-              void c.suspend();
-            }
+            late = !waiting;
+            if (late) document.dispatchEvent(new CustomEvent('ad-late'));
+            silenced = [...contexts].filter((c) => c.state === 'running');
+            for (const c of silenced) void c.suspend();
           },
           adBreakDone: finish,
         })

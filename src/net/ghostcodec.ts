@@ -6,15 +6,15 @@ import type { GhostRecording, GhostFrame } from '../render/ghost';
 const FORMAT = 1;
 const STRIDE = 2; // store every Nth physics step
 
-export function encodeGhost(rec: GhostRecording): { b64: string; frameCount: number } {
+export function encodeGhost(rec: GhostRecording, stride = STRIDE): { b64: string; frameCount: number } {
   const src = rec.frames;
   const kept: GhostFrame[] = [];
-  for (let i = 0; i < src.length; i += STRIDE) kept.push(src[i]);
+  for (let i = 0; i < src.length; i += stride) kept.push(src[i]);
   const last = src[src.length - 1];
   if (last && kept[kept.length - 1] !== last) kept.push(last);
 
   const f = new Float32Array(3 + kept.length * 4);
-  f[0] = FORMAT; f[1] = STRIDE; f[2] = src.length;
+  f[0] = FORMAT; f[1] = stride; f[2] = src.length;
   for (let i = 0; i < kept.length; i++) {
     const p = kept[i];
     const o = 3 + i * 4;

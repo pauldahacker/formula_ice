@@ -114,7 +114,7 @@ export function layoutRows(
 // refills were on a road you were not on. The same share of the way along each
 // sibling (same two junctions), by the path's own length, which does not depend
 // on the lap coordinate being right on a branch the trainer never drove.
-function acrossFork(track: BuiltTrack, i: number): number[] {
+export function acrossFork(track: BuiltTrack, i: number): number[] {
   const own = track.paths[track.samples[i].pathIndex];
   const share = own.length > 0 ? track.samples[i].arcLength / own.length : 0;
   const out = [i];

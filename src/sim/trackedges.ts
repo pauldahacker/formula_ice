@@ -100,37 +100,46 @@ export function openFoldedEdges(samples: TrackSample[], closedLoop: boolean) {
 // cross-section of the track, as happens on the inside of a hairpin or
 // wherever the road overlaps itself. Walls are skipped there (visually and
 // physically): a wall should only ever stand on a real outer boundary.
-// One-time O(n²) scan at load, with a cheap distance prefilter.
+// One scan at load. It asked every sample about every other (a distance prefilter, but n² of them): 22,000 samples of
+// endless road were a billion tests and 3.6s of a 5s load (Paul 2026-12-22: "the loading time for endless seems a bit
+// long"). Samples are now dealt into squares one reach wide and an edge point asks the nine round it: the same tests on
+// the same samples, so the same walls, and a test holds that on every track.
 export function markEdgesOnRoad(samples: TrackSample[]) {
   const n = samples.length;
-  // A wall only opens where the road genuinely continues well past the edge:
-  // the edge point must sit at least this deep inside the covering
-  // cross-section. Grazing folds (a neighboring pass overlapping by less
-  // than a cube-width) keep their wall.
+  // A wall only opens where the road genuinely continues well past the edge: the edge point must sit at least this deep
+  // inside the covering cross-section. Grazing folds (a neighboring pass overlapping by less than a cube-width) keep their wall.
   const MARGIN = 2;
   let maxHalfWidth = 0;
   for (const s of samples) maxHalfWidth = Math.max(maxHalfWidth, s.width / 2);
   const reachSq = (maxHalfWidth + SAMPLE_SPACING) ** 2;
 
+  const cell = Math.sqrt(reachSq);
+  const key = (cx: number, cz: number) => cx * 73856093 + cz * 19349663;
+  const grid = new Map<number, TrackSample[]>();
+  for (const o of samples) {
+    const k = key(Math.floor(o.x / cell), Math.floor(o.z / cell));
+    grid.set(k, (grid.get(k) ?? []).concat(o));
+  }
+  const near: TrackSample[] = [];
   for (let i = 0; i < n; i++) {
     const s = samples[i];
     for (const side of [-1, 1] as const) {
       const px = s.x + side * s.right.x * (s.width / 2);
       const pz = s.z + side * s.right.z * (s.width / 2);
+      const cx = Math.floor(px / cell), cz = Math.floor(pz / cell);
+      near.length = 0;
+      for (let ax = -1; ax <= 1; ax++) for (let az = -1; az <= 1; az++) for (const o of grid.get(key(cx + ax, cz + az)) ?? []) near.push(o);
       let covered = false;
-      for (let j = 0; j < n && !covered; j++) {
-        const o = samples[j];
+      for (let j = 0; j < near.length && !covered; j++) {
+        const o = near[j];
         const dx = px - o.x;
         const dz = pz - o.z;
         if (dx * dx + dz * dz > reachSq) continue;
-        // Ignore sections at a very different height (a bridge crossing
-        // over a road below must keep its walls).
+        // Ignore sections at a very different height (a bridge crossing over a road below must keep its walls).
         if (Math.abs(o.y - s.y) > 2.5) continue;
-        // Strictly inside o's cross-section, and longitudinally beside it?
-        // Positions are compared in the xz plane, where banked right vectors
-        // and sloped tangents project shorter than unit length - so recover
-        // the true cross-section coordinate by dividing by the projected
-        // length squared (otherwise banked edges falsely cover themselves).
+        // Strictly inside o's cross-section, and longitudinally beside it? Positions are compared in the xz plane, where
+        // banked right vectors and sloped tangents project shorter than unit length - so recover the true cross-section
+        // coordinate by dividing by the projected length squared (otherwise banked edges falsely cover themselves).
         const rightXZSq = o.right.x * o.right.x + o.right.z * o.right.z;
         const tangentXZSq = o.tangent.x * o.tangent.x + o.tangent.z * o.tangent.z;
         if (rightXZSq < 1e-6 || tangentXZSq < 1e-6) continue;

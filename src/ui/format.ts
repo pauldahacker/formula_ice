@@ -45,17 +45,3 @@ export function formatTarget(ms: number): string {
   const full = formatTime(ms);
   return full.startsWith('00:') ? full.slice(3) : full;
 }
-
-import { nextTarget } from '../data/medals';
-import type { MedalTargets } from '../data/medals';
-
-// "silver: 0.83s away" / "Professor Ice: 1.20s away" - the next unbeaten rung
-// and the gap to it. Bronze IS Professor Ice's time (tracks.ts), so it is named
-// rather than tiered; a player with no time yet is shown the target itself.
-// Shared by the lap banner (main.ts hands it in) and the pause strip (ui.ts).
-export function goalLine(bestMs: number | null, targets: MedalTargets): string | null {
-  const next = nextTarget(bestMs, targets);
-  if (!next) return null;
-  const who = next.tier === 'bronze' ? 'Professor Ice' : `<b class="medal-line ${next.tier}">${next.tier}</b>`;
-  return bestMs === null ? `${who}: beat ${formatTarget(next.ms)}` : `${who}: ${((bestMs - next.ms) / 1000).toFixed(2)}s away`;
-}

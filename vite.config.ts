@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { rmSync, readFileSync } from 'node:fs';
 
 // Everywhere that isn't CrazyGames takes the same build: itch, and portals that
 // reject a competitor's SDK outright (Y8: "game using CG SDK. please use Y8
@@ -13,10 +14,41 @@ import { fileURLToPath } from 'node:url';
 // client identifier that is visible in the page source on y8.com anyway.
 const y8Sdk = process.env.Y8_SDK === '1';
 const noCgSdk = process.env.NO_CG_SDK === '1' || y8Sdk;
+// `NO_GP=1`: the game without Grand Prix, endless and time trial alone (Paul 2026-12-24, for itch: `npm run zip:itch`).
+// Its page is not built, its packs are taken out of the folder, and src/data/mode.ts drops it from the menu's switch.
+const noGp = process.env.NO_GP === '1';
+const OUT_DIR = y8Sdk ? 'dist-y8' : noGp ? 'dist-itch' : noCgSdk ? 'dist-nosdk' : 'dist';
 const Y8_APP_ID = '6a9eac7b38fed6db2f261fc8';
 // Y8's numeric game id (#282421), requested by their QA: the second init()
 // argument, which is also what switches their ad breaks on (net/y8ads.ts).
 const Y8_GAME_ID = '282421';
+
+// The loading screen (src/core/loading.html) written into both pages, its picture inside it: it has to show before
+// anything else has been fetched. The picture is the title in the menu's old lettering, Rubik Maps (125 kB as a font).
+function loadingScreen(): Plugin {
+  const at = (f: string) => fileURLToPath(new URL(f, import.meta.url));
+  return {
+    name: 'loading-screen',
+    transformIndexHtml: { order: 'pre', handler: (html) => {
+      const b64 = (f: string) => readFileSync(at(`./src/assets/${f}`)).toString('base64');
+      const bare = (f: string) => readFileSync(at(`./src/core/${f}`), 'utf8').replace(/\/\*[^]*?\*\/|^\s*\/\/.*$/gm, '');
+      // In ONE pass: done one after the other, the cube's own base64 held the letters "WAY" and the way round was written into it.
+      const put: Record<string, () => string> = { 'url(TITLE)': () => 'var(--title)', 'url(STILL)': () => 'var(--still)', DRIFT_LOOP: () => bare('loadingcube.js'), "'CUBE'": () => `'${b64('loading/cube.webp')}'`, WAY: () => readFileSync(at('./src/assets/loading/cube.json'), 'utf8'),
+        '--p: 0;': () => `--title: url(data:image/webp;base64,${b64('title.webp')}); --still: url(data:image/webp;base64,${b64('loading/aurora.webp')}); --p: 0;` };
+      const screen = bare('loading.html').replace(/url\(TITLE\)|url\(STILL\)|DRIFT_LOOP|'CUBE'|WAY|--p: 0;/g, (k) => put[k]());
+      return html.replace('<!--loading: src/core/loading.html-->', () => screen);
+    } },
+  };
+}
+
+function dropRacePacks(): Plugin {
+  let out = '';
+  return {
+    name: 'drop-race-packs',
+    configResolved: (c) => { out = `${c.root}/${c.build.outDir}`; if (c.build.outDir.startsWith('/')) out = c.build.outDir; },
+    closeBundle: () => rmSync(`${out}/packs`, { recursive: true, force: true }),
+  };
+}
 
 function dropCrazyGamesSdk(): Plugin {
   return {
@@ -92,7 +124,8 @@ function injectY8Sdk(): Plugin {
 // menu, and only they and desktop first-timers should skip the preload.
 // Anything that throws (storage blocked) simply skips the preload, which costs
 // a round trip and breaks nothing.
-const STARTER_PACK = 'packs/track2-newcomer.json';
+const DROP_TO_ENDLESS = true; // mirrors src/data/mode.ts ENDLESS_OPEN: a first visit is dropped into an endless run, which races nobody, so no pack is fetched for it
+const STARTER_PACK = 'packs/stage-1.json'; // stage one's opponents (src/net/stagepack.ts): the first-visit drop lands there
 
 function preloadTrackBoot(): Plugin {
   return {
@@ -132,8 +165,8 @@ function preloadTrackBoot(): Plugin {
                 // ...and the five opponents of their first race, which ship with the game
                 // (src/net/starterpack.ts): fetched during the hop, so race.html finds them
                 // in the cache. The file name is the FIRST track's; a test holds the two together.
-                `if(firstVisit){var k=document.createElement('link');k.rel='preload';k.as='fetch';` +
-                `k.crossOrigin='anonymous';k.href='./${STARTER_PACK}';document.head.appendChild(k)}` +
+                (DROP_TO_ENDLESS ? '' : `if(firstVisit){var k=document.createElement('link');k.rel='preload';k.as='fetch';` +
+                `k.crossOrigin='anonymous';k.href='./${STARTER_PACK}';document.head.appendChild(k)}`) +
                 `}}catch(e){}`,
             },
           ],
@@ -146,19 +179,23 @@ function preloadTrackBoot(): Plugin {
 // Only index.html is bundled into dist/. The editor is a dev-only tool: it still
 // works under `vite dev` (the dev server serves every HTML file), it's just kept
 // out of the published build we ship to CrazyGames.
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   // Relative asset URLs: CrazyGames serves the game from a subpath, so absolute
   // "/asset" paths would 404. Their docs require relative paths.
   base: './',
   plugins: [
+    loadingScreen(),
     ...(noCgSdk ? [dropCrazyGamesSdk()] : []),
     ...(y8Sdk ? [injectY8Sdk()] : []),
+    ...(noGp ? [{ ...dropRacePacks(), apply: 'build' as const }] : []),
     preloadTrackBoot(),
   ],
   // Folded into the bundle so the SDK lookup in src/net/crazygames.ts drops out
   // of the Y8 build along with the script tag above.
   define: {
     __CG_SDK__: String(!noCgSdk),
+    // Off the menu on the dev server too since 2026-12-25 (Paul: "hide grand prix for me now too on localhost"); `GP=1 npm run dev` shows it.
+    __GRAND_PRIX__: String(!noGp && (command === 'build' || process.env.GP === '1')),
     // Which portal this build is for, stamped into the console at boot so a
     // zip can be told apart from the running page (boot.ts).
     __BUILD_FLAVOR__: JSON.stringify(y8Sdk ? 'y8' : noCgSdk ? 'itch' : 'crazygames'),
@@ -166,13 +203,13 @@ export default defineConfig({
   build: {
     // Its own folder, so the two uploads can never be confused for each other -
     // and so a portal build doesn't quietly overwrite the CrazyGames one.
-    outDir: y8Sdk ? 'dist-y8' : noCgSdk ? 'dist-nosdk' : 'dist',
+    outDir: OUT_DIR,
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         // Grand Prix (the melt race). Its tuning panel is DEV-only (dev/race.ts).
-        race: fileURLToPath(new URL('./race.html', import.meta.url)),
+        ...(noGp ? {} : { race: fileURLToPath(new URL('./race.html', import.meta.url)) }),
       },
     },
   },
-});
+}));

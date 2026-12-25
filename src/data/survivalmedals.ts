@@ -4,12 +4,12 @@
 // assumptions survival breaks. Time trial is LOWER IS BETTER and its targets are
 // DERIVED from the board's time distribution; survival is higher is better and
 // has no board to derive from. Threading an asc/desc switch and an authored-only
-// path through computeTargets, medalFor and nextTarget - and every caller of the
-// three - would buy one mode's ladder at the cost of bending the other's.
+// path through computeTargets and medalFor - and every caller of the
+// two - would buy one mode's ladder at the cost of bending the other's.
 //
 // What IS shared is the vocabulary: MedalTier and MEDAL_ORDER come from there, so
 // every tier-keyed rule in style.css (.medal.bronze, .medal.earned, .medal-line,
-// .tw-cube.gold), the tile strip, the pause strip and the win animation all work
+// .tw-rays.gold), the tile strip, the pause strip and the win animation all work
 // on a survival medal untouched.
 //
 // WHY LAPS. Distance is the score and the tiebreak, but it has no ceiling - any

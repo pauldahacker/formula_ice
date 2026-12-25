@@ -13,7 +13,7 @@ export const TIER_FROM = [0, 300, 500, 700, 850];
 export const DEMOTION_BUFFER = 30;
 export const CEILING = 2000; // icicles run on past the fastest pack since 2026-09-21 (raceladder.ts CEILING)
 export const START = 200;
-export const MAX_PER_RACE = 200; // an 80 win and the 120 margin cap; the most a ranked race can cost is 100
+export const MAX_PER_RACE = 200; // a 100 win and the 100 margin cap (80 and 120 until 2026-12-04, the same 200); the most a ranked race can cost is 100
 export const MIN_RACE_S = 30; // a race is three laps; the shortest are ~45s
 
 export type Standing = { icicles: number; tier: number; races: number };

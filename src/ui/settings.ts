@@ -3,6 +3,7 @@ import { rollingStartPref } from '../data/controlprefs';
 import { setSfxMuted } from '../audio/sfx';
 import { iconCancel, iconClose, iconComplete, iconSoundOff, iconSoundOn } from './icons';
 import { buildControlsSection } from './keybind';
+import { isTrial } from '../data/mode';
 import type { ControlsSection } from './keybind';
 
 // The one settings panel, shared by the home page and the in-game pause bar, so
@@ -122,11 +123,12 @@ export function createSettings(hooks: SettingsHooks): Settings {
     hooks.onSfxMuted ?? setSfxMuted
   );
 
-  // Race section, every device: where a time-trial restart puts the cube.
+  // Time trial's own section, every device: where a restart puts the cube. SHOWN IN TIME TRIAL ALONE (open(), below; Paul,
+  // 2026-12-25): every other mode starts from the line whatever this says, so there it was a switch that did nothing.
   // A labelled toggle, not two restart buttons - the pause panel keeps one
-  // Restart and this decides what it does (Paul). Survival ignores the pref.
+  // Restart and this decides what it does (Paul).
+  const trialSection = addSection('Time Trial');
   {
-    const race = addSection('Race');
     const row = document.createElement('div');
     row.className = 'settings-row';
     const label = document.createElement('span');
@@ -140,7 +142,7 @@ export function createSettings(hooks: SettingsHooks): Settings {
     });
     paint();
     row.append(label, btn);
-    race.appendChild(row);
+    trialSection.appendChild(row);
   }
 
   // True while a key button is waiting for its next keypress, so Escape cancels
@@ -177,6 +179,7 @@ export function createSettings(hooks: SettingsHooks): Settings {
 
   return {
     open() {
+      trialSection.hidden = !isTrial(); // asked each time: the menu's mode is switched under the same panel
       overlay.classList.remove('hidden');
       window.addEventListener('keydown', onKeyDown, true);
     },

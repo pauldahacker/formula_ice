@@ -36,8 +36,30 @@ const SOUND_URLS = {
   // pick. Played through playSoundFor, because it is 1.01s against animations of
   // 0.7s and 1.5s - on its own it would either overrun or stop halfway.
   scroll: 'music/scroll_002.ogg',
+  // COINS (Paul, 2026-12-22): one dropped when something is bought on the menu, a clink when money is received on an end screen.
+  coinDrop: 'music/coindrop.mp3',
+  coins: 'music/coins.mp3',
+  // ENDLESS (same day; who plays what and when is audio/endlesscues.ts): a blade through the cube, the three final blows,
+  // the air of a flight (HELD, never played whole), the swoosh of a missed jump, a bar on the end screen reaching its value.
+  slice: 'music/slice.mp3',
+  blow1: 'music/blow1.mp3',
+  blow2: 'music/blow2.mp3',
+  blow3: 'music/blow3.mp3',
+  air: 'music/air.mp3',
+  swoosh: 'music/swoosh.mp3',
+  punch: 'music/punch.mp3', ping: 'music/ping.mp3', // ping: a coin off the road
+  riser: 'music/riser.mp3', boing: 'music/boing.mp3', // riser: builds for 1.7s, then hits; boing: off the secret's jellyfish
 } as const;
 export type SoundName = keyof typeof SOUND_URLS;
+// Decoded only when asked for (loadSounds): 540 kB that the menu and the two other modes never play.
+const LATE: SoundName[] = ['slice', 'blow1', 'blow2', 'blow3', 'air', 'swoosh', 'punch', 'riser', 'ping', 'boing'];
+// MEASURED, not heard (I cannot hear): the loudest tenth of a second of each clip against the clips the game already had.
+// The air is a quiet recording (a tenth of the whoosh), the slice and the dropped coin half a wall hit; the rest are level.
+const GAIN: Partial<Record<SoundName, number>> = { air: 3.2, slice: 1.4, coinDrop: 1.5, coins: 1.0, ping: 1.0, swoosh: 0.6, blow1: 0.6, blow3: 0.9, boing: 0.6 };
+const gainOf = (name: SoundName): number => GAIN[name] ?? ONE_SHOT_GAIN;
+// WHERE EACH CLIP'S SOUND BEGINS, in seconds, measured: they open on a silence or a faint wind-up, and a slice that starts
+// 0.2s into its clip is a slice heard 0.2s after the cut (Paul 2026-12-22: "it plays too late"). playSound starts there.
+const HEAD: Partial<Record<SoundName, number>> = { slice: 0.2, blow1: 0.07, blow2: 0.1, blow3: 0.09, punch: 0.21, coinDrop: 0.09, coins: 0.1, swoosh: 0.75, riser: 0.8, ping: 0.1, boing: 0.02 };
 
 let oneShotCtx: AudioContext | null = null;
 const buffers = new Map<SoundName, AudioBuffer>();
@@ -47,6 +69,19 @@ function ensureCtx(): AudioContext {
   return oneShotCtx;
 }
 
+/** Fetch and decode these, once each. The endless run asks for its own as it is built. */
+export function loadSounds(names: SoundName[] = LATE): void {
+  const ctx = ensureCtx();
+  for (const name of names) {
+    if (buffers.has(name)) continue;
+    void fetch(SOUND_URLS[name])
+      .then((r) => r.arrayBuffer())
+      .then((b) => ctx.decodeAudioData(b))
+      .then((buf) => buffers.set(name, buf))
+      .catch(() => {}); // a missing/undecodable file just stays silent
+  }
+}
+
 // Decode every sound up front (so the first play has no delay) and wire the
 // global button-click sound. Safe to call on any page; only acts once.
 let installed = false;
@@ -54,13 +89,7 @@ export function installEventSfx(): void {
   if (installed) return;
   installed = true;
   const ctx = ensureCtx();
-  for (const name of Object.keys(SOUND_URLS) as SoundName[]) {
-    void fetch(SOUND_URLS[name])
-      .then((r) => r.arrayBuffer())
-      .then((b) => ctx.decodeAudioData(b))
-      .then((buf) => buffers.set(name, buf))
-      .catch(() => {}); // a missing/undecodable file just stays silent
-  }
+  loadSounds((Object.keys(SOUND_URLS) as SoundName[]).filter((n) => !LATE.includes(n)));
   // Browsers start the context suspended; resume on the first gesture.
   const unlock = () => {
     if (ctx.state === 'suspended') void ctx.resume();
@@ -71,13 +100,14 @@ export function installEventSfx(): void {
   window.addEventListener('keydown', unlock);
   // Any button press plays the drop sound. pointerdown (not click) so it fires
   // before a button that navigates away - e.g. a track tile - unloads the page.
+  // ...except one that says `data-quiet`: it makes a sound of its own when it acts (Buy drops a coin), and two at once is a smear.
   document.addEventListener('pointerdown', (e) => {
-    if (e.target instanceof Element && e.target.closest('button')) playSound('button');
+    if (e.target instanceof Element && e.target.closest('button') && !e.target.closest('[data-quiet]')) playSound('button');
   });
 }
 
-// Play a one-shot now (a fresh source each time, so rapid repeats overlap).
-export function playSound(name: SoundName): void {
+// Play a one-shot now (a fresh source each time, so rapid repeats overlap), from where its sound begins (HEAD), `rate` times as high. Returns a way to cut it short.
+export function playSound(name: SoundName, rate = 1): (() => void) | undefined {
   if (sfxIsMuted()) return;
   const ctx = ensureCtx();
   if (ctx.state === 'suspended') void ctx.resume();
@@ -85,10 +115,38 @@ export function playSound(name: SoundName): void {
   if (!buffer) return; // not decoded yet (or failed to) - skip rather than stutter
   const src = ctx.createBufferSource();
   src.buffer = buffer;
+  src.playbackRate.value = rate;
   const gain = ctx.createGain();
-  gain.gain.value = ONE_SHOT_GAIN;
+  gain.gain.value = gainOf(name);
+  src.connect(gain).connect(ctx.destination);
+  src.start(0, HEAD[name] ?? 0);
+  return () => (gain.gain.setTargetAtTime(0, ctx.currentTime, 0.03), src.stop(ctx.currentTime + 0.2));
+}
+
+/** Start `name` and HOLD it, looping, until the function it returns is called (which fades it out). For a sound that
+ *  lasts as long as a state does and nobody knows how long that is: the air of a flight, which slow motion stretches. */
+export function holdSound(name: SoundName, fadeInS = 0.12): (fadeOutS?: number) => void {
+  const buffer = buffers.get(name);
+  if (sfxIsMuted() || !buffer) return () => {};
+  const ctx = ensureCtx();
+  if (ctx.state === 'suspended') void ctx.resume();
+  const src = ctx.createBufferSource(), gain = ctx.createGain();
+  src.buffer = buffer;
+  src.loop = true;
+  gain.gain.setValueAtTime(0, ctx.currentTime);
+  gain.gain.linearRampToValueAtTime(gainOf(name), ctx.currentTime + fadeInS);
   src.connect(gain).connect(ctx.destination);
   src.start();
+  let done = false;
+  return (fadeOutS = 0.2) => {
+    if (done) return;
+    done = true;
+    const now = ctx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(0, now + fadeOutS);
+    src.stop(now + fadeOutS + 0.02);
+  };
 }
 
 // A TICK REPEATED IS A RATCHET; A TICK LOOPED IS A TONE. This used to set
@@ -120,7 +178,8 @@ export function playSoundFor(name: SoundName, ms: number, releaseS = RELEASE_S):
   const buffer = buffers.get(name);
   if (!buffer) return;
   const gain = ctx.createGain();
-  gain.gain.value = ONE_SHOT_GAIN;
+  const level = gainOf(name);
+  gain.gain.value = level;
   gain.connect(ctx.destination);
   const now = ctx.currentTime;
   const end = now + Math.max(0, ms) / 1000;
@@ -134,7 +193,7 @@ export function playSoundFor(name: SoundName, ms: number, releaseS = RELEASE_S):
   }
   // Never let the fade start before the sound does - a short cue keeps its punch.
   const release = Math.min(releaseS, Math.max(0, ms) / 1000);
-  gain.gain.setValueAtTime(ONE_SHOT_GAIN, end - release);
+  gain.gain.setValueAtTime(level, end - release);
   gain.gain.linearRampToValueAtTime(0, end);
 }
 

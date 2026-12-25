@@ -1,5 +1,8 @@
-// The home/landing page: the track grid, the leaderboard overlay beside it, the
-// settings button, and the 3D flythrough behind it all.
+// The home/landing page: the road of stages or tracks in a band, the cube and its skins
+// above it (ui/stagecards.ts), time trial's leaderboard panel, the settings button, and
+// the 3D flythrough behind it all. THE TRACK TILES LEFT THIS PAGE on 2026-12-17 (Paul:
+// "time trial should adopt the same menu now"): ui/tracktile.ts still draws the "next
+// track" tile in a race, and what a tile said here is the band's to say (ui/trackroad.ts).
 //
 // Returning visitors only: firstVisitTrack sends every first-time visitor
 // straight onto a track instead of here (data/trackselect.ts).
@@ -13,14 +16,12 @@ import { createMenuMusic } from '../audio/menumusic';
 import { musicMutedPref, sfxMutedPref } from '../audio/audioprefs';
 import { crazyGamesMuted, watchCrazyGamesAudio } from '../net/crazygames';
 import { createPrivacyLink } from './legal';
-import { defaultTrack } from '../data/trackselect';
 import type { TrackDef } from '../data/tracks';
-import { createTrackTile } from './tracktile';
+import { createStageCards } from './stagecards';
 import { createTrackPreview } from './trackpreview';
-import { displayName } from '../data/tracks';
-import { unlockedCount, nextToMedal } from '../data/unlocks';
-import { currentMode } from '../data/mode';
-import { raceOpenCount } from '../data/racemode';
+import { createStageBoard } from './stageboard';
+import { menuMode, ENDLESS_OPEN, GRAND_PRIX_OPEN } from '../data/mode';
+import { createEndlessBoard } from './endlessmenu';
 import { rankChipHtml } from './ratingpanel';
 import { TIERS, rankOf } from '../sim/raceladder';
 import { loadLadder } from '../data/racemode';
@@ -44,6 +45,7 @@ export function renderHome(tracks: TrackDef[]): void {
     .then(() => import('../render/menubg'))
     .then(({ createMenuBackground }) => {
       menuBg = createMenuBackground();
+      stages.attach(menuBg);
       if (pendingBgTrack) menuBg.showTrack(pendingBgTrack);
     })
     .catch(() => {}); // no background is survivable; a broken menu is not
@@ -73,42 +75,12 @@ export function renderHome(tracks: TrackDef[]): void {
   const home = document.createElement('div');
   home.className = 'home';
 
-  const title = document.createElement('h1');
-  title.className = 'home-title';
-  title.textContent = 'formula ice';
-  home.appendChild(title);
-
-  // No PLAY button and no name field: a tile carries its own PB, rank and medals,
-  // which beats a button opening one of them with less information, and the name
-  // lives in the pause menu. Worth revisiting now first-time visitors land here:
-  // to them every tile reads the same, no PB to tell them apart, no ranks yet.
-  // The progression, said once: how much of the world is open. It doubles as
-  // the place a locked tile answers when clicked (below) - the condition shows
-  // here for a few seconds, then the count comes back.
-  const subtitle = document.createElement('p');
-  subtitle.className = 'home-subtitle';
-  home.appendChild(subtitle);
-  let hintTimer = 0;
-  const paintProgress = () => {
-    const n = currentMode() === 'survival' ? raceOpenCount() : unlockedCount();
-    subtitle.textContent = n >= tracks.length ? 'every track unlocked' : `${n} of ${tracks.length} tracks unlocked`;
-    subtitle.classList.remove('hint');
-  };
-  paintProgress();
-
-  // Switching mode re-shows whatever is hovered: the flythrough becomes the
-  // other world on the spot, and the board appears or clears with it.
-  //
-  // AND REBUILDS THE TILES. Each one reads the mode once, when it is built - the
-  // record it prints, the ladder under it and the ink its circuit is drawn in all
-  // come from whichever mode was live at that moment. Without this the toggle
-  // recoloured them and left them showing the other mode's numbers: a lap time on
-  // a survival tile, metres on a time-trial one.
+  // Switching mode re-shows the road in the other mode: the flythrough becomes the other
+  // world on the spot, and the board appears or clears with it.
   home.append(...createModeToggle(() => {
     if (pendingBgTrack) showBgTrack(pendingBgTrack);
-    paintProgress(); // the two modes unlock on different chains
-    buildTiles();
     preview.repaint();
+    stages.repaint();
   }));
   // Grand Prix rank on menus too small for the panel (CSS decides when it shows).
   const chip = document.createElement('div');
@@ -119,75 +91,40 @@ export function renderHome(tracks: TrackDef[]): void {
   paintChip();
   home.appendChild(chip);
 
-  // Where they left off, so the eye lands on it without a redundant shortcut.
-  const lastPlayed = defaultTrack();
-
-  // The hovered track's board, in the panel beside the grid. Its own module -
-  // see trackpreview.ts.
+  // The board of the track in view, time trial only. Its own module, trackpreview.ts.
   const preview = createTrackPreview((url) => showBgTrack(url));
   const overlay = preview.el;
   const showOverlay = preview.show;
 
-  const list = document.createElement('div');
-  list.className = 'track-list';
-  list.addEventListener('track-locked', (e) => {
-    const { track, away, race } = (
-      e as CustomEvent<{ track: TrackDef; gate: TrackDef; away: number; race: { after: TrackDef } | null }>
-    ).detail;
-    if (race) {
-      subtitle.textContent = `Win a race on ${displayName(race.after)} to unlock ${displayName(track)}`;
-      subtitle.classList.add('hint');
-      clearTimeout(hintTimer);
-      hintTimer = window.setTimeout(paintProgress, 3500);
-      return;
-    }
-    // One medal away names the gate; further away names where the chain starts,
-    // which is the same track the gate would be for the next map along.
-    const first = displayName(nextToMedal());
-    subtitle.textContent =
-      away <= 1
-        ? `Win a medal on ${first} to unlock ${displayName(track)}`
-        : `${displayName(track)} is ${away} medals away: win one on ${first} first`;
-    subtitle.classList.add('hint');
-    clearTimeout(hintTimer);
-    hintTimer = window.setTimeout(paintProgress, 3500);
+  // The road in view decides the picture behind the menu and the panel on the right: time
+  // trial's board, or Grand Prix's stage panel (ui/stageboard.ts). The stylesheet shows one.
+  const stageBoard = GRAND_PRIX_OPEN ? createStageBoard() : null;
+  const endlessBoard = ENDLESS_OPEN ? createEndlessBoard() : null;
+  const stages = createStageCards((url, at) => {
+    const track = tracks.find((t) => t.url === url);
+    const mode = menuMode();
+    if (mode === 'trial' && track) return showOverlay(track);
+    showBgTrack(url);
+    if (mode === 'endless') endlessBoard?.paint();
+    else stageBoard?.show(at);
   });
-  // Torn down and rebuilt rather than repainted in place: a tile is a closure
-  // over its mode's record and ladder, and there is no seam to hand it new ones
-  // through. Six tiles is nothing to rebuild, and the thumbnails come from a
-  // module-level cache (trackthumb.ts) so the circuits are not re-projected.
-  function buildTiles() {
-    list.replaceChildren(
-      ...tracks.map((track) =>
-        createTrackTile(track, {
-          current: track.url === lastPlayed.url,
-          onHover: () => showOverlay(track),
-        })
-      )
-    );
-  }
-  buildTiles();
   // A time-trial veteran's first visit: Grand Prix starts them at the rank their pace
   // earned (net/gpboard.ts adoptSeed), and everything here that reads the ladder - the
   // chip, which tracks are open, the rank panel - is painted again with it.
-  void adoptSeed().then((adopted) => {
+  if (GRAND_PRIX_OPEN) void adoptSeed().then((adopted) => {
     if (!adopted) return;
     paintChip();
-    paintProgress();
-    buildTiles();
     preview.repaint();
+    stages.repaint();
   });
-  // Tiles on the left, the reserved preview panel on the right.
+  // The board panel (time trial) and the road with the cube.
   const content = document.createElement('div');
   content.className = 'home-content';
-  content.append(list, overlay);
+  content.append(overlay, ...(stageBoard ? [stageBoard.el] : []), ...(endlessBoard ? [endlessBoard.el] : []), stages.el);
   home.appendChild(content);
 
-  // Default to the first track so the panel is never empty; hover swaps it and
-  // it keeps the last one shown after the pointer leaves.
-  if (tracks.length > 0) showOverlay(tracks[0]);
-
-  // Required by CrazyGames: an in-game privacy notice, since we store a guest id.
+  // Required by CrazyGames: an in-game privacy notice, since we store a guest id. Under the settings button (Paul, 2026-12-25);
+  // the title that stood in the other corner is the loading screen now (core/loading.html).
   home.appendChild(createPrivacyLink());
 
   document.body.appendChild(home);

@@ -1,5 +1,5 @@
 // lint-exempt:size createUI is one closure over 106 locals; see the block above.
-import { formatTime, formatTarget, escapeHtml, goalLine } from './format';
+import { formatTime, formatTarget, escapeHtml } from './format';
 import { MAX_SPEED } from '../core/constants';
 import { autoAccelPref, hasDriftedPref, hasPausedPref, keyBindingsPref, keyLabel, liftHintSeenPref } from '../data/controlprefs';
 import { MEDAL_ORDER, medalFor } from '../data/medals';
@@ -11,7 +11,7 @@ import { submitName } from '../net/leaderboard';
 import type { LeaderboardRow } from '../net/leaderboard';
 import { playerName, setPlayerName, isAutoGuestName } from '../net/identity';
 import { playSound, playSoundFor } from '../audio/oneshots';
-import { iconArrowRight, iconArrowUp, iconPlay, iconRestart } from './icons';
+import { iconArrowRight, iconArrowUp, iconHome, iconPlay, iconRestart } from './icons';
 import { createTrackTile } from './menu';
 import { createRowWindow, VISIBLE_ROWS } from './rowwindow';
 import type { RowWindow } from './rowwindow';
@@ -127,7 +127,8 @@ export type GameUI = {
   setSurvivalLap(text: string): void;
   setGhostTag(which: GhostTagId, screenX: number, screenY: number, name: string): void;
   hideGhostTag(which: GhostTagId): void;
-  flashLapDelta(deltaMs: number | null, medal?: MedalTier | null, goal?: string | null): void;
+  /** A lap just done: its time, the gap to the best before it, and a medal if it won one. Any of them may be missing. */
+  flashLapDelta(deltaMs: number | null, medal?: MedalTier | null, lapMs?: number | null): void;
   /** A line in the lap banner's place and style, e.g. "Last lap!" in a melt race. */
   flashLapText(text: string): void;
   // The places a new PB was worth, joining the banner flashLapDelta just put up.
@@ -147,7 +148,8 @@ export type GameUI = {
   // The way on to another track, in the pause panel. Named rather than "menu":
   // the board above it is what makes a player wonder where else they'd rank.
   setNextTrack(track: TrackDef, onGo: () => void): void;
-  setSpeed(unitsPerSecond: number): void;
+  /** `top`: the speed that fills the ring. The game's own top speed, but for endless, whose ceiling climbs. */
+  setSpeed(unitsPerSecond: number, top?: number): void;
   showControls(): void;
   hideControls(): void;
   // The drift lesson, once the lap is under way: touch shades and names the drift
@@ -182,8 +184,8 @@ export type GameUI = {
 // lint-exempt:fn One closure over 106 locals; the pause panel alone reads 69 of
 // them. See the block at the top of this file for the measurement and for the
 // seam to cut on first if it is ever redesigned.
-// No onHome: leaving lives on the top bar's slide-out, not in this panel.
-export function createUI(onRestart: () => void, onTogglePause: () => void): GameUI {
+// `onHome` is the pause panel's square.
+export function createUI(onRestart: () => void, onTogglePause: () => void, onHome: () => void): GameUI {
   const root = document.getElementById('app');
   if (!root) throw new Error('#app root element not found');
 
@@ -203,6 +205,13 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     cell.textContent = ch;
     timerCells.push(cell);
     timerEl.appendChild(cell);
+  }
+  if (!isTouch) {
+    // Paul, 2026-12-24: "written in small, under the time display". In time trial alone, as the timer is.
+    const line = document.createElement('div');
+    line.className = 'timer-pause';
+    line.textContent = 'Press P to pause';
+    timerEl.appendChild(line);
   }
   root.appendChild(timerEl);
 
@@ -568,7 +577,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   const CALLOUT_GAP_MS = 1400;
   // How long the medal screen holds before handing over to the pause panel. The
   // spin runs 1.5s and the rays turn for the whole of it, so most of this is the
-  // cube simply sitting there earned with the rays sweeping behind it.
+  // medal simply sitting there earned with the rays sweeping behind it.
   //
   // A long hold is only safe because it can be skipped - see TRAINER_WIN_SKIP_MS.
   // Without that, five seconds of animation on every medal would be five seconds
@@ -834,17 +843,12 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // pointing at actually lives.
   const winEl = document.createElement('div');
   winEl.className = 'trainer-win hidden';
-  // The medal as a cube that fills. The empty square is the medal chip the tiles
-  // and the ladder already use, so what fills is a shape the player has been
-  // looking at all game with nothing in it - which is the point of the animation:
-  // it is that specific square, on this track, finally earned.
-  // Six faces, because the game is about a cube and a flat square would be the one
-  // thing on screen that isn't. It spins in and settles; the tier is named under
-  // it and nothing else is said - the board behind the panel that follows does the
-  // explaining, and a reward that also gives instructions stops being a reward.
+  // The medal itself, the same drawing as on every tile, strip and board, spun in like a coin. It was a CSS cube in the
+  // tier's colour, from when a medal was a square, and outlived the squares by a week (Paul, 2026-12-25). The tier is
+  // named over it and nothing else is said: a reward that also gives instructions stops being a reward.
   winEl.innerHTML =
     `<div class="tw-inner">` +
-    // Above the cube, not under it: the tier is the headline and the cube is the
+    // Above the medal, not under it: the tier is the headline and the medal is the
     // picture of it, so it reads title-then-object rather than object-then-caption.
     `<span class="tw-tier"></span>` +
     `<div class="tw-stage">` +
@@ -853,10 +857,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     // one transform rather than N.
     `<div class="tw-rays"></div>` +
     `<div class="tw-flash"></div>` +
-    `<div class="tw-cube">` +
-    `<i class="f-front"></i><i class="f-back"></i><i class="f-right"></i>` +
-    `<i class="f-left"></i><i class="f-top"></i><i class="f-bottom"></i>` +
-    `</div>` +
+    `<span class="tw-medal"></span>` +
     `</div>` +
     `<span class="tw-climb"><i class="tw-arrow"></i><span class="tw-reel-win">` +
     `<span class="tw-reel"></span></span></span>` +
@@ -1107,9 +1108,9 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   // does the job the controls plate can't, since the plate is long gone by the
   // time anyone first pauses. No key named on touch: there is no P there, and
   // the top bar carries the button.
-  // Restart over Continue, plain stacked buttons. Flanking them with square
-  // home/next-track tiles was tried and reverted (Paul): home went back to
-  // the corner slide-out and the next-track tile back beside the board.
+  // THE MENU BUTTON STANDS TO THEIR LEFT, a square as tall as the two together
+  // (Paul 2026-12-23: "put at the same level... taking the height of both continue
+  // and restart button, square box as it is"). It was in the corner, beside settings.
   // Mid-run retry, both modes: a botched lap should cost seconds, not a trip
   // to the menu. Whether it restarts at the line or rolling is the settings
   // toggle; survival always stands.
@@ -1135,8 +1136,16 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
   });
   // Continue first, Restart under it (Paul): the way back in is the loud
   // default, the retry sits beneath it.
-  pauseEl.appendChild(continueBtn);
-  pauseEl.appendChild(pauseRestartBtn);
+  const pauseHomeBtn = document.createElement('button');
+  pauseHomeBtn.className = 'ice-btn pause-home';
+  pauseHomeBtn.innerHTML = iconHome;
+  pauseHomeBtn.title = 'Menu';
+  pauseHomeBtn.setAttribute('aria-label', 'Menu');
+  pauseHomeBtn.addEventListener('click', () => onHome());
+  const pauseActs = document.createElement('div');
+  pauseActs.className = 'pause-acts';
+  pauseActs.append(pauseHomeBtn, continueBtn, pauseRestartBtn);
+  pauseEl.appendChild(pauseActs);
 
   // Filled by setNextTrack with a real track tile - the same one the landing
   // page builds (createTrackTile), so the map, name, best and medals all read
@@ -1441,11 +1450,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
         );
       })
       .join('');
-    // THE NEXT GOAL, in words, under the strip: the chips say what the rungs
-    // cost, this says how far the player is from the next one. Measured on
-    // CrazyGames, players stop when the goal is not stated and carry on when it
-    // is; the survival result screen has carried its version of this line since
-    // it shipped. Nothing when every rung is won.
+    // Survival's next goal, in words, under the strip. Time trial says nothing here (Paul, 2026-12-25).
     if (goal) pauseMedals.insertAdjacentHTML('beforeend', `<div class="pause-goal">${goal}</div>`);
   }
 
@@ -1481,17 +1486,17 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       dropCallout(chaseEl);
       dropCallout(namePromptEl);
       calloutsTookOver();
-      const cube = winEl.querySelector('.tw-cube') as HTMLElement;
+      const medal = winEl.querySelector('.tw-medal') as HTMLElement;
       const rays = winEl.querySelector('.tw-rays') as HTMLElement;
       // The rays alternate the tier's colour with pale ice, so a gold win throws
       // gold-and-frost and an ice win is frost on frost.
       rays.className = `tw-rays ${tier}`;
       const tierEl = winEl.querySelector('.tw-tier') as HTMLElement;
       // The tier class carries the colour, from the same rules the ladder and the
-      // track tiles use - so the cube is the medal, in the medal's own colour.
-      cube.className = `tw-cube ${tier}`;
+      // track tiles use, and `.medal.earned` is the drawing itself.
+      medal.className = `tw-medal medal ${tier} earned`;
       tierEl.textContent = `${tier[0].toUpperCase()}${tier.slice(1)} Medal!`;
-      // Tinted to the medal it names, from the same tier class the cube and the
+      // Tinted to the medal it names, from the same tier class the medal and the
       // rays carry.
       tierEl.className = `tw-tier ${tier}`;
       // What the session has been worth on the board, under the medal it earned.
@@ -1864,7 +1869,7 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // own time, and it must fall back to plain text when there's no ladder.
       pauseTargets = targets;
       const earned = targets && bestMs !== null ? medalFor(bestMs, targets) : null;
-      drawMedalStrip(targets, earned, (t) => formatTarget(targets![t]!), targets ? goalLine(bestMs, targets) : null);
+      drawMedalStrip(targets, earned, (t) => formatTarget(targets![t]!), null);
     },
     setPauseSurvivalMedals(targets: SurvivalTargets | null, bestLap: number | null) {
       // pauseTargets stays untouched: it exists to colour the player's own time on
@@ -1891,11 +1896,10 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
     hideGhostTag(which: GhostTagId) {
       ghostTag[which].classList.add('hidden');
     },
-    flashLapDelta(deltaMs: number | null, medal: MedalTier | null = null, goal: string | null = null) {
-      // No banner on a medal-less first lap with no goal to state - there's no PB
-      // to compare against. With a goal there is: "Professor Ice: 1.2s away" is
-      // the one line a first lap most needs.
-      if (deltaMs === null && medal === null && goal === null) {
+    flashLapDelta(deltaMs: number | null, medal: MedalTier | null = null, lapMs: number | null = null) {
+      // THE LAP'S TIME, THE DIFFERENCE, THE MEDAL IF ANY, AND NOTHING ELSE (Paul, 2026-12-25). It carried the next
+      // medal and the gap to it ("gold: 0.83s away"), here and in the pause panel: he took both out, do not bring them back.
+      if (deltaMs === null && medal === null && lapMs === null) {
         dropCallout(bannerEl);
         return;
       }
@@ -1903,8 +1907,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       const deltaHtml =
         deltaMs === null ? '' : `<span>${faster ? '-' : '+'}${formatTime(Math.abs(deltaMs))}</span>`;
       const medalHtml = medal ? `<span class="medal-line ${medal}">${medal} medal!</span>` : '';
-      const goalHtml = goal ? `<span class="lap-goal">${goal}</span>` : '';
-      bannerEl.innerHTML = deltaHtml + medalHtml + goalHtml;
+      const timeHtml = lapMs === null ? '' : `<span class="lap-time">${formatTime(lapMs)}</span>`;
+      bannerEl.innerHTML = timeHtml + deltaHtml + medalHtml;
       bannerHtml = bannerEl.innerHTML;
       bannerEl.className = `lap-banner ${deltaMs === null || faster ? 'faster' : 'slower'}`;
       flashCallout(bannerEl, 2500);
@@ -2008,8 +2012,8 @@ export function createUI(onRestart: () => void, onTogglePause: () => void): Game
       // The class stays if a flash callout still owns the window.
       if (calloutsClearAt <= Date.now()) document.body.classList.remove('callout-up');
     },
-    setSpeed(unitsPerSecond: number) {
-      const frac = Math.min(Math.max(unitsPerSecond / MAX_SPEED, 0), 1);
+    setSpeed(unitsPerSecond: number, top = MAX_SPEED) {
+      const frac = Math.min(Math.max(unitsPerSecond / top, 0), 1);
       speedFill.style.strokeDasharray = `${frac * 100} 100`;
       speedValue.textContent = `${Math.round(unitsPerSecond)}`;
     },
